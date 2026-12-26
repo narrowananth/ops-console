@@ -22,7 +22,7 @@ export async function rememberBrowser(dataDir: string, browser: string | null): 
     await rm(file, { force: true });
     return;
   }
-  await mkdir(dataDir, { recursive: true });
+  await mkdir(dataDir, { recursive: true, mode: 0o700 });
   await writeFile(file, `${JSON.stringify({ browser }, null, 2)}\n`);
 }
 

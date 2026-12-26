@@ -205,11 +205,23 @@ test('a terminal finds, clears, adds its lines to chat, splits down and moves in
 
   // Add to chat puts the selected lines in the composer as a Cite naming the terminal.
   const terminal = dock.locator('[data-process]').first();
-  await terminal.click({ button: 'right' });
-  await expect(page.getByRole('menuitem', { name: 'Add to chat' })).toBeDisabled();
+  // On macOS a right click selects the word under it, so this one lands past the end of a short printed line. In a full
+  // terminal the lines move a moment after the find bar closes, so a click that hit another line is made again.
+  const addToChat = page.getByRole('menuitem', { name: 'Add to chat' });
+  await expect(async () => {
+    if (await addToChat.isVisible()) await page.keyboard.press('Escape');
+    const line = await screen
+      .locator('> div')
+      .filter({ hasText: /^find-2-me\s*$/ })
+      .first()
+      .boundingBox();
+    if (!line) throw new Error('no printed line');
+    await page.mouse.click(line.x + line.width / 2, line.y + line.height / 2, { button: 'right' });
+    await expect(addToChat).toBeDisabled({ timeout: 1_000 });
+  }).toPass({ timeout: 15_000 });
   await page.getByRole('menuitem', { name: 'Select all' }).click();
   await terminal.click({ button: 'right' });
-  await page.getByRole('menuitem', { name: 'Add to chat' }).click();
+  await addToChat.click();
   const cites = page.getByRole('list', { name: 'Cited passages' });
   await expect(cites.getByRole('listitem')).toHaveCount(1);
   await expect(cites.getByRole('listitem')).toContainText(/shell/);

@@ -2,15 +2,13 @@ import { WS_PROTOCOL, type WsEvent } from '@ops-console/shared';
 import request from 'supertest';
 import { afterEach, describe, expect, it } from 'vitest';
 import WebSocket from 'ws';
-import { drafts, sessions } from '../src/db/schema';
+import { sessions } from '../src/db/schema';
 import { STORE, type Store } from '../src/db/store';
 import { DraftsModule } from '../src/drafts/drafts.module';
-import { forgetSecrets, rememberSecret } from '../src/secrets/secret-values';
 import { removeDir, startTestDaemon, type TestDaemon, tempDir } from './helpers';
 
 const running: { daemon: TestDaemon; dataDir: string }[] = [];
 afterEach(async () => {
-  forgetSecrets();
   for (const { daemon, dataDir } of running.splice(0)) {
     await daemon.stop();
     await removeDir(dataDir);
@@ -56,16 +54,6 @@ describe('drafts', () => {
     expect(await list()).toEqual([{ key: WORDS, value: 'fix the', changed_at: '2026-12-24T10:00:02.000Z' }]);
     await save(WORDS, null, 3);
     expect(await list()).toEqual([{ key: WORDS, value: null, changed_at: '2026-12-24T10:00:03.000Z' }]);
-  });
-
-  it('keeps a draft that holds a stored secret in the window that wrote it, and out of the database', async () => {
-    const { db, save, list } = await start();
-    rememberSecret('hunter2-hunter2');
-    expect((await save(WORDS, 'sign in with hunter2-hunter2', 1)).body.data).toEqual({ saved: true });
-    expect(await list()).toEqual([{ key: WORDS, value: null, changed_at: '2026-12-24T10:00:01.000Z' }]);
-    expect(JSON.stringify(db.select().from(drafts).all())).not.toContain('hunter2');
-    await save(WORDS, null, 2);
-    expect(await list()).toEqual([{ key: WORDS, value: null, changed_at: '2026-12-24T10:00:02.000Z' }]);
   });
 
   it('tells every open window of a change', async () => {

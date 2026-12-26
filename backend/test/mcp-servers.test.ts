@@ -331,7 +331,7 @@ describe('adding', () => {
       expect(await readFile(path.join(dir, '.claude.json'), 'utf8')).not.toContain('hunter2-secret');
   });
 
-  it('passes http headers to claude and shows only that there are some', async () => {
+  it('keeps http headers in every account’s config, off the command line, and shows only that there are some', async () => {
     const ctx = await start();
     const created = await api(ctx.daemon).post('/mcp-servers', {
       name: 'api',
@@ -342,7 +342,13 @@ describe('adding', () => {
     });
     expect(created.body.data).toMatchObject({ auth: 'headers', has_headers: true });
     expect(JSON.stringify(created.body)).not.toContain('key-value-123');
-    expect((await registered(ctx.dirs[0] ?? '')).api).toMatchObject({ headers: { 'X-Api-Key': 'key-value-123' } });
+    for (const dir of ctx.dirs)
+      expect((await registered(dir)).api).toEqual({
+        type: 'http',
+        url: 'https://mcp.example.com/mcp',
+        headers: { 'X-Api-Key': 'key-value-123' },
+      });
+    expect(await readFile(ctx.record, 'utf8')).not.toContain('key-value-123');
   });
 
   it('copies a local scope server into the folder entry of every other account, keeping the rest of their config', async () => {

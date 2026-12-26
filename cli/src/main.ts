@@ -1,6 +1,6 @@
 import { spawn, spawnSync } from 'node:child_process';
 import { existsSync, readFileSync } from 'node:fs';
-import { lstat, readdir, readFile, rm } from 'node:fs/promises';
+import { lstat, readdir, readFile, rm, stat } from 'node:fs/promises';
 import { homedir, userInfo } from 'node:os';
 import path from 'node:path';
 import { createInterface } from 'node:readline/promises';
@@ -13,6 +13,7 @@ import {
   isNightlyVersion,
   maintenanceSchema,
   managedNightlyDeniedMessage,
+  plain,
   ReleaseChannel,
   type Runtime,
   readManagedPolicy,
@@ -32,13 +33,14 @@ import {
   rememberBrowser,
   rememberedBrowser,
 } from './browser';
-import { runningDaemon } from './daemon';
+import { runningDaemon, runningDaemonAnew, UnprovenDaemon } from './daemon';
 import { call } from './daemon-call';
 import { daemonSpec } from './daemon-spec';
 import { runDoctor } from './doctor';
 import { feedback, triage } from './feedback';
 import { followLog } from './follow-log';
 import { launchd } from './launchd';
+import { pageOpener, removePageLater, takesOpenPage, writeOpenPage } from './open-page';
 import {
   BIN_LINK,
   DATA_DIR,
@@ -191,13 +193,14 @@ async function completeAdmin(windowsApproval = true): Promise<void> {
   const state = stateOf(answer.state);
   if (PLATFORM === 'win32') {
     if (state !== 'waiting_for_approval' || !windowsApproval) return;
+    const logged = await logSize();
     const result = await taskScheduler.setAdmin(true);
     if (!result.ok) {
       // A refused prompt leaves the daemon running as it was, not elevated.
       console.log('Administrator access is waiting for your approval (UAC); run ops-console admin on to try again.');
       return;
     }
-    if ((await answered(running.pid)) !== 0) return;
+    if ((await answered(logged, running.pid)) !== 0) return;
     const restarted = await runningDaemon();
     if (restarted) await adminCall(restarted, { on: true, record_only: true }).catch(() => undefined);
     console.log('Administrator access is on: the console runs elevated.');
@@ -220,7 +223,12 @@ async function completeAdmin(windowsApproval = true): Promise<void> {
     console.log('Administrator access is still waiting; ops-console admin on asks again.');
     return;
   }
-  const put = await adminCall(running, { on: true, password: typed }).catch(() => null);
+  const now = await runningDaemonAnew(BUSY_MS).catch(() => null);
+  if (!now) {
+    console.log('The daemon stopped, so your password was not sent. Run ops-console admin on to try again.');
+    return;
+  }
+  const put = await adminCall(now, { on: true, password: typed }).catch(() => null);
   if (put?.ok) console.log('Administrator access is on: commands the console starts run sudo with no prompt.');
   else
     console.log(
@@ -230,19 +238,28 @@ async function completeAdmin(windowsApproval = true): Promise<void> {
 
 /** Loads the job, or with `replacing` restarts it, and waits until a daemon other than the one `replacing` names answers. */
 async function launch(replacing?: number): Promise<number> {
+  const logged = await logSize();
   const loaded = await (replacing === undefined ? manager.load() : manager.restart());
   if (!loaded.ok) {
     console.error(`${manager.loadFailure}: ${loaded.output}`);
     return 1;
   }
-  return answered(replacing, loaded.notice);
+  return answered(logged, replacing, loaded.notice);
 }
 
-/** Waits until a daemon other than the one `replacing` names answers; stops the job and shows the log if none does. */
-async function answered(replacing?: number, notice?: string): Promise<number> {
+/**
+ * Waits until a daemon other than the one `replacing` names answers. If none does, stops the job and shows what the
+ * daemon wrote to the log past `logged`, its size before the start.
+ */
+async function answered(logged: number, replacing?: number, notice?: string): Promise<number> {
   const deadline = Date.now() + START_TIMEOUT_MS;
+  let doubt: unknown = null;
   while (Date.now() < deadline) {
-    const running = await runningDaemon();
+    doubt = null;
+    const running = await runningDaemon().catch((error: unknown) => {
+      doubt = error;
+      return null;
+    });
     if (running && running.pid !== replacing) {
       console.log(
         `ops-console ${running.version} is running on http://127.0.0.1:${running.port} (pid ${running.pid}).`,
@@ -252,20 +269,32 @@ async function answered(replacing?: number, notice?: string): Promise<number> {
     }
     await new Promise((resolve) => setTimeout(resolve, 250));
   }
+  // It may well run: stopping it would be no answer to a check that failed.
+  if (doubt !== null) throw doubt;
   await manager.unload();
   console.error(
-    `The daemon did not answer within ${Math.round(START_TIMEOUT_MS / 1000)} seconds. Last lines of ${LOG_FILE}:`,
+    `The daemon did not answer within ${Math.round(START_TIMEOUT_MS / 1000)} seconds. What it wrote to ${LOG_FILE}:`,
   );
-  console.error(await logTail(20));
+  console.error(await logSince(logged));
   return 1;
 }
 
-async function logTail(lines: number): Promise<string> {
-  try {
-    return (await readFile(LOG_FILE, 'utf8')).trimEnd().split(/\r?\n/).slice(-lines).join('\n');
-  } catch {
-    return '(no log yet)';
-  }
+const logSize = async () => (await stat(LOG_FILE).catch(() => null))?.size ?? 0;
+
+/**
+ * The log past `from`. A long one is cut in its middle: a daemon that ends at once is started over and over, and its
+ * last lines are the end of one more stack, while the first ones hold the reason.
+ */
+async function logSince(from: number): Promise<string> {
+  const log = await readFile(LOG_FILE).catch(() => Buffer.alloc(0));
+  // A log rotated meanwhile is shorter than it was.
+  const lines = log
+    .subarray(log.length < from ? 0 : from)
+    .toString('utf8')
+    .trimEnd()
+    .split(/\r?\n/);
+  if (lines.length > 60) lines.splice(40, lines.length - 60, '…');
+  return lines.join('\n') || '(nothing)';
 }
 
 async function stop(): Promise<number> {
@@ -457,13 +486,13 @@ async function serviceProtect(args: string[]): Promise<number> {
 }
 
 async function open(): Promise<number> {
-  const running = await runningDaemon(BUSY_MS);
+  // Only the password: UAC belongs to start, which may register the task again.
+  if (await runningDaemon(BUSY_MS)) await completeAdmin(false);
+  const running = await runningDaemonAnew(BUSY_MS);
   if (!running) {
     console.error('The daemon is not running. Run `ops-console start`.');
     return 1;
   }
-  // Only the password: UAC belongs to start, which may register the task again.
-  await completeAdmin(false);
   return openOn(running, process.argv.slice(3), '/');
 }
 
@@ -483,18 +512,34 @@ async function openOn(running: Runtime, args: string[], page: string): Promise<n
     if (PLATFORM === 'darwin') return spawnSync('open', ['-a', target.app], { stdio: 'inherit' }).status ?? 1;
     return runDetached(target.app, []);
   }
-  const url = `http://127.0.0.1:${running.port}${page}#token=${running.token}`;
   const browser = target.browser;
-  console.log(`Opening http://127.0.0.1:${running.port}${page === '/' ? '' : page}${browser ? ` in ${browser}` : ''}`);
-  if (PLATFORM === 'darwin') {
-    return spawnSync('open', browser ? ['-a', browser, url] : [url], { stdio: 'inherit' }).status ?? 1;
+  // A full disk takes no page; the link still signs the operator in.
+  const file = (await takesOpenPage(running.port))
+    ? await writeOpenPage(DATA_DIR, running, page).catch(() => null)
+    : null;
+  const opener = file && pageOpener(browser, file, PLATFORM);
+  if (!file || !opener) {
+    if (file) await rm(file, { force: true });
+    console.log(`Open this link in ${browser ?? 'your browser'} to sign in:\n${signedInLink(running, page)}`);
+    return 0;
   }
-  // A browser named on Linux or Windows is a program on PATH, given the URL as its one argument.
-  if (browser) return runDetached(browser, [url]);
-  // rundll32 takes the URL as one argument and runs no shell, so the `&` and `#` in it reach the browser.
-  const [opener, ...openerArgs] = PLATFORM === 'linux' ? ['xdg-open'] : ['rundll32', 'url.dll,FileProtocolHandler'];
-  return spawnSync(opener ?? '', [...openerArgs, url], { stdio: 'inherit' }).status ?? 1;
+  console.log(`Opening http://127.0.0.1:${running.port}${page === '/' ? '' : page}${browser ? ` in ${browser}` : ''}`);
+  removePageLater(file);
+  const [program = '', ...openerArgs] = opener;
+  const code =
+    // A browser named on Linux, and any on Windows, is a program that keeps running.
+    PLATFORM === 'win32' || (browser && PLATFORM !== 'darwin')
+      ? await runDetached(program, openerArgs)
+      : (spawnSync(program, openerArgs, { stdio: OPENER_OUTPUT }).status ?? 1);
+  if (code !== 0) console.error(`The browser did not open. Open this link yourself:\n${signedInLink(running, page)}`);
+  return code;
 }
+
+/** On Linux `xdg-open` becomes the browser, whose own messages would land in the terminal long after the prompt is back. */
+const OPENER_OUTPUT = PLATFORM === 'linux' ? 'ignore' : 'inherit';
+
+/** For a browser that `open` can't start: a terminal shows it to the operator alone. */
+const signedInLink = ({ port, token }: Runtime, page: string) => `http://127.0.0.1:${port}${page}#token=${token}`;
 
 /** Starts a browser that may keep running long after this command returns. */
 function runDetached(program: string, args: string[]): Promise<number> {
@@ -616,15 +661,18 @@ async function browserOpen(args: string[]): Promise<number> {
     }
     const answer = await call(running, 'POST', `/processes/${encodeURIComponent(processId)}/open-url`, null, { url });
     if (!answer.ok) {
-      console.error(`Ops Console could not open ${url}: ${answer.message}`);
+      console.error(`Ops Console could not open ${url}: ${plain(answer.message)}`);
       return 1;
     }
     console.log(`Opened ${url} in the Session's Browser panel.`);
     return 0;
   }
-  if (PLATFORM === 'darwin') return spawnSync('open', [url], { stdio: 'inherit' }).status ?? 1;
-  const [opener, ...openerArgs] = PLATFORM === 'linux' ? ['xdg-open'] : ['rundll32', 'url.dll,FileProtocolHandler'];
-  return spawnSync(opener ?? '', [...openerArgs, url], { stdio: 'inherit' }).status ?? 1;
+  if (PLATFORM === 'win32') {
+    return spawnSync('rundll32', ['url.dll,FileProtocolHandler', url], { stdio: 'inherit' }).status ?? 1;
+  }
+  const code = spawnSync(PLATFORM === 'darwin' ? 'open' : 'xdg-open', [url], { stdio: OPENER_OUTPUT }).status ?? 1;
+  if (code !== 0) console.error(`The browser did not open ${url}.`);
+  return code;
 }
 
 /** The version the installed command belongs to. */
@@ -934,13 +982,18 @@ async function admin(): Promise<number> {
       if (typed === undefined) return 130;
       password = typed;
     }
+    running = await runningDaemonAnew(BUSY_MS);
+    if (!running) {
+      console.error('The daemon stopped, so your password was not sent. Run ops-console admin on to try again.');
+      return 1;
+    }
   }
   const answer = await adminCall(running, action === 'on' ? { on: true, password } : { on: false });
   if (!answer.ok) {
     console.error(
       answer.code === 'invalid_state' && action === 'on'
         ? 'sudo did not accept that password; nothing was stored.'
-        : `Administrator access did not change: ${answer.message}`,
+        : `Administrator access did not change: ${plain(answer.message)}`,
     );
     return 1;
   }
@@ -959,12 +1012,13 @@ async function admin(): Promise<number> {
 async function windowsAdmin(on: boolean): Promise<number> {
   if (taskScheduler.elevated() !== on) {
     const before = await runningDaemon();
+    const logged = await logSize();
     const result = await taskScheduler.setAdmin(on);
     if (!result.ok) {
       console.error(result.refused ? result.output : `${taskScheduler.loadFailure}: ${result.output}`);
       return 1;
     }
-    const code = await answered(before?.pid);
+    const code = await answered(logged, before?.pid);
     if (code !== 0) return code;
   } else if (!(await runningDaemon(BUSY_MS))) {
     const code = await launch();
@@ -987,11 +1041,11 @@ async function adminStatus(): Promise<number> {
   }
   const answer = await adminCall(running);
   if (!answer.ok) {
-    console.error(`Could not read Administrator access: ${answer.message}`);
+    console.error(`Could not read Administrator access: ${plain(answer.message)}`);
     return 1;
   }
   const state = stateOf(answer.state);
-  const problem = answer.state.problem ? `\nproblem    ${answer.state.problem}` : '';
+  const problem = answer.state.problem ? `\nproblem    ${plain(answer.state.problem)}` : '';
   console.log(`${STATE_LINES[state]}\nmechanism  ${mechanismName(answer.state)}${problem}`);
   return state === 'on' ? 0 : state === 'off' ? 3 : 4;
 }
@@ -1088,7 +1142,13 @@ const commands: Record<string, () => Promise<number> | number> = {
 
 const command = commands[process.argv[2] ?? ''];
 if (command) {
-  process.exitCode = await command();
+  try {
+    process.exitCode = await command();
+  } catch (error) {
+    if (!(error instanceof UnprovenDaemon)) throw error;
+    console.error(error.message);
+    process.exitCode = 1;
+  }
 } else {
   console.error(USAGE);
   process.exitCode = 2;

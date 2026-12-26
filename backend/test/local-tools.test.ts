@@ -4,7 +4,6 @@ import { AccessMode, type LocalTool, type WsEvent } from '@ops-console/shared';
 import { afterEach, describe, expect, it } from 'vitest';
 import { type LocalToolsHost, MachineHost } from '../src/machine/local-tools';
 import { MachineModule } from '../src/machine/machine.module';
-import { rememberSecret } from '../src/secrets/secret-values';
 import { type AgentDaemon, api, converse, gate, listen, startAgentDaemon, until } from './agent-fixtures';
 import { mac } from './fakes/mac-host';
 import { tempDir, writeProgram } from './helpers';
@@ -381,11 +380,10 @@ describe('Local tools on this Mac', () => {
       ]);
     });
 
-    it('streams Homebrew’s last lines, masked, to the row while it installs, over the socket and in the list', async () => {
-      rememberSecret('ghp_installsecret0123456789');
+    it('streams Homebrew’s last lines to the row while it installs, over the socket and in the list', async () => {
       const held = gate();
       const { host } = await mac({}, ['brew'], async (_bin, _args, say) => {
-        say('==> Fetching helm\nusing token ghp_installsecret0123456789\n');
+        say('==> Fetching helm\n');
         for (let n = 1; n <= 20; n++) say(`line ${n}\n`);
         say('==> Pouring helm');
         say('--3.16.0.bottle.tar.gz\n');
@@ -414,8 +412,6 @@ describe('Local tools on this Mac', () => {
       const live = sent(socket.events, 'helm');
       expect(live.every((tool) => tool.installing)).toBe(true);
       expect(live.some((tool) => tool.output.includes('==> Fetching helm'))).toBe(true);
-      expect(live.some((tool) => tool.output.includes('using token [redacted]'))).toBe(true);
-      expect(JSON.stringify(live)).not.toContain('ghp_installsecret');
       held.open();
       await until(
         async () => row(await listOf(daemon), 'helm'),

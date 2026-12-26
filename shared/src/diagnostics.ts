@@ -336,7 +336,7 @@ export const otlpExportSettingSchema = z.object({
 export type OtlpExportSetting = z.infer<typeof otlpExportSettingSchema>;
 
 export const otlpSignalStateSchema = z.object({
-  /** The URL in use, credentials and query values redacted; null when the signal is off. */
+  /** The URL in use; null when the signal is off. */
   url: z.string().nullable(),
   source: z.enum(OtlpSource),
   /** The environment variable that set the URL. */

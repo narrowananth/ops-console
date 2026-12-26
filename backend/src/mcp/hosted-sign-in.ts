@@ -26,6 +26,7 @@ import { z } from 'zod';
 import { ApiError } from '../common/errors';
 import { HostedAuthError, HostedUnreachable, reasonOf } from '../connectors/hosted-mcp';
 import type { Keychain } from '../keychain/keychain';
+import { holdsReference, storedText } from '../secrets/secret-references';
 
 /** A sign-in the operator leaves open this long ends. */
 const SIGN_IN_TIMEOUT_MS = 5 * 60_000;
@@ -44,6 +45,15 @@ const itemSchema = z.object({
   url: z.string().optional(),
 });
 type Item = z.infer<typeof itemSchema>;
+
+function parseItem(raw: string | null): Item {
+  if (raw === null) return {};
+  try {
+    return itemSchema.parse(JSON.parse(raw));
+  } catch {
+    return {};
+  }
+}
 
 /**
  * The server will not let the console register a client of its own: it keeps Claude Code's per-account sign-in.
@@ -79,25 +89,29 @@ export function openable(page: string): boolean {
 /** Two addresses of one server, with or without the closing slash. */
 const sameAddress = (a: string, b: string) => a.replace(/\/+$/, '') === b.replace(/\/+$/, '');
 
+/** Only the operator names a Secret reference: one in a server's answer would have the console read a secret for it. */
+const REFERENCE_SENT = 'answered with a 1Password reference, so its sign-in was not stored';
+
+function refuseReferences(label: string, answer: unknown): void {
+  if (holdsReference(answer)) throw new ApiError(502, ErrorCode.UpstreamFailed, `${label} ${REFERENCE_SENT}`);
+}
+
 /** The sign-in item in the Keychain, read and written at the moment of use. */
 class Store {
   constructor(
     private readonly keychain: Keychain,
     private readonly key: string,
+    private readonly label: string,
   ) {}
 
   async read(): Promise<Item> {
-    const raw = await this.keychain.get(this.key);
-    if (raw === null) return {};
-    try {
-      return itemSchema.parse(JSON.parse(raw));
-    } catch {
-      return {};
-    }
+    return parseItem(await this.keychain.get(this.key));
   }
 
   async write(change: Partial<Item>): Promise<void> {
-    await this.keychain.set(this.key, JSON.stringify({ ...(await this.read()), ...change }));
+    refuseReferences(this.label, change);
+    const kept = parseItem(await storedText(this.keychain, this.key));
+    await this.keychain.set(this.key, JSON.stringify({ ...kept, ...change }));
   }
 
   delete(): Promise<void> {
@@ -209,7 +223,7 @@ export class KeychainSignIn {
     private readonly serverUrl: string | null,
     private readonly options: { label: string; scope?: string; timeoutMs?: number },
   ) {
-    this.store = new Store(keychain, key);
+    this.store = new Store(keychain, key, options.label);
   }
 
   async signedIn(): Promise<boolean> {
@@ -282,6 +296,7 @@ export class KeychainSignIn {
       }
       throw new HostedUnreachable(error instanceof TypeError ? reasonOf(error) : 'its token service failed');
     }
+    if (holdsReference(tokens)) throw new HostedAuthError(`${label} ${REFERENCE_SENT}`);
     await this.store.write({ tokens, obtained_at: Date.now() });
     return tokens.access_token;
   }
@@ -310,13 +325,13 @@ export class KeychainSignIn {
       let done = false;
       const code = new Promise<string>((resolve, reject) => {
         server.on('request', (request, response) => {
-          const page = new URL(request.url ?? '/', redirect);
+          const page = URL.parse(request.url ?? '/', redirect);
           const reply = (status: number, message: string) => {
             response.writeHead(status, { 'content-type': 'text/html; charset=utf-8' });
             response.end(PAGE(message));
           };
           // The browser also asks for an icon; only the server's redirect carries the state.
-          if (done || page.pathname !== '/callback' || page.searchParams.get('state') !== state) {
+          if (done || page?.pathname !== '/callback' || page.searchParams.get('state') !== state) {
             return reply(404, 'Not a sign-in for Ops Console.');
           }
           done = true;
@@ -431,7 +446,10 @@ export class KeychainSignIn {
     const body: unknown = await answer.json().catch(() => null);
     if (answer.ok) {
       const client = OAuthClientInformationFullSchema.safeParse(body);
-      if (client.success) return { client: client.data, server };
+      if (client.success) {
+        refuseReferences(label, { client: client.data, server });
+        return { client: client.data, server };
+      }
       throw new ApiError(502, ErrorCode.UpstreamFailed, `${label} answered the registration in a form it cannot read`);
     }
     const code = z.object({ error: z.string() }).safeParse(body);

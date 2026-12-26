@@ -8,6 +8,7 @@ import type {
 } from '@ops-console/shared';
 import { type ReactNode, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { consolePx, consoleRect } from '../app/ui-store';
+import { dropWhileAsking } from '../appearance/theme-css';
 import { dispatchPress } from '../keybindings/commands';
 import { useChooseFiles } from '../lib/queries';
 import { createPainter, frameCache } from './frame-painter';
@@ -762,6 +763,7 @@ function DialogPrompt({
   const field = useRef<HTMLInputElement>(null);
   const ok = useRef<HTMLButtonElement>(null);
   useEffect(() => {
+    dropWhileAsking();
     (field.current ?? ok.current)?.focus({ preventScroll: true });
   }, []);
   const answer = (accept: boolean) =>

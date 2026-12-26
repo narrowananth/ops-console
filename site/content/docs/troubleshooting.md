@@ -13,17 +13,16 @@ Find the message you see, then follow the fix. Run `ops-console doctor` first: i
 | `this Homebrew is the Intel one` | Install the native Homebrew in `/opt/homebrew` |
 | `cannot be replaced while it runs` (Windows) | Run `ops-console stop`, install again, then `ops-console start` |
 | `Apple could not verify "Ops Console" is free of malware` (macOS) | Follow [The first open on macOS](/docs/install/#the-first-open-on-macos) |
+| `isn't commonly downloaded` (Edge on Windows) | Follow [The download warning on Windows](/docs/install/#the-download-warning-on-windows) |
 | `running scripts is disabled on this system` (Windows) | Use the one-line `irm` install |
 
 ### The command is not found
 
-On macOS and Linux, `~/.local/bin` is not on your PATH. Add this line to `~/.zshrc` or `~/.bashrc`, then open a new terminal:
+Open a new terminal first: the installer's change to PATH does not reach the one it ran in. On macOS and Linux, if that does not help, `~/.local/bin` is not on your PATH. Add this line to `~/.zshrc` or `~/.bashrc`, then open another terminal:
 
 ```
 export PATH="$HOME/.local/bin:$PATH"
 ```
-
-On Windows, open a new terminal.
 
 ## The console won't start
 

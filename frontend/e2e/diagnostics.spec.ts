@@ -152,7 +152,7 @@ test('a Problem opens to each time it happened, its log and an agent, and stays 
   };
   await fail();
   await fail();
-  const sent: { description: string }[] = [];
+  const sent: { description?: string; problem?: string }[] = [];
   await page.route('**/api/triage', async (route) => {
     sent.push(route.request().postDataJSON());
     await route.fulfill({ status: 500, json: { message: 'No agent here' } });
@@ -167,7 +167,9 @@ test('a Problem opens to each time it happened, its log and an agent, and stays 
 
   await row.getByRole('button', { name: 'Ask an agent' }).click();
   await expect.poll(() => sent.length).toBe(1);
-  expect(sent[0]?.description).toMatch(/GET \/api\/e2e-problem[\s\S]*Trace id [0-9a-f]{32}/);
+  expect(sent[0]?.problem).toMatch(/GET \/api\/e2e-problem[\s\S]*Trace id [0-9a-f]{32}/);
+  // Log text is never passed off as what the operator said.
+  expect(sent[0]?.description).toBeUndefined();
 
   await row.getByRole('button', { name: 'Show in the log' }).click();
   await expect(page).toHaveURL(/view=log&at=/);

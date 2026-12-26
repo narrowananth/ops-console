@@ -1,6 +1,6 @@
 # Connections and integrations
 
-Give the agent your services and databases, and the accounts it runs on. Every secret goes to your OS secret store, and the agent never sees it.
+Give the agent your services and databases, and the accounts it runs on. Every secret goes to your OS secret store. Type one in the masked field and the agent gets a placeholder in its place.
 
 ## Connectors
 
@@ -77,9 +77,9 @@ The console keeps every password, key and token in your OS secret store under th
 
 - **Masked field**: when the agent needs a password, you type it in a Masked field. The value goes to the console, never to the agent.
 - **Placeholders**: the agent gets a placeholder such as `{{secret:1}}` in place of a secret. The console swaps the value back in only inside a call it makes itself, such as saving a Connection.
-- **Masking**: every stored secret reads `[redacted]` in pages, the transcript, tool output, Terminals, logs, and the pull request text the console posts.
+- **Output**: what a command or a service prints is shown as it is. A secret in it shows in plain text in the Session, Terminals and logs, and in a commit or a pull request that holds it.
 
-Masking changes only what you see. A run's commands run as you, so a run can still read a credential file of its own and send it on. Removing a Connection, an MCP Server, an account or a Connector deletes its secrets.
+A run's commands run as you, so a run can read a credential file of its own and send it on. Removing a Connection, an MCP Server, an account or a Connector deletes its secrets.
 
 On macOS the Keychain may ask for your login password before the console reads a secret. Answer it on the Mac, or runs that need it fail after 60 seconds.
 

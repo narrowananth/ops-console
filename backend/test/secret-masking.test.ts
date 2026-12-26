@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { maskText } from '../src/setup-tools/secret-masking';
+import { cpuTime } from './helpers';
 
 function masker() {
   const kept: string[] = [];
@@ -68,6 +69,29 @@ describe('masking a file or a fetched page', () => {
     );
     expect(kept).toEqual(['real-one']);
   });
+
+  it('swaps a value after a long name, the password of each URI in a line, and each of several private keys', () => {
+    const { kept, mask } = masker();
+    const name = `${'long.name-'.repeat(8)}db_password`;
+    expect(mask(`${name}=one ${name}: "two words"`)).toBe(`${name}={{secret:2}} ${name}: "{{secret:1}}"`);
+    expect(mask('a+tcp://u:three@db.example.com,b://v:four@db.example.com and c://w:five@db.example.com')).toBe(
+      'a+tcp://u:{{secret:3}}@db.example.com,b://v:{{secret:4}}@db.example.com and c://w:{{secret:5}}@db.example.com',
+    );
+    const key = (body: string) => `-----BEGIN PRIVATE KEY-----\n${body}\n-----END PRIVATE KEY-----`;
+    expect(mask(`${key('AAAA')}\n${key('BBBB')}\n-----BEGIN PRIVATE KEY-----\nopen`)).toBe(
+      '{{secret:6}}\n{{secret:7}}\n-----BEGIN PRIVATE KEY-----\nopen',
+    );
+    expect(kept.slice(0, 5)).toEqual(['two words', 'one', 'three', 'four', 'five']);
+  });
+
+  it.each(['pass.', 'token-', '"secret', '<pass', 'a.', 'a://b:', '-----BEGIN PRIVATE KEY-----'])(
+    'reads 200,000 characters of %s in little time',
+    async (part) => {
+      const { mask } = masker();
+      const text = part.repeat(200_000 / part.length);
+      expect(await cpuTime(() => expect(mask(text)).toBe(text))).toBeLessThan(1_000);
+    },
+  );
 
   it('leaves a placeholder already there, and an empty or boolean value, alone', () => {
     const { kept, mask } = masker();

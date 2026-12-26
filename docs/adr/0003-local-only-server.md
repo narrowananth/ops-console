@@ -6,8 +6,11 @@ the server is the same as reaching the machine. No other machine reaches the con
 separate deployment with real sign-in, not opening this port.
 
 `ops-console open` opens the page with the session token in the URL fragment, which never reaches the server; the page
-keeps it in local storage and takes it out of the address bar. A `<video>` or `<audio>` element can't send a header, so
-the page asks for a Media ticket, which answers GETs of one path for 5 minutes.
+keeps it in local storage and takes it out of the address bar. Every user of the computer can read a command line, so
+the browser `open` starts is given a file: a small page in the data folder that only the operator can read, which
+sends the browser on to that address and is deleted a minute later. Where the browser can't read it, as a snap or a
+Flatpak can't, `open` prints the link in the terminal. A `<video>` or `<audio>` element can't send a header, so the page
+asks for a Media ticket, which answers GETs of one path for 5 minutes.
 
 The Claude account hub's CLIProxy address must be a loopback address too, since every prompt and file the agent reads
 goes there. The Console relay listens on `127.0.0.1` as well, on a port of its own, and answers only a key made for a
@@ -18,12 +21,21 @@ run that is still going, since it sends each request to Anthropic signed in as o
 
 No second listener, no tunnel, no `0.0.0.0`, no CORS beyond the frontend's own origin. A request whose `Host` or
 `Origin` does not name this machine is refused, so a page whose domain now resolves to `127.0.0.1` gets nothing. A
-review flags any change that widens this.
+browser request another site started is refused too, except one that opens the home page: `open`'s page is a file, which
+a browser counts as another site. The home page holds no data, and in a signed-in console a link whose token the daemon
+refuses changes nothing. A review flags any change that widens this.
 
-The token sits in `runtime.json`, mode 600, which the operator's own processes read. An agent run's commands and file
-tools run as the operator and can read it too, then call the console's API as the operator; nothing asks first
-([ADR 0006](0006-agent-runs-are-not-sandboxed.md)). Routes that read a file a client names, and the agent's
-`read_local_file`, refuse Server-internal files (`runtime.json`, `service.env`, the database files, `/dev/fd`).
+The token sits in `runtime.json`, mode 600, in a data folder of mode 700, which the operator's own processes read. An
+agent run's commands and file tools run as the operator and can read it too, then call the console's API as the
+operator; nothing asks first ([ADR 0006](0006-agent-runs-are-not-sandboxed.md)). Routes that read a file a client names,
+and the agent's `read_local_file`, refuse Server-internal files (`runtime.json`, `service.env`, the database files and
+the copy an update keeps of them, the pages `open` writes, `/dev/fd`).
+
+A daemon that crashes leaves `runtime.json` behind and its port free for any program, another user's included, and the
+next daemon deletes the file before it listens. The CLI and the Desktop app therefore send the token only while the
+process the file names is the one that holds `daemon.lock`. The Hosted bridge and the Console tools bridge have the
+daemon prove itself: they send a random challenge without the token, and the refusal carries a hash of the challenge
+keyed with the token, which only the daemon that issued it can compute.
 
 The CLI reaches the daemon the same way: `ops-console admin`, `session`, `repo` and the other work commands call the API
 on `127.0.0.1` with the token from `runtime.json`, and on Windows so do `stop` and `update`: `POST /api/daemon/stop` has
@@ -42,8 +54,9 @@ run.
   It was built and taken out: it is deferred to a later version, to keep the console simple. It brought a second
   credential for every kind of client, a Scope on every route, and a review burden on anything the Remote port accepts,
   for one operator who mostly sits at the machine the daemon runs on.
-- **A one-use Sign-in code in place of the token on `ops-console open`'s command line**: any process listing argv could
-  read the token, but those processes run as the operator and can read `runtime.json` anyway.
+- **A one-use Sign-in code in place of the token in the link `ops-console open` opens**: it keeps the token off the
+  command line, where other users could read it. The page `open` writes does that with no second credential to issue,
+  store and expire.
 - **An MCP endpoint for agents outside the console** (`/mcp`, with its own OAuth sign-in and Client tokens), as t3code
   serves: each signed-in client starts and messages Sessions as the operator from a token kept outside the console's
   control, and it adds an OAuth server and a second credential to a console meant to stay simple.

@@ -8,14 +8,18 @@ import { ErrorCode } from '@ops-console/shared';
 import type { Response } from 'express';
 import { z } from 'zod';
 import { ApiError, parseInput } from '../common/errors';
+import { resultText } from './parts';
 
 /** A call may run as long as the agent lets it; this only ends one the tool never answers. */
 const CALL_TIMEOUT_MS = 60 * 60_000;
 
 const digest = (key: string) => createHash('sha256').update(key).digest();
 
+/** Told of a call before its tool runs; what it returns is told how the call ended: null, or the error. */
+export type CallRecorder = (name: string, args: Record<string, unknown>) => (error: string | null) => void;
+
 /** One run's tools, reached with its key. */
-type Open = { digest: Buffer; client: Client };
+type Open = { digest: Buffer; client: Client; record: CallRecorder | undefined };
 
 /**
  * The daemon's side of the Console tools bridge: each run's `ops-console` server, the very one a Claude run gets in
@@ -25,14 +29,20 @@ type Open = { digest: Buffer; client: Client };
 export class ConsoleToolsBridges {
   private readonly open = new Set<Open>();
 
-  /** Serves `server` until `close`; the key goes to the bridge through its environment. */
-  async start(server: McpSdkServerConfigWithInstance): Promise<{ key: string; close: () => Promise<void> }> {
+  /**
+   * Serves `server` until `close`; the key goes to the bridge through its environment. `record` is for an agent whose
+   * own messages do not name the console's tools: one that does records them in its driver.
+   */
+  async start(
+    server: McpSdkServerConfigWithInstance,
+    record?: CallRecorder,
+  ): Promise<{ key: string; close: () => Promise<void> }> {
     const key = randomBytes(32).toString('base64url');
     const [inside, outside] = InMemoryTransport.createLinkedPair();
     await server.instance.connect(inside);
     const client = new Client({ name: 'ops-console-bridge', version: '1.0.0' });
     await client.connect(outside);
-    const entry: Open = { digest: digest(key), client };
+    const entry: Open = { digest: digest(key), client, record };
     this.open.add(entry);
     return {
       key,
@@ -45,21 +55,32 @@ export class ConsoleToolsBridges {
 
   /** The run's tools, as its in-process server lists them. */
   async tools(key: string): Promise<unknown> {
-    return this.relay(() => this.clientOf(key).listTools());
+    return this.relay(() => this.entryOf(key).client.listTools());
   }
 
   /** Runs one tool of the run with the in-process server's handler; `signal` aborts when the bridge gives up. */
   async call(key: string, name: string, args: Record<string, unknown>, signal: AbortSignal): Promise<unknown> {
-    const client = this.clientOf(key);
-    return this.relay(() =>
-      client.callTool({ name, arguments: args }, undefined, { signal, timeout: CALL_TIMEOUT_MS }),
-    );
+    const { client, record } = this.entryOf(key);
+    return this.relay(async () => {
+      const ended = record?.(name, args);
+      try {
+        const result = await client.callTool({ name, arguments: args }, undefined, {
+          signal,
+          timeout: CALL_TIMEOUT_MS,
+        });
+        ended?.(result.isError === true ? resultText(result.content) : null);
+        return result;
+      } catch (error) {
+        ended?.(error instanceof Error ? error.message : String(error));
+        throw error;
+      }
+    });
   }
 
   /** Keys compare in constant time: a wrong one and an ended one read the same. */
-  private clientOf(key: string): Client {
+  private entryOf(key: string): Open {
     const given = digest(key);
-    for (const entry of this.open) if (timingSafeEqual(entry.digest, given)) return entry.client;
+    for (const entry of this.open) if (timingSafeEqual(entry.digest, given)) return entry;
     throw new ApiError(403, ErrorCode.Unauthorized, "This run's console tools have ended");
   }
 

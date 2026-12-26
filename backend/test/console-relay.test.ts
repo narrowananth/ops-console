@@ -953,6 +953,66 @@ describe('Custom endpoints through the Console relay', () => {
     expect(ended.status).toBe(401);
   });
 
+  it('refuses a run whose endpoint account was removed, and moves it to no other account', async () => {
+    const ctx = await start();
+    const stub = await endpointStub();
+    const id = (await api(ctx.daemon).post('/agent-accounts')).body.data.account.id as string;
+    await api(ctx.daemon).put(`/agent-accounts/${id}/endpoint`, { base_url: stub.url, api_key: 'sk-gateway-secret' });
+    const relayed = ctx.relay.codexProvider('codex', Agent.Claude, id);
+    const before = ctx.upstream.seen.length;
+    expect((await api(ctx.daemon).delete(`/agent-accounts/${id}`)).status).toBe(204);
+
+    const answer = await fetch(`${relayed?.baseUrl}/responses`, {
+      method: 'POST',
+      headers: { authorization: `Bearer ${relayed?.key}`, 'content-type': 'application/json' },
+      body: JSON.stringify({ model: 'claude-sonnet-4-5', input: 'hi', stream: true }),
+    });
+
+    expect(answer.status).toBe(401);
+    expect(ctx.upstream.seen).toHaveLength(before);
+  });
+
+  it('sends the key to no address an endpoint redirects to', async () => {
+    const ctx = await start();
+    const other = await endpointStub();
+    const redirecting = createServer((request, response) => {
+      request.resume();
+      request.on('end', () => response.writeHead(307, { location: `${other.url}${request.url}` }).end());
+    });
+    await new Promise<void>((resolve) => redirecting.listen(0, '127.0.0.1', resolve));
+    running.push({ stop: () => new Promise<void>((resolve) => redirecting.close(() => resolve())) });
+    const host = `127.0.0.1:${(redirecting.address() as AddressInfo).port}`;
+    const onEndpoint = async (agent: Agent) => {
+      const id = (await api(ctx.daemon).post('/agent-accounts', { agent })).body.data.account.id as string;
+      await api(ctx.daemon).put(`/agent-accounts/${id}/endpoint`, {
+        base_url: `http://${host}`,
+        auth: 'x-api-key',
+        api_key: 'sk-gateway-secret',
+      });
+      return id;
+    };
+
+    const codex = await ctx.relay.envFor('claude-code', {
+      agent: Agent.Codex,
+      accountId: await onEndpoint(Agent.Codex),
+    });
+    const onClaudeCode = await ask(codex);
+    expect([onClaudeCode.status, await onClaudeCode.text()]).toEqual([
+      502,
+      expect.stringContaining(`${host} answered 307`),
+    ]);
+
+    const claude = ctx.relay.codexProvider('codex', Agent.Claude, await onEndpoint(Agent.Claude));
+    const onCodex = await fetch(`${claude?.baseUrl}/responses`, {
+      method: 'POST',
+      headers: { authorization: `Bearer ${claude?.key}`, 'content-type': 'application/json' },
+      body: JSON.stringify({ model: 'claude-sonnet-4-5', input: 'hi', stream: true }),
+    });
+    expect([onCodex.status, await onCodex.text()]).toEqual([502, expect.stringContaining(`${host} answered 307`)]);
+
+    expect(other.seen).toEqual([]);
+  });
+
   it('refuses an endpoint for an agent with no API to stand in for, and a key only goes to the base it was saved for', async () => {
     const ctx = await start();
     const gemini = (await api(ctx.daemon).post('/agent-accounts', { agent: 'gemini' })).body.data.account.id;

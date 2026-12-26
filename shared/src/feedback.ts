@@ -34,7 +34,7 @@ export const feedbackSettingSchema = z.object({ mode: z.enum(FeedbackMode) });
 export type FeedbackSetting = z.infer<typeof feedbackSettingSchema>;
 export const FEEDBACK_SETTING_DEFAULT: FeedbackSetting = { mode: FeedbackMode.OnRequest };
 
-/** Longest a report's text fields are; the scrubber keeps them within it. */
+/** Longest a report's text fields are. */
 export const FEEDBACK_TEXT_MAX = 300;
 
 /** Reports from one Session in an hour, so a looping agent cannot fill the list. */
@@ -100,15 +100,20 @@ export const feedbackReportSchema = z.object({
 });
 export type FeedbackReport = z.infer<typeof feedbackReportSchema>;
 
-/** `POST /triage`: what went wrong, in the operator's words; empty to have the agent ask. */
-export const triageBodySchema = z.object({ description: z.string().trim().max(4000).default('') });
+/** `POST /triage`: what went wrong; both empty to have the agent ask. */
+export const triageBodySchema = z.object({
+  /** In the operator's words. */
+  description: z.string().trim().max(4000).default(''),
+  /** A Problem from Diagnostics: error causes and log lines, which other people may have worded. */
+  problem: z.string().trim().max(4000).default(''),
+});
 export type TriageBody = z.input<typeof triageBodySchema>;
 
 /** The Triage Session started. */
 export const triageStartedSchema = z.object({ session_id: z.string(), title: z.string() });
 export type TriageStarted = z.infer<typeof triageStartedSchema>;
 
-/** The Triage facts: what the agent is handed about this install, as Markdown, secrets masked. */
+/** The Triage facts: what the agent is handed about this install, as Markdown. */
 export const triageFactsSchema = z.object({ text: z.string() });
 export type TriageFacts = z.infer<typeof triageFactsSchema>;
 

@@ -1,3 +1,4 @@
+import { readdir, readFile } from 'node:fs/promises';
 import path from 'node:path';
 import {
   AccessLevel,
@@ -14,11 +15,15 @@ import { SETUP_INSTRUCTIONS } from '../src/agent/setup-tools';
 import { ConnectionsModule } from '../src/connections/connections.module';
 import { launchFor, pingFor, secretProblem } from '../src/connections/launch';
 import type { ServerInstaller } from '../src/connections/server-installer';
-import { joinCommand } from '../src/mcp/command-line';
+import { joinCommand, splitCommand } from '../src/mcp/command-line';
+import { materialize, parseEnv } from '../src/mcp/launcher';
 import { McpServersModule } from '../src/mcp/mcp-servers.module';
+import { resolvingKeychain } from '../src/secrets/secret-references';
 import { type AgentDaemon, api, listen, startAgentDaemon, until } from './agent-fixtures';
 import { FakeConnectionTester } from './fakes/connection-tester';
+import { FakeKeychain } from './fakes/keychain';
 import { FakeProbe } from './fakes/probe';
+import { fakeProgram, tempDir } from './helpers';
 
 const LAUNCH_DIR = path.resolve(import.meta.dirname, '../launch');
 
@@ -168,6 +173,9 @@ describe('the catalog', () => {
     expect(SETUP_INSTRUCTIONS).toContain('redis-mcp-server has no read-only mode');
     expect(SETUP_INSTRUCTIONS).toContain('mongodb+srv://');
     expect(SETUP_INSTRUCTIONS).toContain('- sqlite (SQLite): config path; secret: none;');
+    expect(SETUP_INSTRUCTIONS).toContain('- postgres (Postgres): config host, port, database, user, tls;');
+    expect(SETUP_INSTRUCTIONS).toContain('- redis (Redis): config host, port, db_index, tls;');
+    expect(SETUP_INSTRUCTIONS).toContain('- clickhouse (ClickHouse): config host, http_port, database, user, tls;');
     expect(SETUP_INSTRUCTIONS).toContain('mcp-server-starrocks has no read-only mode');
     expect(SETUP_INSTRUCTIONS).toContain('- dynamodb (DynamoDB): config region, profile, endpoint; secret: none;');
     expect(SETUP_INSTRUCTIONS).toContain('Access Levels none (No published MCP Server speaks Presto');
@@ -179,6 +187,43 @@ const READ_ONLY_TOML = path.join(LAUNCH_DIR, 'dbhub-readonly.toml');
 
 const launchAt = (type: ConnectionType, access: AccessLevel, secret: string | null = 'p@ss') =>
   launchFor({ type, config: SAMPLES[type], secret, access, launchDir: LAUNCH_DIR });
+
+describe('Postgres, Redis and ClickHouse', () => {
+  const NO_TLS = {
+    postgres: { DSN: 'postgres://reader:p%40ss@db.example.com:5432/orders?sslmode=disable' },
+    redis: { REDIS_HOST: 'redis.example.com', REDIS_PORT: '6379', REDIS_DB: '0', REDIS_PWD: 'p@ss' },
+    clickhouse: { CLICKHOUSE_SECURE: 'false', CLICKHOUSE_VERIFY: 'false' },
+  };
+
+  it.each([
+    [undefined, NO_TLS],
+    ['disable', NO_TLS],
+    [
+      'require',
+      {
+        postgres: { DSN: 'postgres://reader:p%40ss@db.example.com:5432/orders?sslmode=require' },
+        redis: { ...NO_TLS.redis, REDIS_SSL: 'true', REDIS_SSL_CERT_REQS: 'none' },
+        clickhouse: { CLICKHOUSE_SECURE: 'true', CLICKHOUSE_VERIFY: 'false' },
+      },
+    ],
+    [
+      'verify-full',
+      {
+        postgres: { DSN: 'postgres://reader:p%40ss@db.example.com:5432/orders?sslmode=verify-full' },
+        redis: { ...NO_TLS.redis, REDIS_SSL: 'true', REDIS_SSL_CERT_REQS: 'required' },
+        clickhouse: { CLICKHOUSE_SECURE: 'true', CLICKHOUSE_VERIFY: 'true' },
+      },
+    ],
+  ])('start with tls %s as each server reads it', (tls, env) => {
+    const envAt = (type: 'postgres' | 'redis' | 'clickhouse') => {
+      const config = catalogEntry(type).config.parse({ ...SAMPLES[type], ...(tls ? { tls } : {}) });
+      return launchFor({ type, config, secret: 'p@ss', access: AccessLevel.Write, launchDir: LAUNCH_DIR })?.env;
+    };
+    expect(envAt('postgres')).toEqual(env.postgres);
+    expect(envAt('redis')).toEqual(env.redis);
+    expect(envAt('clickhouse')).toMatchObject(env.clickhouse);
+  });
+});
 
 describe('SQL wire databases', () => {
   it.each([
@@ -321,6 +366,38 @@ describe('SQL wire databases', () => {
 const KEY = JSON.stringify({ project_id: 'demo', client_email: 'reader@demo.iam.example.com', private_key: 'k' });
 const TOOLBOX = 'npx -y @toolbox-sdk/server@latest --stdio --disable-version-check';
 
+describe('a secret kept in 1Password', () => {
+  /** What the server of `type` is started with, its files included, from a launch whose env the Keychain holds. */
+  async function startedWith(type: ConnectionType, secret: string) {
+    const config = type === 'kafka' ? { ...SAMPLES.kafka, sasl_user: 'svc' } : SAMPLES[type];
+    const launch = launchFor({ type, config, secret, access: AccessLevel.Write, launchDir: LAUNCH_DIR });
+    const op = fakeProgram(path.resolve(import.meta.dirname, 'fakes/op.mjs'));
+    const keychain = resolvingKeychain(new FakeKeychain(), async () => op);
+    await keychain.set('mcp:db', JSON.stringify(launch?.env));
+    const base = await tempDir();
+    const { env, args } = await materialize(
+      parseEnv((await keychain.get('mcp:db')) ?? ''),
+      splitCommand(launch?.target ?? ''),
+      base,
+    );
+    const folder = path.join(base, (await readdir(base))[0] ?? '');
+    const names = (await readdir(folder)).sort();
+    const files = await Promise.all(names.map(async (name) => [name, await readFile(path.join(folder, name), 'utf8')]));
+    // JSON doubles the backslashes of a Windows path.
+    const inJson = JSON.stringify(folder).slice(1, -1);
+    return JSON.parse(JSON.stringify({ env, args, files }).replaceAll(inJson, '<files>'));
+  }
+
+  it.each(CONNECTION_CATALOG.filter((entry) => entry.server).map((entry) => entry.id))(
+    'starts %s as if the secret had been typed',
+    async (type) => {
+      const google = ['firebase', 'bigquery', 'spanner'].includes(type);
+      const typed = await startedWith(type, google ? KEY : 'p@ss/w:rd "1" 100%');
+      expect(await startedWith(type, google ? 'op://Dev/google/key' : 'op://Dev/odd/password')).toEqual(typed);
+    },
+  );
+});
+
 describe('Google Cloud databases on the MCP Toolbox', () => {
   it('starts BigQuery with writes blocked and only the data tools below write, and everything at write', () => {
     expect(launchAt('bigquery', AccessLevel.Read, null)).toEqual({
@@ -362,14 +439,14 @@ describe('Google Cloud databases on the MCP Toolbox', () => {
     expect(pingFor('spanner')).toEqual({ tool: 'execute_sql_readonly', args: { sql: 'select 1' } });
   });
 
-  it('writes a service-account key to a file the client libraries read, and refuses a secret that is not one', () => {
+  it('writes a service-account key to a file the client libraries read, and refuses a secret that is not one', async () => {
     const launch = launchAt('bigquery', AccessLevel.Read, Buffer.from(KEY).toString('base64'));
     expect(launch?.env).toMatchObject({
       '@file:key.json': KEY,
       GOOGLE_APPLICATION_CREDENTIALS: '{{files}}/key.json',
     });
-    expect(secretProblem('spanner', SAMPLES.spanner, KEY)).toBeNull();
-    expect(secretProblem('bigquery', SAMPLES.bigquery, 'hunter2')).toMatch(/service-account key/);
+    expect(await secretProblem('spanner', SAMPLES.spanner, async () => KEY)).toBeNull();
+    expect(await secretProblem('bigquery', SAMPLES.bigquery, async () => 'hunter2')).toMatch(/service-account key/);
   });
 
   it.each([
@@ -474,6 +551,36 @@ describe('cloud warehouse and enterprise databases', () => {
       env: { motherduck_token: 'tok' },
     });
     expect(launchAt('motherduck', AccessLevel.Write, 'tok')?.target).toMatch(/ --read-write$/);
+  });
+
+  it("starts DuckDB with the operator's file name as one argument, quotes included", () => {
+    for (const file of [
+      '/Users/me/a" --init-sql "ATTACH \'x\'.duckdb',
+      '/Users/me/say "hi".duckdb',
+      '/Users/me/""',
+      "/Users/me/it's.duckdb",
+    ]) {
+      const launch = launchFor({
+        type: 'duckdb',
+        config: { path: file },
+        secret: null,
+        access: AccessLevel.Read,
+        launchDir: LAUNCH_DIR,
+      });
+      expect(splitCommand(launch?.target ?? '')).toEqual([
+        'uvx',
+        '--from',
+        'mcp-server-motherduck@latest',
+        'mcp-server-motherduck',
+        '--db-path',
+        file,
+        '--init-sql',
+        'SET enable_external_access=false; SET lock_configuration=true;',
+      ]);
+    }
+    expect(splitCommand(joinCommand(['run', '', 'x']))).toEqual(['run', '', 'x']);
+    // A command line stored earlier, and one the operator typed with single quotes.
+    expect(splitCommand(`npx "C:\\my files\\a.js" 'say "hi"'`)).toEqual(['npx', 'C:\\my files\\a.js', 'say "hi"']);
   });
 
   it('loads only the read tools of InfluxDB, DynamoDB, DM8 and Kafka below write', () => {
@@ -669,7 +776,7 @@ describe('Import from URL', () => {
   it('reads a Postgres URL, decoding the login, and takes the usual port when none is given', () => {
     expect(importConnectionUrl('postgresql://reader:p%40ss@db.example.com:6543/orders?sslmode=require')).toEqual({
       type: 'postgres',
-      config: { host: 'db.example.com', port: 6543, database: 'orders', user: 'reader' },
+      config: { host: 'db.example.com', port: 6543, database: 'orders', user: 'reader', tls: 'require' },
       secret: 'p@ss',
     });
     expect(importConnectionUrl('postgres://reader@[::1]/orders')).toEqual({
@@ -688,12 +795,20 @@ describe('Import from URL', () => {
   it('reads Redis, ClickHouse and Kafka URLs', () => {
     expect(importConnectionUrl('rediss://:secret@cache.example.com:6380/2')).toEqual({
       type: 'redis',
-      config: { host: 'cache.example.com', port: 6380, db_index: 2 },
+      config: { host: 'cache.example.com', port: 6380, db_index: 2, tls: 'verify-full' },
       secret: 'secret',
+    });
+    expect(importConnectionUrl('redis://localhost')).toEqual({
+      type: 'redis',
+      config: { host: 'localhost', port: 6379, db_index: 0 },
     });
     expect(importConnectionUrl('clickhouse://ch.example.com')).toEqual({
       type: 'clickhouse',
       config: { host: 'ch.example.com', http_port: 8123, database: 'default', user: 'default' },
+    });
+    expect(importConnectionUrl('clickhouse://ch.example.com?secure=true')).toEqual({
+      type: 'clickhouse',
+      config: { host: 'ch.example.com', http_port: 8443, database: 'default', user: 'default', tls: 'verify-full' },
     });
     expect(importConnectionUrl('kafka://b1.example.com,b2.example.com:9093?sasl_mechanism=PLAIN')).toEqual({
       type: 'kafka',

@@ -647,9 +647,7 @@ describe('a terminal', () => {
     // The program terminals get as `$BROWSER` on Linux, run here on any Unix.
     if (!WINDOWS) {
       const dir = await tempDir('ops-console-browser-');
-      const runtimeFile = path.join(dir, 'runtime.json');
-      await writeFile(runtimeFile, JSON.stringify({ port: Number(new URL(daemon.url).port), token: daemon.token }));
-      const script = await writeBrowserScript(dir, runtimeFile);
+      const script = await writeBrowserScript(dir, path.join(daemon.dataDir, 'runtime.json'));
       if (script === null) throw new Error('no $BROWSER program');
       await promisify(execFile)(script, ['http://localhost:5173/'], { env: { [PROCESS_ID_VAR]: started.id } });
       await until(

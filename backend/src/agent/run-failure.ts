@@ -1,5 +1,4 @@
 import { ErrorCode, FailureClass, RunOutcome } from '@ops-console/shared';
-import { redact } from '../action-log/redact';
 import { contentSchema } from './parts';
 
 /** The exact error a run ended on: the SDK's words or what was thrown, and the code that came with it. */
@@ -79,8 +78,8 @@ export function saidIn(content: unknown): string {
   return parsed.data.flatMap((block) => ('text' in block && block.type === 'text' ? [block.text] : [])).join('\n');
 }
 
-/** Redacted and cut, as a step's error is kept. */
-export const keptError = (text: string): string => redact(text).slice(0, 500);
+/** Cut, as a step's error is kept. */
+export const keptError = (text: string): string => text.slice(0, 500);
 
 /**
  * Why a run that ended with `outcome` failed; null for a run that did not fail. The outcome decides first, then the

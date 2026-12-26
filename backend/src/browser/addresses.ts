@@ -1,6 +1,19 @@
 import { CONSOLE_PORTS } from '@ops-console/shared';
+import type { Frame, Page } from 'playwright-core';
 
-export const isConsolePort = (port: number): boolean => (CONSOLE_PORTS as readonly number[]).includes(port);
+/** Where this process's daemon listens: `OPS_CONSOLE_PORT` moves it off `CONSOLE_PORTS`. */
+const listening = new Set<number>();
+
+/** Counts `port` as the console's own until the returned function is called. */
+export function holdConsolePort(port: number): () => void {
+  listening.add(port);
+  return function releaseConsolePort() {
+    listening.delete(port);
+  };
+}
+
+export const isConsolePort = (port: number): boolean =>
+  listening.has(port) || (CONSOLE_PORTS as readonly number[]).includes(port);
 
 const LOOPBACK = new Set(['localhost', '[::1]', '::1']);
 
@@ -47,3 +60,49 @@ export function agentMayOpen(address: string): boolean {
     return false;
   }
 }
+
+export const hostOf = (address: string): string => (URL.canParse(address) && new URL(address).hostname) || address;
+
+/** Why the agent may not touch this address, or null when it may. Blank tabs are fine. */
+export function refusal(address: string, what = 'tab'): string | null {
+  if (!address) return null;
+  if (agentMayOpen(address)) return null;
+  const url = URL.canParse(address) ? new URL(address) : null;
+  if (url && isLoopbackHost(url.hostname) && isConsolePort(Number(url.port))) {
+    return `This ${what} is on the console's own port :${url.port}. Agent tools do not work on the console.`;
+  }
+  return `This ${what} is on ${hostOf(address)}. Agent tools work on loopback pages.`;
+}
+
+const isBlank = (url: string): boolean => !url || url === 'about:blank';
+
+/** The last address a frame showed that was not blank. */
+const lastShown = new WeakMap<Frame, string>();
+
+/** Called each time a frame shows another page. */
+export function noteFrame(frame: Frame): void {
+  if (!isBlank(frame.url())) lastShown.set(frame, frame.url());
+}
+
+/** What a frame shows. An emptied one counts as the page it had: that site's other frames can still write in it. */
+export const frameAddress = (frame: Frame): string =>
+  isBlank(frame.url()) ? (lastShown.get(frame) ?? '') : frame.url();
+
+/** Why the agent may not read or act in this frame, or null when it may. A blank or inline frame follows the page around it. */
+export function frameRefusal(frame: Frame): string | null {
+  const parent = frame.parentFrame();
+  if (!parent) return null;
+  const url = frameAddress(frame);
+  const inline = !url || url === 'about:srcdoc';
+  // A blob page belongs to the origin that made it.
+  const own = inline ? null : refusal(url.startsWith('blob:') ? new URL(url).origin : url, 'frame');
+  return frameRefusal(parent) ?? own;
+}
+
+/** The frames closed to the agent, each with the refusal; a frame inside one of them is left out. */
+export const closedFrames = (page: Page): { frame: Frame; reason: string }[] =>
+  page.frames().flatMap((frame) => {
+    const reason = frameRefusal(frame);
+    const parent = frame.parentFrame();
+    return reason && parent && !frameRefusal(parent) ? [{ frame, reason }] : [];
+  });

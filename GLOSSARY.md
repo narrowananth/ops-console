@@ -233,15 +233,18 @@ _Avoid_: auto-continue
 **Access mode**:
 What the agent may do in a Session without asking: Full access (the default), Supervised, Auto-accept edits or Auto.
 Full access asks nothing, except in plan mode. In the other three, and in Full access while the Interaction mode is
-plan, Claude Code's own edit and command prompts reach the operator as Approvals. The console asks nothing on its own
-account in any mode: its tools run at once.
+plan, the agent's own edit and command prompts reach the operator as Approvals. Claude Code may save its own notes for
+a Repo with no Approval in any mode; a Verification, an Agent Review reply and a Session on a pull request's code keep
+no notes. The console asks nothing on its own account in any mode. Its tools run at once, except that in plan mode the
+agent asks before each one that does more than read.
 _Avoid_: permission mode (Claude Code's own setting, which the Access mode and the Interaction mode pick together)
 
 **Interaction mode**:
-How the agent works through a Session's next messages, beside its Access mode: default (work as usual) or plan (read
-and propose a plan, change nothing). It is set through `PATCH /sessions/:id` (`interaction_mode`) and applies from the
-next message the operator sends; the composer shows it but has no switch for it now. A Trigger, a Verification and a PR
-Round always run in default. Claude Code and Codex have plan mode; Cursor and the harness agents do not.
+How the agent works through a Session's next messages, beside its Access mode: default (work as usual) or plan (read and
+propose a plan, change nothing, though Claude Code may save its own notes). It is set through `PATCH /sessions/:id`
+(`interaction_mode`) and applies from the next message the operator sends; the composer shows it but has no switch for
+it now. A Trigger, a Verification and a PR Round always run in default. Claude Code and Codex have plan mode; Cursor and
+the harness agents do not.
 _Avoid_: plan permission, planning mode
 
 **Plan card**:
@@ -291,7 +294,7 @@ to type an answer (a Masked field when the question asks for a secret), Back, Ne
 answers survive a reload of the page; a secret is not kept.
 
 **Integration command**:
-A `pup`, `gh`, `glab`, `bkt` or `slashdocs` command the agent asks the console to run through its `run_integration` tool. The daemon runs it at once, as the operator, writes an Action Log row for it and masks stored secrets in its output.
+A `pup`, `gh`, `glab`, `bkt` or `slashdocs` command the agent asks the console to run through its `run_integration` tool. The daemon runs it at once, as the operator, and writes an Action Log row for it.
 
 **Clone folder**:
 The one folder the operator chooses for clones of repositories on a Git host. It is saved in the `repos` setting, so it stays after a restart or an update, and every clone from the Repos page goes into a new folder of it until the operator picks another. Repos already cloned stay where they are.
@@ -480,7 +483,7 @@ The section of a Report or pull request description that says how the run differ
 configuration and environment, dependencies.
 
 **Sample**:
-One log event kept on an Alert, with secret values and request body values redacted.
+One log event kept on an Alert, as its log source wrote it.
 
 **Alert**:
 One kind of failure in a Service's logs, raised by a Scan. It moves from open through verifying, verified, fixing and
@@ -740,7 +743,8 @@ the Session is deleted or the daemon exits, and shows in the Terminals dock.
 **Project file**:
 A Repo's checked-in `ops-console.json`, t3code's `t3.json` under the console's name: the Repo's Actions, how a Session
 worktree is checked out (sparse patterns, ignored files to copy), its icon, and repositories an import of its folder
-leaves out. The console reads it each time it needs it; an invalid one is ignored whole. PR Sessions never run it.
+leaves out. The console reads it each time it needs it; an invalid one is ignored whole. PR Sessions and a pull
+request's Fix sessions never run it.
 _Avoid_: t3.json, project config
 
 **Action**:
@@ -807,7 +811,7 @@ The kind of work a Spawned Session is given, which shapes what it hands back: Im
 pull request; Research, Review and Test change nothing and report.
 
 **Spawned Session result**:
-A Spawned Session's last reply when its run ended, masked and cut. It reaches the starting Session's agent once: from a
+A Spawned Session's last reply when its run ended, cut. It reaches the starting Session's agent once: from a
 wait, a status read, or else as a message from the Spawned Session.
 _Avoid_: report, output
 
@@ -869,8 +873,9 @@ them. A row's own Reset puts back one. A Repo's own settings stay.
 **Repo override**:
 A Repo's own value of one of the daemon settings a Repo can set: its default model, effort and Access mode, its text
 generation choices, its auto-settle rules and Carry on runs after a restart. It
-wins over the console's value for the Repo's Sessions. Settings shows a Repo's values when it is picked in Settings
-for; each row there is Overridden or Inherited, and Reset makes it inherit again.
+wins over the console's value for the Repo's Sessions, unless the Managed policy locks the setting. Settings shows a
+Repo's values when it is picked in Settings for; each row there is Overridden or Inherited, and Reset makes it inherit
+again.
 _Avoid_: project setting, scoped setting
 
 **Sidebar**:
@@ -973,20 +978,10 @@ the Service's Git URL.
 The console tools a Session message gets in any Session but a PR Session to set things up: save, edit, check, list and delete
 Connections (a save of a database that is a Connection already changes that one), find the Found databases, add and sign in remote MCP Servers and Connectors, read files, folders, pages
 and other apps' Keychain items with secrets swapped for Secret placeholders, and ask for a secret in a Masked field.
-Each runs at once, with no Approval. A save, or an edit of the config or secret, checks the credentials with one real
-read first and changes nothing when it fails, unless the agent turns `check` off or the type has no server to check
-with. Jobs, PR Sessions and Reply in thread do not get them.
+Each runs at once, with no Approval outside plan mode. A save, or an edit of the config or secret, checks the
+credentials with one real read first and changes nothing when it fails, unless the agent turns `check` off or the type
+has no server to check with. Jobs, PR Sessions and Reply in thread do not get them.
 _Avoid_: anonymous tools
-
-**Masking**:
-The one rule the console holds over a run: a password or credential the console stores in the Keychain is never shown in
-plain text. Wherever it would reach the operator (a page, the transcript, tool output, the Action Log, the Terminals
-dock's output, a log, or text the console posts to a Git host) it reads `[redacted]`. A field that holds one of the
-console's own fixed words keeps it: a Connection's type, Access Level and status, and a Connector's id. Masking never
-blocks a call.
-Screenshots and page content in the Browser panel, binary files, and data at rest (Claude Code's transcripts,
-`state.db`) are not masked.
-_Avoid_: redaction (a Sample's values are redacted by pattern), censoring
 
 **Masked field**:
 The password input a Session shows when its agent needs a secret the operator has to type: for `request_secret`, or
@@ -996,8 +991,8 @@ transcript or the logs, and the agent gets a Secret placeholder.
 **Secret placeholder**:
 The `{{secret:<n>}}` token a Session's agent gets in place of a secret: one the operator typed in a Masked field,
 or one the console swapped out of a file, page or Keychain item it read. The daemon keeps the value in memory for that
-Session and swaps it back in only inside a call it runs itself, such as a connection test or a save. Masking covers what
-the operator sees; a Secret placeholder covers what the agent gets.
+Session and swaps it back in only inside a call it runs itself, such as a connection test or a save. When a check's
+error repeats the value, the agent gets the placeholder there too.
 
 **Pasted secret**:
 A key, token or connection-string password pasted into the composer. The daemon keeps it for the Session as it keeps a
@@ -1007,8 +1002,8 @@ offers Remove from message, Keep masked, and Paste as is while the page still ho
 **Secret reference**:
 A stored value that names where a secret lives instead of holding it: 1Password's `op://<vault>/<item>/<field>`. It
 may stand for a whole Keychain item or for a string inside one, such as an MCP Server's env var or a Connection's
-password. The Keychain keeps the reference; the daemon reads the secret through its Secret provider at each use, keeps
-it in memory for five minutes and masks it from then on. The reference itself is not masked.
+password. The Keychain keeps the reference; the daemon reads the secret through its Secret provider at each use and
+keeps it in memory for five minutes.
 _Avoid_: secret link, vault path
 
 **Secret provider**:
@@ -1120,8 +1115,7 @@ rows whose values differ marked.
 
 **Action Log**:
 The record of every action the agent took outside its own process: query, shell command, git command,
-message, ticket, PR. Each row is written before the action runs, and a stored secret in it reads `[redacted]`. It is
-never pruned.
+message, ticket, PR. Each row is written before the action runs. It is never pruned.
 _Avoid_: audit trail, history
 
 ### Console
@@ -1338,9 +1332,9 @@ When a Session's agent may file a Feedback report: `off`, `on_request` (only whe
 
 **Triage Session**:
 An Anonymous Session whose agent looks into a problem with Ops Console itself. Its first message carries the triage
-playbook, this install's facts (version, OS, data and log folders, the daemon's latest warnings and errors, masked) and
-what went wrong, if the operator said. It drafts a GitHub issue; nothing is filed from it. The palette's Triage an issue,
-Diagnostics and `ops-console triage` start one. A Verification is the agent's look at an Alert, not at the console.
+playbook, what went wrong, if the operator said, and this install's facts (version, OS, data and log folders, the
+daemon's latest warnings and errors, marked as data). It drafts a GitHub issue; nothing is filed from it. The palette's
+Triage an issue, Diagnostics and `ops-console triage` start one. A Verification is the agent's look at an Alert, not at the console.
 _Avoid_: support chat, debug Session
 
 **Media ticket**:
@@ -1348,8 +1342,10 @@ A 5-minute credential for one GET path, which a `<video>` or `<audio>` element c
 no header, so a video streams and seeks without loading whole.
 
 **Server-internal file**:
-A file in the console's own data that no route naming a file, and no `read_local_file`, will read: `runtime.json`,
-`service.env`, the database files in the data folder, and `/dev/fd`.
+A file in the console's own data that no route naming a file will read or save, and no `read_local_file` will read:
+`runtime.json`, `service.env`, the database files in the data folder and the copy an update keeps in `db-backup/`, the
+pages `ops-console open` writes to `open-pages/`, and paths that can name any file, such as `/dev/fd` and macOS's
+`/.vol`.
 
 **Session token**:
 The per-start credential in the runtime file. Every API request and socket carries it; `ops-console open` brings it to
@@ -1374,8 +1370,8 @@ _Avoid_: channel (in prose), branch
 
 **Window row**:
 The page's own top rows in the Desktop app's main window, which drag it in place of a title bar: the sidebar's, with the
-macOS traffic lights on it, and the open page's, which on Windows and Linux leaves room at its right for the window
-buttons. Session windows and browser tabs have the system's bar or none.
+macOS traffic lights before its logo, and the open page's, which on Windows and Linux leaves room at its right for the
+window buttons. Session windows and browser tabs have the system's bar or none.
 _Avoid_: title bar, window bar, drag region
 
 **Appearance mode**:

@@ -5,7 +5,6 @@ import { ActionLogService } from '../action-log/action-log.service';
 import { agentComments, type repos } from '../db/schema';
 import { STORE, type Store } from '../db/store';
 import { GIT, Git } from '../repos/git';
-import { maskSecrets } from '../secrets/secret-values';
 import { GIT_HOSTS, type GitHosts, type HostComment } from './git-host';
 import { HookCommits } from './hook-commits';
 
@@ -30,7 +29,7 @@ export const fileLine = (comment: { file_path: string | null; line: number | nul
 
 /**
  * What a PR action Session's tool call writes to the Git host on the agent's behalf: replies, resolves and the push.
- * Each is an Action Log row, made before it runs. A reply and a commit message go out with the secret values masked.
+ * Each is an Action Log row, made before it runs.
  */
 @Injectable()
 export class PrHostWrites {
@@ -54,7 +53,7 @@ export class PrHostWrites {
     try {
       const posted = await this.hosts
         .for(repo.host)
-        .postComment(slug, number, { body: maskSecrets(body), head_sha: '', parent_id: rootId });
+        .postComment(slug, number, { body, head_sha: '', parent_id: rootId });
       this.store.write((tx, emit) => {
         tx.insert(agentComments)
           .values({ repoId: repo.id, prNumber: number, commentId: posted.id, agentReviewId: null })
@@ -78,7 +77,7 @@ export class PrHostWrites {
     const run = { sessionId, actionId: `address-comments-${sessionId}`, repoId: null, action: GitAction.Commit };
     this.hookCommits.progress(run, GitActionProgressKind.Started, {});
     try {
-      const sha = await this.hookCommits.commit(run, dir, maskSecrets(message), null, async (command, work) => {
+      const sha = await this.hookCommits.commit(run, dir, message, null, async (command, work) => {
         const row = this.actionLog.start({
           sessionId,
           kind: ActionKind.Git,

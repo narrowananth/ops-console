@@ -376,7 +376,7 @@ export function SessionComposer({
       if (empty || uploading) return false;
       const { message_id: messageId, text: written } = edit;
       // A promise, so the edit closes also when the operator moved to another page meanwhile.
-      queue.edit.mutateAsync({ messageId, text: message.text }).then(
+      queue.edit.mutateAsync({ messageId, text: message.text, typed: written }).then(
         () => {
           settleQueuedEdit(id, messageId, written);
           // Only the opposite-action shortcut asks a saved message to steer, as for a new follow-up.
@@ -419,6 +419,12 @@ export function SessionComposer({
     const sentComments = comments;
     const sentCites = takeCiteNote(id, cites);
     const outgoingText = withReviewComments(withCites(message.text, sentCites), sentComments);
+    // The operator's own words, without the passages, lines and elements the message quotes.
+    const words = [typed, ...sentCites.map((cite) => cite.comment), ...sentComments.map((comment) => comment.text)];
+    const outgoing = {
+      text: outgoingText,
+      ...(outgoingText === typed.trim() ? {} : { typed: words.filter(Boolean).join('\n\n') }),
+    };
     clearReviewComments(id);
     clearCites(id);
     // The files leave the Draft at the click. A promise, not the mutation's own callbacks, settles it: it runs after
@@ -438,7 +444,7 @@ export function SessionComposer({
       addCites(id, sentCites);
     };
     if (running) {
-      (steer ? queue.steer : queue.queue).mutateAsync(outgoingText).then(({ data }) => {
+      (steer ? queue.steer : queue.queue).mutateAsync(outgoing).then(({ data }) => {
         sent();
         showNote(data);
       }, refused);
@@ -446,7 +452,7 @@ export function SessionComposer({
     }
     if (fanning) {
       const skill = message.skill ? { skill: message.skill } : {};
-      fanOut.mutateAsync({ text: outgoingText, models: fanning, ...skill }).then(({ started }) => {
+      fanOut.mutateAsync({ ...outgoing, models: fanning, ...skill }).then(({ started }) => {
         const failed = started.filter((one) => one.session_id === null);
         const others = started.filter((one) => one.session_id !== null && one.session_id !== id).length;
         if (failed.length === started.length) return refused();
@@ -466,7 +472,7 @@ export function SessionComposer({
       }, refused);
       return true;
     }
-    send.mutateAsync({ text: outgoingText, ...(message.skill ? { skill: message.skill } : {}) }).then(sent, refused);
+    send.mutateAsync({ ...outgoing, ...(message.skill ? { skill: message.skill } : {}) }).then(sent, refused);
     return true;
   };
 

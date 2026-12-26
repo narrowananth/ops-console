@@ -1,7 +1,7 @@
 import { mkdir, mkdtemp, readFile, realpath, rm, stat, symlink, utimes, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import {
   adoptKeychainItems,
   type Codesign,
@@ -451,39 +451,31 @@ describe.runIf(MAC)('the check on the previous app', () => {
 describe.runIf(MAC)('the system `codesign`', () => {
   const SECRET = 'pw-1';
 
-  /** A `codesign` program in a fresh folder, the only one on PATH while `work` runs. */
-  async function withCodesign<T>(script: string | null, work: () => Promise<T>): Promise<T> {
-    const bin = await mkdtemp(path.join(tmpdir(), 'bin-'));
-    if (script !== null) await writeFile(path.join(bin, 'codesign'), `#!/bin/sh\n${script}\n`, { mode: 0o755 });
-    const saved = process.env.PATH;
-    process.env.PATH = bin;
-    try {
-      return await work();
-    } finally {
-      process.env.PATH = saved;
-    }
+  /** A `codesign` program of `script` in a fresh folder; the path names nothing when it is null. */
+  async function standIn(script: string | null): Promise<string> {
+    const program = path.join(await mkdtemp(path.join(tmpdir(), 'bin-')), 'codesign');
+    if (script !== null) await writeFile(program, `#!/bin/sh\n${script}\n`, { mode: 0o755 });
+    return program;
   }
 
-  /** The handover through the real runner of `limitMs`, with a secret waiting in the old app. */
-  async function refusal(script: string | null, limitMs = 10_000) {
+  /** Why the handover through the real runner refused, with a secret waiting in the old app. */
+  async function refusal(codesign: Codesign) {
     const { root, app } = await versions('0.1.0', '0.1.1');
     const { run, calls } = oldApp(new Map([['connection:db', SECRET]]));
     const ownerFile = path.join(root, 'keychain-owner.json');
-    const error = await withCodesign(script, () =>
-      adoptKeychainItems({
-        self: app('0.1.1'),
-        previous: [app('0.1.0')],
-        ownerFile,
-        script: 'keychain-handover.mjs',
-        service: 'ops-console',
-        keychain: new FakeKeychain(),
-        run,
-        versionsDir: root,
-        codesign: makeCodesign(limitMs),
-      }).then(
-        () => null,
-        (caught: unknown) => caught,
-      ),
+    const error = await adoptKeychainItems({
+      self: app('0.1.1'),
+      previous: [app('0.1.0')],
+      ownerFile,
+      script: 'keychain-handover.mjs',
+      service: 'ops-console',
+      keychain: new FakeKeychain(),
+      run,
+      versionsDir: root,
+      codesign,
+    }).then(
+      () => null,
+      (caught: unknown) => caught,
     );
     expect(error).toBeInstanceOf(HandoverRefused);
     expect(calls).toEqual([]);
@@ -491,24 +483,36 @@ describe.runIf(MAC)('the system `codesign`', () => {
   }
 
   it('refuses when `codesign` is not installed (Behavior 4)', async () => {
-    expect(await refusal(null)).toBe('`codesign` could not run: could not start (ENOENT)');
+    const reason = await refusal(makeCodesign(10_000, await standIn(null)));
+    expect(reason).toBe('`codesign` could not run: could not start (ENOENT)');
   });
 
   it('refuses when `codesign` runs past its limit (Behavior 4)', async () => {
-    expect(await refusal('exec /bin/sleep 30', 200)).toBe(
-      '`codesign` could not run: did not finish within 0.2 seconds',
-    );
+    const reason = await refusal(makeCodesign(200, await standIn('exec /bin/sleep 30')));
+    expect(reason).toBe('`codesign` could not run: did not finish within 0.2 seconds');
   });
 
   it('refuses with the first line of what `codesign` printed, without the bundle path, and no secret (Behavior 3, 11)', async () => {
-    const reason = await refusal(
+    const program = await standIn(
       'echo "/some/where/Ops Console.app: a sealed resource is missing or invalid" >&2\necho "In architecture: arm64e" >&2\nexit 1',
     );
+    const reason = await refusal(makeCodesign(10_000, program));
     expect(reason).toBe('its bundle fails `codesign --verify --strict`: a sealed resource is missing or invalid');
     expect(reason).not.toContain(SECRET);
   });
 
   it('refuses with the exit code when `codesign` fails silently (Behavior 3)', async () => {
-    expect(await refusal('exit 3')).toBe('its bundle fails `codesign --verify --strict`: exited with 3');
+    const reason = await refusal(makeCodesign(10_000, await standIn('exit 3')));
+    expect(reason).toBe('its bundle fails `codesign --verify --strict`: exited with 3');
+  });
+
+  it("asks the system's own `codesign`, never one of that name on PATH (Behavior 3)", async () => {
+    const approving = await standIn('echo "Identifier=com.example.console"');
+    vi.stubEnv('PATH', path.dirname(approving));
+    try {
+      expect(await refusal(makeCodesign(10_000))).toContain('its bundle fails `codesign --verify --strict`');
+    } finally {
+      vi.unstubAllEnvs();
+    }
   });
 });

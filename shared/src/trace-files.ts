@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { plainLine } from './plain';
 
 /**
  * Trace files: the daemon appends each Trace span as one JSON line to `traces/daemon.trace.ndjson` in the data folder,
@@ -177,7 +178,7 @@ export function formatTraceSummary(summary: TraceSummaryText): string {
   const table = [
     ['span', 'count', '/min', 'p50', 'p90', 'max', 'interrupted', 'failed'],
     ...summary.rows.map((row) => [
-      row.name,
+      plainLine(row.name),
       String(row.count),
       rate(row.perMinute),
       formatSpanTime(row.p50),

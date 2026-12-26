@@ -1,6 +1,6 @@
 import { readFileSync } from 'node:fs';
 import { expect, test } from '@playwright/test';
-import { fakeSession } from './fixtures';
+import { fakeSession, readFromItsOwnTab, TOKEN_READER } from './fixtures';
 import { DAEMON_FILE } from './global-setup';
 
 const daemon: { url: string; token: string } = JSON.parse(readFileSync(DAEMON_FILE, 'utf8'));
@@ -94,4 +94,21 @@ test("the Session panel lists the Repo's Actions and runs one", async ({ page })
   const panel = page.getByRole('complementary', { name: 'Session' });
   await panel.getByRole('button', { name: 'Run Dev' }).click();
   await expect.poll(() => runs).toEqual(['dev']);
+});
+
+test('a Repo’s SVG icon draws on its card, and opened by itself it reads nothing of the console', async ({ page }) => {
+  await page.route('**/api/repos', (route) =>
+    route.fulfill({ json: { data: [repo('orders-api', { id: 'r1' })], meta: { next_cursor: null } } }),
+  );
+  await page.route('**/api/repos/r1/icon', (route) =>
+    route.fulfill({
+      contentType: 'image/svg+xml',
+      body: `<svg xmlns="http://www.w3.org/2000/svg" width="40" height="40"><rect width="40" height="40" fill="#38c"/><script>${TOKEN_READER}</script></svg>`,
+    }),
+  );
+  await page.goto(`${daemon.url}/repos#token=${daemon.token}`);
+
+  const icon = page.locator('img').first();
+  await expect.poll(() => icon.evaluate((img: HTMLImageElement) => img.naturalWidth)).toBe(40);
+  expect(await readFromItsOwnTab(page, await icon.getAttribute('src'))).toBe('nothing');
 });

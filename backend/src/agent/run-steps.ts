@@ -1,7 +1,6 @@
 import { Inject, Injectable, type OnModuleDestroy } from '@nestjs/common';
 import { RunOutcome, type RunPurpose, type Subagent, SubagentStatus } from '@ops-console/shared';
 import { and, desc, eq, gte, inArray, isNull, notInArray, or, sql } from 'drizzle-orm';
-import { redact } from '../action-log/redact';
 import { runAgents, runOutcomes, runSteps, runUsage, sessions } from '../db/schema';
 import { type Db, STORE, type Store, type Tx } from '../db/store';
 import { mergeLines, sumTokens, type UsageLine } from './pricing';
@@ -93,7 +92,7 @@ export class RunStepsLog implements OnModuleDestroy {
           taskId: agent.id,
           parentId: agent.parent_id,
           type: agent.type,
-          description: redact(agent.description).slice(0, 200),
+          description: agent.description.slice(0, 200),
           status: SubagentStatus.Working,
           startedAt: agent.started_at,
           toolUseId,
@@ -199,7 +198,7 @@ export class RunStepsLog implements OnModuleDestroy {
       runStartedAt: run.createdAt,
       agentId: step.agentId,
       tool: step.tool,
-      summary: redact(step.summary).slice(0, 300),
+      summary: step.summary.slice(0, 300),
       phase: phaseOf(step.tool),
       startedAt: new Date().toISOString(),
     };
@@ -210,7 +209,7 @@ export class RunStepsLog implements OnModuleDestroy {
     const set = {
       finishedAt: new Date().toISOString(),
       ok: outcome.ok,
-      error: outcome.error === undefined ? null : redact(outcome.error).slice(0, 500),
+      error: outcome.error === undefined ? null : keptError(outcome.error),
     };
     this.queue((tx) =>
       tx

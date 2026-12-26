@@ -1,7 +1,6 @@
 import type { Readable } from 'node:stream';
 import { pipeline } from 'node:stream';
 import type { Request, Response } from 'express';
-import { maskFile, masks } from '../secrets/masked-file';
 
 /** A file a route sends: its type, size and change time, and its bytes from `start` to `end` inclusive. */
 export type ServedFile = {
@@ -46,9 +45,8 @@ export function parseRange(
 
 /**
  * Sends a Session's attachment or output file. Every response is locked down (`FILE_POLICY`, no sniffing; bytes the
- * console would never show as a page download instead). An unmasked file answers `If-None-Match` with 304 and a
- * `Range` with 206, so a video seeks without loading whole. Text with stored secret values masked has a length and
- * content that change with the secrets, so it goes whole and uncached.
+ * console would never show as a page download instead). It answers `If-None-Match` with 304 and a `Range` with 206, so
+ * a video seeks without loading whole.
  */
 export function serveFile(request: Request, response: Response, file: ServedFile): void {
   response.setHeader('Content-Type', file.type);
@@ -58,13 +56,6 @@ export function serveFile(request: Request, response: Response, file: ServedFile
     file.type === 'application/pdf' ? "frame-ancestors 'self'" : FILE_POLICY,
   );
   response.setHeader('Content-Disposition', file.type === 'application/octet-stream' ? 'attachment' : 'inline');
-  if (masks(file.type)) {
-    const masked = maskFile({ stream: file.read(), type: file.type, size: file.size });
-    response.setHeader('Cache-Control', 'no-store');
-    response.status(200);
-    pipeline(masked.stream, response, () => {});
-    return;
-  }
   const etag = `W/"${file.size.toString(16)}-${Math.floor(file.modifiedMs).toString(16)}"`;
   response.setHeader('Cache-Control', 'private, no-cache');
   response.setHeader('ETag', etag);

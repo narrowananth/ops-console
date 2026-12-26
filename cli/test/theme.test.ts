@@ -35,7 +35,9 @@ async function fakeDaemon() {
       }
       if (key === 'PUT /api/themes/defaults' && body) {
         if (body.theme_id === 'nowhere') {
-          return send(404, { error: { code: 'not_found', message: 'No theme "nowhere" is published or built in' } });
+          return send(404, {
+            error: { code: 'not_found', message: 'No theme "nowhere" is published or built in\u001b[2J' },
+          });
         }
         if (body.theme_id) defaults = { ...defaults, theme: body.theme_id, theme_set_at: 'now' };
         if (body.appearance) defaults = { ...defaults, appearance: body.appearance, appearance_set_at: 'now' };
@@ -56,6 +58,7 @@ async function fakeDaemon() {
       token: 't0ken',
     }),
   );
+  await writeFile(path.join(dataDir, 'daemon.lock'), `${process.pid}\n`);
   return { calls, dataDir, close: () => new Promise((resolve) => server.close(resolve)) };
 }
 
@@ -87,7 +90,7 @@ describe('ops-console theme', () => {
 
     const refused = await cli(daemon.dataDir, ['theme', 'set', 'nowhere']);
     expect(refused.code).toBe(1);
-    expect(refused.stderr).toContain('No theme "nowhere"');
+    expect(refused.stderr).toContain('No theme "nowhere" is published or built in\\u001b[2J');
     expect((await cli(daemon.dataDir, ['theme', 'set', '--appearance', 'dim'])).code).toBe(2);
   });
 

@@ -1,6 +1,6 @@
 import { z } from 'zod';
 import { AccessLevel, CONNECTION_CATALOG, type ConnectionType, connectionTypeSchema } from './connection-catalog';
-import { HealthStatus } from './mcp';
+import { HealthStatus, NO_DOUBLE_UNDERSCORE } from './mcp';
 
 export * from './connection-catalog';
 
@@ -54,7 +54,10 @@ export const connectionListSchema = z.object({
   meta: z.object({ next_cursor: z.null() }),
 });
 
-const nameSchema = z.string().regex(/^[A-Za-z0-9_.-]+$/, 'letters, digits, dot, dash and underscore only');
+const nameSchema = z
+  .string()
+  .regex(/^[A-Za-z0-9_.-]+$/, 'letters, digits, dot, dash and underscore only')
+  .refine((name) => !name.includes('__'), NO_DOUBLE_UNDERSCORE);
 
 export const createConnectionSchema = z.object({
   name: nameSchema,

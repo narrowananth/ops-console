@@ -50,8 +50,9 @@ spec per area: [docs/specs](docs/specs), starting at [docs/specs/system.md](docs
 - **With administrator access.** On by default, a run can also run commands as the machine's administrator: `sudo -A`
   with no prompt on macOS and Linux, from your sudo password in the OS secret store, and an elevated console on Windows
   ([ADR 0015](docs/adr/0015-administrator-access-by-default.md)). Programs you start outside the console still ask.
-- **Secrets are masked.** A password or key the console keeps in the OS secret store shows as `[redacted]` on every page,
-  in the transcript, the logs, Terminals output and the text the console posts to a Git host
+- **What a run prints shows as it is.** The console keeps your passwords and keys in the OS secret store and never puts
+  them on a page itself, but it does not look for secrets in output. One that a command prints shows in plain text in
+  the Session, the logs and Terminals, and in a commit or a pull request that holds it
   ([ADR 0004](docs/adr/0004-secrets-in-keychain.md)).
 - **The console pushes.** It pushes branches, opens pull requests and posts replies with your git access, and records
   what it pushed ([ADR 0002](docs/adr/0002-console-pushes-and-opens-pull-requests.md)).

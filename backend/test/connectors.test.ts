@@ -26,9 +26,10 @@ import type { ProgramInstaller } from '../src/connectors/program-installer';
 import { connectors, healthChecks } from '../src/db/schema';
 import { STORE, type Store } from '../src/db/store';
 import { type InstallRoute, installRoute } from '../src/machine/package-manager';
+import { materialize, parseEnv } from '../src/mcp/launcher';
 import { McpServersModule } from '../src/mcp/mcp-servers.module';
 import { McpServersService } from '../src/mcp/mcp-servers.service';
-import { forgetSecrets, rememberSecret } from '../src/secrets/secret-values';
+import { resolvingKeychain } from '../src/secrets/secret-references';
 import { type AgentDaemon, api, listen, signIn, startAgentDaemon, until } from './agent-fixtures';
 import { FakeClaudeCredentials } from './fakes/claude-credentials';
 import { FakeConnectorTools } from './fakes/connector-tools';
@@ -40,7 +41,7 @@ import { FakeMicrosoft365 } from './fakes/microsoft-365';
 import { FakeNerdGraph } from './fakes/nerdgraph';
 import { FakeNewRelic } from './fakes/new-relic-logs';
 import { FakeProbe } from './fakes/probe';
-import { launched } from './helpers';
+import { fakeProgram, launched } from './helpers';
 
 const running: AgentDaemon[] = [];
 const googles: FakeGoogle[] = [];
@@ -106,6 +107,8 @@ async function start(
     google?: 'shipped' | 'none';
     signInMs?: number;
     keychain?: FakeKeychain;
+    /** A stand-in for 1Password's CLI. */
+    op?: string;
     /** The OS the installs are for, macOS unless a test says, and whether Homebrew is there. */
     os?: { platform: string; brew: boolean };
   } = {},
@@ -127,6 +130,7 @@ async function start(
   const ms365 = await FakeMicrosoft365.start(options.signInMs, options.signInMs);
   const daemon = await startAgentDaemon({
     ...(options.keychain ? { keychain: options.keychain } : {}),
+    op: options.op,
     modules: [
       McpServersModule.forRoot({ probe, launcher: '/opt/ops-console' }),
       ConnectorsModule.forRoot({
@@ -1025,21 +1029,6 @@ describe('deleting', () => {
     expect(await mcpServer(ctx, 'atlassian')).toMatchObject({ registered: true });
     await deleted(ctx, ConnectorId.Bitbucket, 'atlassian');
   });
-
-  it('reads Loki as at its defaults after Delete while a stored secret masks localhost in its config', async () => {
-    const ctx = await start();
-    rememberSecret('localhost');
-    try {
-      await api(ctx.daemon).patch('/connectors/loki_logs', { config: { environments: ['prod', 'staging'] } });
-      expect(await one(ctx, 'loki_logs')).toMatchObject({ customized: true });
-      const response = await api(ctx.daemon).delete('/connectors/loki_logs');
-      expect(response.body.data.config.parked.url).toBe('http://[redacted]:3100');
-      expect(response.body.data.customized).toBe(false);
-      expect(await one(ctx, 'loki_logs')).toMatchObject({ customized: false });
-    } finally {
-      forgetSecrets();
-    }
-  });
 });
 
 describe('needing a Connector', () => {
@@ -1897,7 +1886,7 @@ describe('Render Connector', () => {
 
   it('refuses a missing, blank or oversized key before anything starts', async () => {
     const ctx = await start();
-    // A key of under 8 characters is no Render key, and scrubbing it would hide every letter it holds in an error.
+    // A key of under 8 characters is no Render key.
     for (const body of [
       {},
       { api_key: '' },
@@ -2002,13 +1991,12 @@ describe('Render Connector', () => {
     );
   });
 
-  it('never lets the key out: not in a response, an event, the log, a row, a config file or an error', async () => {
+  it('never lets the key out: not in a response, an event, the log, a row or a config file', async () => {
     const ctx = await start();
     const { events, close } = await listen(ctx.daemon);
     const bodies: unknown[] = [];
-    // A server that echoes the whole header, or the key alone, in its failure reads without either.
     for (const dir of ctx.dirs) {
-      ctx.probe.set(dir, 'render', { status: 'failed', error: `401 for Authorization: Bearer ${KEY} (key ${KEY})` });
+      ctx.probe.set(dir, 'render', { status: 'failed', error: '401 Unauthorized' });
     }
     bodies.push((await connectWith(ctx, KEY)).body);
     await until(
@@ -2212,7 +2200,7 @@ describe('Terraform Connector', () => {
 
   it('refuses a missing, blank or oversized key before anything starts', async () => {
     const ctx = await start();
-    // A key of under 8 characters is no Terraform token, and scrubbing it would hide every letter it holds in an error.
+    // A key of under 8 characters is no Terraform token.
     for (const body of [
       {},
       { api_key: '' },
@@ -2271,13 +2259,12 @@ describe('Terraform Connector', () => {
     );
   });
 
-  it('never lets the key out: not in a response, an event, the log, a row, a config file or an error', async () => {
+  it('never lets the key out: not in a response, an event, the log, a row or a config file', async () => {
     const ctx = await start();
     const { events, close } = await listen(ctx.daemon);
     const bodies: unknown[] = [];
-    // A server that echoes the whole header, or the key alone, in its failure reads without either.
     for (const dir of ctx.dirs) {
-      ctx.probe.set(dir, 'terraform', { status: 'failed', error: `401 for Authorization: Bearer ${KEY} (key ${KEY})` });
+      ctx.probe.set(dir, 'terraform', { status: 'failed', error: '401 Unauthorized' });
     }
     bodies.push((await connectWith(ctx, KEY)).body);
     await until(
@@ -2469,6 +2456,79 @@ describe('Vercel, Cloudflare and Stripe Connectors', () => {
       expect(await mcpServer(ctx, id), id).toMatchObject({ registered: true });
       expect((await one(ctx, id)).status, id).toBe('ok');
     }
+  });
+});
+
+describe('a Secret reference as the key of a Connector', () => {
+  const OP = fakeProgram(path.resolve(import.meta.dirname, 'fakes/op.mjs'));
+  const REFERENCE = 'op://Dev/db/password';
+  const SECRET = 's3cr3t-pass-1';
+  const basic = (user: string) => Buffer.from(`${user}:${SECRET}`).toString('base64');
+  type Case = { id: string; server: string; body: Record<string, string>; name: string; value: string };
+  const cases: Case[] = [
+    {
+      id: 'render',
+      server: 'render',
+      body: { api_key: REFERENCE },
+      name: 'RENDER_AUTH',
+      value: `Bearer ${SECRET}`,
+    },
+    {
+      id: 'terraform',
+      server: 'terraform',
+      body: { api_key: REFERENCE },
+      name: 'TERRAFORM_AUTH',
+      value: `Bearer ${SECRET}`,
+    },
+    {
+      id: 'jenkins',
+      server: 'jenkins',
+      body: { username: 'ada}{x', api_key: REFERENCE },
+      name: 'JENKINS_AUTH',
+      value: `Basic ${basic('ada}{x')}`,
+    },
+    {
+      id: 'azure_devops',
+      server: 'azure-devops',
+      body: { organization: 'example-org', auth: 'pat', pat: REFERENCE },
+      name: 'PERSONAL_ACCESS_TOKEN',
+      value: basic('ops-console'),
+    },
+  ];
+
+  it.each(cases)('is stored for $id, kept by a Reconnect, and read when the server starts', async (one_) => {
+    const { id, server, body, name, value } = one_;
+    const health = http.createServer((_req, res) => res.end('{}'));
+    await new Promise<void>((resolve) => health.listen(0, '127.0.0.1', resolve));
+    hostedServers.push({ close: () => new Promise((resolve) => health.close(() => resolve())) });
+    const url = `http://127.0.0.1:${(health.address() as AddressInfo).port}`;
+    const ctx = await start({ op: OP });
+    const connect = async (sent: Record<string, string>) => {
+      expect((await api(ctx.daemon).post(`/connectors/${id}/connect`, sent)).status).toBe(202);
+      await until(
+        () => one(ctx, id),
+        (row) => row.status === 'ok' && row.sign_in === null,
+        'the connect',
+      );
+    };
+    /** What the launcher starts the server with. */
+    const startedWith = async () => {
+      const stored = await resolvingKeychain(ctx.keychain, async () => OP).get(`mcp:${server}`);
+      return (await materialize(parseEnv(stored ?? ''), [])).env;
+    };
+    await connect(id === 'jenkins' ? { ...body, url } : body);
+
+    expect(await startedWith()).toEqual({ [name]: value });
+    expect((await mcpServer(ctx, server))?.env_keys).toEqual([name]);
+    const kept = ctx.keychain.values.get(`mcp:${server}`);
+    await connect({});
+    expect(ctx.keychain.values.get(`mcp:${server}`)).toBe(kept);
+
+    // The whole header in 1Password, set on the MCP Servers page.
+    await api(ctx.daemon).patch(`/mcp-servers/${server}`, { env: { [name]: REFERENCE } });
+    await connect({});
+    expect(parseEnv(ctx.keychain.values.get(`mcp:${server}`) ?? '')[name]).toBe(REFERENCE);
+    expect(JSON.stringify([...ctx.keychain.values])).not.toContain(SECRET);
   });
 });
 
@@ -2722,17 +2782,16 @@ describe('Jenkins Connector', () => {
     expect((await one(ctx, 'jenkins')).config).toEqual({ url: `${moved.url}/ci`, username: 'release' });
   });
 
-  it('never lets the token out: not in a response, an event, the log, a row, a config file or an error', async () => {
+  it('never lets the token out: not in a response, an event, the log, a row or a config file', async () => {
     const ctx = await start();
     const jenkins = await standIn();
     const { events, close } = await listen(ctx.daemon);
     const bodies: unknown[] = [];
     const header = basic('ops', TOKEN);
-    // A server that echoes the whole header, its credential or the token alone, in its failure, reads without any.
     for (const dir of ctx.dirs) {
       ctx.probe.set(dir, 'jenkins', {
         status: 'failed',
-        error: `401 for Authorization: ${header} (credential ${header.slice(6)}, token ${TOKEN})`,
+        error: '401 Unauthorized',
       });
     }
     bodies.push((await connect(ctx, { url: jenkins.url, username: 'ops', api_key: TOKEN })).body);
@@ -3350,15 +3409,14 @@ describe('Azure DevOps Connector', () => {
     expect([refused.status, refused.body.error.code]).toEqual([400, 'validation_failed']);
   });
 
-  it('never lets the token out: not in a response, an event, the log, a row, a config file or an error', async () => {
+  it('never lets the token out: not in a response, an event, the log, a row or a config file', async () => {
     const ctx = await start();
     const { events, close } = await listen(ctx.daemon);
     const bodies: unknown[] = [];
-    // A server that echoes the variable's value, or the token alone, in its failure reads without either.
     for (const dir of ctx.dirs) {
       ctx.probe.set(dir, 'azure-devops', {
         status: 'failed',
-        error: `401 for PERSONAL_ACCESS_TOKEN=${encoded(PAT)} (token ${PAT})`,
+        error: '401 Unauthorized',
       });
     }
     const body = { organization: 'example-org', auth: 'pat', pat: PAT };
@@ -4971,13 +5029,13 @@ describe('New Relic logs Connector with a User API key', () => {
     ctx.nerdgraph.behave('throttle');
     const throttled = await withKey(ctx);
     expect([throttled.status, throttled.body.error.code]).toEqual([429, ErrorCode.RateLimited]);
-    ctx.nerdgraph.behave('leakyError');
-    const leaky = await withKey(ctx);
-    expect([leaky.status, leaky.body.error.code]).toEqual([502, ErrorCode.UpstreamFailed]);
-    expect(leaky.body.error.message).toContain('Bad request from [key]');
+    ctx.nerdgraph.behave('graphqlError');
+    const failing = await withKey(ctx);
+    expect([failing.status, failing.body.error.code]).toEqual([502, ErrorCode.UpstreamFailed]);
+    expect(failing.body.error.message).toContain('Something went wrong');
     ctx.nerdgraph.behave('unreadable');
     expect((await withKey(ctx)).body.error.code).toBe(ErrorCode.UpstreamFailed);
-    await nothingHoldsTheKey(ctx, throttled.body, leaky.body);
+    await nothingHoldsTheKey(ctx, throttled.body, failing.body);
     expect(ctx.keychain.values.has(KEYCHAIN_ITEM)).toBe(false);
   });
 
@@ -5041,15 +5099,15 @@ describe('New Relic logs Connector with a User API key', () => {
       expect(await check(ctx)).toMatchObject({ status: 'auth' });
     });
 
-    it('reads down with the reason for a throttle or an error, with the key scrubbed from it', async () => {
+    it('reads down with the reason for a throttle or an error, never with the key', async () => {
       const ctx = await connected();
       ctx.nerdgraph.behave('throttle');
       expect(await check(ctx)).toMatchObject({ status: 'fail', status_detail: expect.stringContaining('rate limit') });
-      ctx.nerdgraph.behave('leakyError');
-      const leaky = await check(ctx);
-      expect(leaky.status).toBe('fail');
-      expect(leaky.status_detail).toContain('[key]');
-      await nothingHoldsTheKey(ctx, leaky);
+      ctx.nerdgraph.behave('graphqlError');
+      const failing = await check(ctx);
+      expect(failing.status).toBe('fail');
+      expect(failing.status_detail).toContain('Something went wrong');
+      await nothingHoldsTheKey(ctx, failing);
     });
   });
 

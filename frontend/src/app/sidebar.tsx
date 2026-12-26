@@ -24,47 +24,55 @@ import { SidebarUsage } from './sidebar-usage';
 import { consoleRect, useNarrow, useUi } from './ui-store';
 import { UpdateEverythingButton } from './update-everything-button';
 import { UpdateCard, VersionLine } from './updates';
-import { windowOs } from './window-frame';
+import { useTrafficLights } from './window-frame';
 
 /**
  * The sidebar's logo and name, marked when the console is a dev build or a nightly: a striped band behind them, or a
- * pill beside the name, as Settings › Appearance › Environment marker picks.
+ * pill beside the name (under it where the macOS traffic lights leave no room), as Settings › Appearance ›
+ * Environment marker picks.
  */
 function Brand({ collapsed }: { collapsed: boolean }) {
   const stage = useEnvironmentStage();
   const marker = useAppearance((state) => state.settings.environmentMarker);
   const band = stage !== null && marker === 'band';
-  // The macOS traffic lights sit where the logo would; collapsed, they take the whole row.
-  const lights = windowOs() === 'darwin';
+  // The macOS traffic lights come first on the row; collapsed, they take all of it and the logo sits under them.
+  const lights = useTrafficLights();
+  const beside = lights && !collapsed;
   return (
     <div
       data-environment-marker={stage !== null && marker !== 'none' ? marker : undefined}
       title={stage !== null ? `${stage === 'Dev' ? 'Dev build' : 'Nightly'} of Ops Console` : undefined}
-      className={`window-drag relative flex flex-none items-center gap-2.5 ${lights ? 'h-(--window-row)' : 'h-14'} ${
-        collapsed ? 'justify-center' : lights ? 'pr-3 pl-(--window-lights)' : 'px-5'
+      className={`window-drag relative flex flex-none items-center ${
+        !lights
+          ? `h-14 gap-2.5 ${collapsed ? 'justify-center' : 'px-5'}`
+          : collapsed
+            ? 'justify-center pt-(--window-row) pb-2'
+            : 'h-(--window-row) gap-2 pr-3 pl-(--window-lights)'
       } ${
         band
           ? 'bg-[repeating-linear-gradient(135deg,var(--color-accent-100)_0_10px,transparent_10px_20px)] border-b border-accent-200'
           : ''
       }`}
     >
-      {!lights && <Logo />}
-      {!collapsed && (
-        <div
-          className={`font-brand font-extrabold tracking-[-0.02em] whitespace-nowrap ${lights ? 'text-[15px]' : 'text-[17px]'}`}
-        >
-          Ops Console
-        </div>
-      )}
-      {stage !== null && marker === 'pill' && !(lights && collapsed) && (
-        <span
-          className={`flex-none rounded-full bg-accent-100 px-1.5 text-[11px] font-semibold text-accent-700 ${
-            collapsed ? 'absolute right-1 bottom-1' : ''
-          }`}
-        >
-          {stage}
-        </span>
-      )}
+      <Logo size={beside ? 20 : 28} />
+      <div className={beside ? 'flex flex-col items-start leading-tight' : 'contents'}>
+        {!collapsed && (
+          <div
+            className={`font-brand font-extrabold tracking-[-0.02em] whitespace-nowrap ${beside ? 'text-[15px]' : 'text-[17px]'}`}
+          >
+            Ops Console
+          </div>
+        )}
+        {stage !== null && marker === 'pill' && (
+          <span
+            className={`flex-none rounded-full bg-accent-100 px-1.5 text-[11px] font-semibold text-accent-700 ${
+              collapsed ? 'absolute right-1 bottom-1' : ''
+            }`}
+          >
+            {stage}
+          </span>
+        )}
+      </div>
       {band && <span className="sr-only">{stage}</span>}
     </div>
   );

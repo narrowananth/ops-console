@@ -169,6 +169,8 @@ describe('xAI sign-in', () => {
 
     challenge = authorize.searchParams.get('code_challenge');
     tokenReplies = [granted('access-browser')];
+    // An address that does not parse is not the callback, and the sign-in keeps waiting.
+    expect((await fetch(`${new URL(redirect).origin}//`)).status).toBe(400);
     const callback = await fetch(`${redirect}?code=auth-code&state=${authorize.searchParams.get('state')}`);
     expect(callback.status).toBe(200);
     await expect(pending.done).resolves.toMatchObject({ access_token: 'access-browser', email: 'grok@example.com' });

@@ -26,7 +26,7 @@ Session changed from one Diff source, and lets the operator comment on picked li
 4. Commit, push & PR with no `pull_request` text writes the title and description as Create PR's form does (Behavior
    12) and opens without stopping. Create PR from the menu opens the form.
 5. A commit runs the checkout's `pre-commit`, `prepare-commit-msg`, `commit-msg` and `post-commit` hooks from
-   `core.hooksPath` or `.git/hooks`, in the operator's login environment, with output streamed line by line, masked. A
+   `core.hooksPath` or `.git/hooks`, in the operator's login environment, with output streamed line by line. A
    hook that fails stops the action with `hook_failed` and nothing is committed.
 6. Before the commit, a checkout with a `package.json`, no `node_modules`, and a hook tool (husky, lint-staged,
    lefthook, simple-git-hooks, `@commitlint/cli`, yorkie or pre-commit in its dependencies, a `lint-staged` or
@@ -35,10 +35,13 @@ Session changed from one Diff source, and lets the operator comment on picked li
    minutes. A failed install stops the action with `hook_failed`.
 7. A push runs the Repo's `pre-push` hook only once the operator approved that hook's exact text: the SHA-256 over its
    files' paths and text, one approval per Repo. An unapproved or changed hook stops before anything runs with
-   `push_hooks_unapproved`; the panel shows the files (masked) and Approve and push. A push with its hook gets an
-   hour, a commit 15 minutes.
+   `push_hooks_unapproved`; the panel shows the files (with nothing out of sight, as on an Approval card) and
+   Approve and push. Scripts and programs the hook starts are outside the approval: they run as they are at each push, a
+   change in them asks nothing, and the panel says so. A push with its hook gets an hour, a commit 15 minutes.
 8. A push is never forced. A branch that moved on origin is rebased onto it and pushed again, up to 3 times; a rebase
-   that conflicts is aborted with `branch_moved` and nothing pushed.
+   that conflicts is aborted with `branch_moved` and nothing pushed. The hook is compared with the approved text before
+   each push. One the rebase changed stops the action with `push_hooks_unapproved` and nothing pushed; the branch stays
+   rebased, so the panel shows the new text.
 9. On the default branch, or on its detached HEAD, Push and Create PR are refused (`invalid_state`, "move the work to a
    new branch first"), and a commit needs `new_branch`. The UI offers to move the work to a new branch and run the same
    action there.
@@ -94,6 +97,7 @@ Session changed from one Diff source, and lets the operator comment on picked li
     back. They are kept in the browser per Session until sent or removed.
 28. Limits: a file's diff stops at 3000 lines ("Cut here: the rest of this file's changes are not shown."); a binary
     file, or an untracked one over 512 KB, shows without lines ("Binary file, not shown."); at most 200 untracked files.
+    An untracked link shows the path it points at, not the text there.
     A Turn diff cut at 1 MB says "This preview exceeds the size limit. Changes shown are incomplete.".
 29. Empty states: a folder that is no git repository says diffs are unavailable; Turn with no turn "No completed turns
     yet."; nothing to show "No net changes in this selection.".
@@ -114,7 +118,8 @@ Session changed from one Diff source, and lets the operator comment on picked li
 ## Settled
 
 - **Hooks are the Repo's**: Git actions run what the checkout's git would run; the daemon's other reads turn hooks off.
-- **Push hooks approved by content**: one approval per Repo, the latest digest.
+- **Push hooks approved by content**: one approval per Repo, the latest digest, over the hook's own files. What a hook
+  starts cannot be known from its text.
 - **No install without hook tooling**: a Repo with none never gets an install from a Git action.
 - **Ahead and behind as last fetched**: reading them never fetches.
 - **One diff read for every source**: `GET /sessions/:id/diff` with `source`; commits and refs have reads of their own.
@@ -132,8 +137,11 @@ Session changed from one Diff source, and lets the operator comment on picked li
 
 A Git action runs the Repo's hooks and, when they need it, its package install, as the operator with no sandbox
 ([ADR 0006](../adr/0006-agent-runs-are-not-sandboxed.md)): the checked-out branch's code runs on the operator's machine.
-A push hook runs only after the operator approved its exact text. Output is masked. The Diff panel's reads write
-nothing; opening a file runs the editor on a path inside the folder only.
+A push hook runs only after the operator approved its exact text, which leaves out the scripts it starts. A diff the
+console reads runs no external diff or textconv program, so a file with a textconv shows as its raw lines, or as binary.
+A branch name that starts with a dash is refused, and a checkout takes its name as a branch or a commit, never as a
+file. The Diff panel's reads write nothing; opening a file runs the editor on a path inside the folder
+only.
 
 ## Database
 

@@ -118,9 +118,7 @@ function SampleList({ samples, source }: { samples: Sample[]; source: LogSource 
         <strong className="text-[13px]">
           Samples ({needle ? `${shown.length} of ${samples.length}` : samples.length})
         </strong>
-        <Hint
-          text={`${CONNECTOR_NAMES[source]} log events kept on this Alert. Secret values and request body values are redacted. Click one to see it as JSON.`}
-        />
+        <Hint text={`${CONNECTOR_NAMES[source]} log events kept on this Alert. Click one to see it as JSON.`} />
       </div>
       <div className="relative">
         <svg
@@ -737,10 +735,12 @@ export function AlertView({ id, onClose }: { id: string; onClose: () => void }) 
                 </dd>
               </div>
             </dl>
-            <CodeBlock
-              text={data.log_line}
-              className="m-0 rounded-lg bg-code p-3 font-mono text-xs whitespace-pre-wrap break-all text-code-text"
-            />
+            {data.log_line && (
+              <CodeBlock
+                text={data.log_line}
+                className="m-0 rounded-lg bg-code p-3 font-mono text-xs whitespace-pre-wrap break-all text-code-text"
+              />
+            )}
             {report && (
               <ReportPanel
                 alertId={id}

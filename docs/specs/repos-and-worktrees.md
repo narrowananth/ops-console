@@ -69,7 +69,8 @@ an Anonymous Session can move into a Repo with `join_repo`.
     only.
 15. Repo groups show as headings on the Repos page, with "Other Repos" for the ungrouped once any Repo has a group. The
     Sessions list leaves hidden Repos out of its Repo filter and can group Sessions under their Repo.
-16. A Repo's `default_access_mode` is the Access mode of a new Session in it unless the request names one.
+16. A Repo's `default_access_mode` is the Access mode of a new Session in it unless the request names one or the Managed
+    policy locks the default Access mode, which also refuses a new value here with 409 `setting_locked`.
 17. With `auto_pull`, after a background fetch that changed something, a Repo folder on its default branch with no
     changes (untracked files count) is moved with `merge --ff-only` to `origin/<default>`. Anything else is left.
 18. Removing a Repo leaves the folder alone. With Sessions it needs `sessions=keep` or `sessions=delete`, else
@@ -116,10 +117,11 @@ an Anonymous Session can move into a Repo with `join_repo`.
 27. The Setup script, the first Action marked `runOnWorktreeCreate`, starts as a Session process when the console makes a
     Session worktree. With `async: false` the Session's first run waits for it to exit. A failed Setup script does not
     stop the run. The agent is told it started and its state. A Session made by `spawn_sessions` runs it only in Full
-    access. PR Sessions, Verifications and Fixes run none.
+    access. PR Sessions, a pull request's Fix sessions, Verifications and Fixes run none.
 28. The Settle script, the first Action marked `runOnSettle`, runs in the worktree when the Session settles, after the
     processes of Actions marked `stopOnSettle` stop. Settle scripts run one at a time across the console; one that exits
-    0 leaves no terminal.
+    0 leaves no terminal. Sessions that run no Setup script (27) run none from the Project file either; a Settle Action
+    the operator made for the Repo runs for them too.
 29. The Repo's icon is the file's `iconPath`, else the usual favicon places (`shared/src/project-file.ts`), else its Git
     host's mark: svg, ico, png, jpg, gif or webp, inside the Repo by its real path.
 
@@ -140,7 +142,11 @@ an Anonymous Session can move into a Repo with `join_repo`.
 33. With a Project file, a new worktree applies `worktreeSparsePatternsPath` as non-cone sparse patterns read from the
     starting commit (a missing file, or a path with `..`, fails it with `project_file_invalid`), runs `git submodule
     update --init --recursive` (a failure leaves the worktree and an Action Log row), and copies each `worktreeCopy` file
-    from the Repo folder, skipping a missing one, one already there, and `..` or absolute paths.
+    from the Repo folder, skipping a missing one, one already there, `..` or absolute paths, and a file or target
+    folder that is a link out of the Repo folder or the worktree. A Fix session copies none, since the pull request's
+    branch wrote the list; the same goes for its side chats and for forks of either. When one needs such a file, `.env`
+    for example, the operator copies it into the Session's worktree by hand, or opens a Session of their own on the
+    branch.
 34. While the worktree is made the conversation shows the Setup card ("Making the worktree", "Running the Setup
     script", "Worktree ready", "Setup failed", "Setup cancelled") with the script's last 8 lines and Cancel, from
     `worktree_setup.changed` and `GET /sessions/:id/worktree-setup`. The card is kept in memory only.
@@ -167,10 +173,14 @@ an Anonymous Session can move into a Repo with `join_repo`.
     `(`, `[`, `{`, a quote or a backtick, then the Repo's exact name. A dot belongs to the name when a name character or
     dot follows. `&&` and a `&` inside a word name nothing. Typing `&` opens a menu of the other imported Repos A to Z that
     are not missing and whose name can be tagged; the pick is a chip in the box and the sent message.
-41. The operator's own message in a `repo` or `anonymous` Session opens each Repo it tags, after the open ones, in the
-    order typed, once, saved before the run starts and sent as `session.updated`. Every non-removed Repo with that exact
-    name opens. Unknown names, a removed Repo and the Session's own are ignored. A PR Session, a job and a message from a
-    spawning Session open none. Opened Repos live in `sessions.extra_repo_ids`.
+41. What the operator types in the message box of a `repo` or `anonymous` Session opens each Repo it tags, after the open
+    ones, in the order typed, once, saved before the run starts and sent as `session.updated`. Every non-removed Repo with
+    that exact name opens. Unknown names, a removed Repo and the Session's own are ignored. A Queued message and one
+    steered into a turn open theirs on arrival; an edit of a Queued message opens the ones it adds. Only typed text tags a
+    Repo: a `&name` in a cited passage, a picked element, a Session or pull request link, a Fix prompt, an approved plan,
+    a message from another agent or from an MCP app, or the text a restart, Play, Retry or Resume sends opens none, nor
+    does a PR Session or a job. The composer sends the typed part as `typed` when it adds text of its own to the message.
+    Opened Repos live in `sessions.extra_repo_ids`.
 42. The Session panel lists the Opened Repos A to Z with a close button; closing applies from the next run.
 43. In worktree mode each Opened Repo gets `<data>/opened-repo-worktrees/<session id>/<repo id>`, detached at its
     default branch as last fetched, made before each run and on a Git action or status read for it. If it cannot be made
@@ -227,7 +237,10 @@ an Anonymous Session can move into a Repo with `join_repo`.
 Importing reads git metadata only; the agent cannot import or remove a Repo. Clones, worktrees, Actions and Setup and
 Settle scripts run in the daemon as the operator with no sandbox
 ([ADR 0006](../adr/0006-agent-runs-are-not-sandboxed.md)), with an Action Log row for each git step. `join_repo` writes
-no file and runs no command. PR Sessions, Verifications and Fixes run no Project file script.
+no file and runs no command. PR Sessions, a pull request's Fix sessions, Verifications and Fixes run no Project file
+script. A PR Session and a Fix session copy no `worktreeCopy` file. A Session on any other branch copies the ones its
+starting commit lists, a colleague's branch included, each checked by its real path. A branch name that starts with a
+dash is refused, since git would read it as an option.
 
 ## Database
 
@@ -316,7 +329,7 @@ Opened Repos.
 - `backend/test/workspace.test.ts`: 30 to 32, 35, 36, 45.
 - `backend/test/git-actions.test.ts`: 37, 38, 43.
 - `backend/test/anonymous-joins-repo.test.ts`, `anonymous-session-folder.test.ts`: 45 to 47.
-- `backend/test/run-options.test.ts`: 40, 41, 44.
+- `backend/test/run-options.test.ts`: 40, 41, 44. `session-delegation.test.ts`, `pr-actions.test.ts`: 41.
 - `frontend/e2e/repos.spec.ts`: 4, 7, 10, 11, 22, the Repos UI. `repo-project-file.spec.ts`: 26.
   `workspace.spec.ts`: 30, 40 to 42. `git-actions.spec.ts`: 30, 34.
 

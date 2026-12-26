@@ -1,15 +1,26 @@
-const URI_PASSWORD = /(\b[a-z][a-z0-9+.-]*:\/\/[^\s:/@]+:)([^\s@]+)(@)/gi;
+// The text can come from any page, so no pattern here may read the same run of characters again from each place in it.
+/** A run without spaces up to an `@`, and the password of the URI in it. */
+const BEFORE_AT = /(?<![^\s@])[^\s@]+@/g;
+const URI_PASSWORD = /(:(?<=\b[a-z][a-z0-9+.-]*:)\/\/[^\s:/@]+:)([^\s@]+)(@)/i;
 const PLACEHOLDER_SOURCE = String.raw`\{\{secret:(\d+)\}\}`;
 export const PLACEHOLDER = new RegExp(PLACEHOLDER_SOURCE, 'g');
 const SPLIT = new RegExp(`(${PLACEHOLDER_SOURCE})`);
 
-const KEY_NAME = String.raw`[\w.-]*(?:pass(?:word|wd)?|pwd|secret|token|api[_-]?key|private[_-]?key|credentials?|authorization|cookie)[\w.-]*`;
+/** A run of name characters with a secret word in it. The lookahead reads the run once, however often the word is in it. */
+const KEY_NAME = String.raw`(?=[\w.-]*(?:pass(?:word|wd)?|pwd|secret|token|api[_-]?key|private[_-]?key|credentials?|authorization|cookie))[\w.-]*`;
 // `"password": "x"`, `PASSWORD='x'`, `token = "x y"`: a quoted value may hold spaces.
-const QUOTED_FIELD = new RegExp(String.raw`(["']?)(${KEY_NAME})\1(\s*[=:]\s*)(["'])((?:(?!\4)[^\n])+)\4`, 'gi');
+const QUOTED_FIELD = new RegExp(
+  String.raw`(["']?)(?<![\w.-])(${KEY_NAME})\1(\s*[=:]\s*)(["'])((?:(?!\4)[^\n])+)\4`,
+  'gi',
+);
 // `DB_PASSWORD=x`, `secret_key: x`.
-const BARE_FIELD = new RegExp(String.raw`(["']?)(${KEY_NAME})\1([ \t]*[=:][ \t]*)(?!["'{[])([^\s"',;}\]#]+)`, 'gi');
+const BARE_FIELD = new RegExp(
+  String.raw`(["']?)(?<![\w.-])(${KEY_NAME})\1([ \t]*[=:][ \t]*)(?!["'{[])([^\s"',;}\]#]+)`,
+  'gi',
+);
 const XML_FIELD = new RegExp(String.raw`<(${KEY_NAME})>([^<]+)</\1>`, 'gi');
 const PRIVATE_KEY = /-----BEGIN [A-Z ]*PRIVATE KEY-----[\s\S]*?-----END [A-Z ]*PRIVATE KEY-----/g;
+const PRIVATE_KEY_END = /-----END [A-Z ]*PRIVATE KEY(?=(-----))/g;
 // `host:port:database:user:password`; a `\:` inside a field is not a separator.
 const PGPASS_LINE = /^((?:(?:[^:\\\n]|\\.)*:){4})(.+)$/gm;
 const NOT_SECRET = /^(true|false|null|none|yes|no)$/i;
@@ -26,7 +37,10 @@ const IS_PLACEHOLDER = new RegExp(`^${PLACEHOLDER_SOURCE}$`);
 export function maskText(text: string, keep: (value: string) => number, fileName = ''): string {
   const mark = (value: string) =>
     IS_PLACEHOLDER.test(value) || NOT_SECRET.test(value) ? value : `{{secret:${keep(value)}}}`;
-  let masked = text.replace(PRIVATE_KEY, (block) => mark(block));
+  // Past the last END line each open BEGIN line would read on to the end of the text.
+  const lastEnd = [...text.matchAll(PRIVATE_KEY_END)].at(-1);
+  const keysEnd = lastEnd ? lastEnd.index + lastEnd.join('').length : 0;
+  let masked = text.slice(0, keysEnd).replace(PRIVATE_KEY, (block) => mark(block)) + text.slice(keysEnd);
   if (/^(\.pgpass|pgpass\.conf)$/.test(fileName)) {
     masked = masked.replace(PGPASS_LINE, (line: string, head: string, value: string) =>
       line.startsWith('#') ? line : `${head}${mark(value)}`,
@@ -47,7 +61,9 @@ export function maskText(text: string, keep: (value: string) => number, fileName
         SETTING_NAME.test(key) ? all : `<${key}>${mark(value)}</${key}>`,
       ),
     (part) =>
-      part.replace(URI_PASSWORD, (_all, head: string, value: string, tail: string) => `${head}${mark(value)}${tail}`),
+      part.replace(BEFORE_AT, (run) =>
+        run.replace(URI_PASSWORD, (_all, head: string, value: string, tail: string) => `${head}${mark(value)}${tail}`),
+      ),
   ];
   return steps.reduce((current, step) => outsidePlaceholders(current, step), masked);
 }

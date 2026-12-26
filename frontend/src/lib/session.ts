@@ -3,14 +3,28 @@ const KEY = 'ops-console.token';
 
 /**
  * Takes the session token a link brought in its fragment, which never reaches the server, out of the address bar. It is
- * kept in local storage, so closing the tab and opening the console again stays signed in.
+ * kept in local storage, so closing the tab and opening the console again stays signed in. `page` is where the link
+ * leads: `ops-console open` always comes in at `/`, the one address a page outside the console may open. Any website can
+ * send the browser there, so a link whose token the daemon refuses changes nothing in a console that is signed in.
  */
-export function takeCredentialFromUrl(): void {
-  const token = new URLSearchParams(window.location.hash.slice(1)).get('token');
+export async function takeCredentialFromUrl(): Promise<void> {
+  const link = new URLSearchParams(window.location.hash.slice(1));
+  const token = link.get('token');
   if (!token) return;
   window.history.replaceState(null, '', window.location.pathname + window.location.search);
+  const kept = sessionToken();
+  if (kept !== null && kept !== token && !(await accepts(token))) return;
   localStorage.setItem(KEY, token);
+  const page = link.get('page');
+  if (page?.startsWith('/')) window.history.replaceState(null, '', window.location.origin + page);
 }
+
+/** Whether the daemon answers a request that carries this token. */
+const accepts = (token: string): Promise<boolean> =>
+  fetch('/api/health', { headers: { Authorization: `Bearer ${token}` } }).then(
+    (response) => response.ok,
+    () => false,
+  );
 
 /** The session token every `/api` request and socket carries. */
 export function sessionToken(): string | null {

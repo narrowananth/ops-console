@@ -104,7 +104,7 @@ export function statusPage(text: ReturnType<typeof statusText>): string {
   main { max-width: 34rem; padding: 2rem; }
   h1 { font-size: 1.15rem; margin: 0 0 .5rem; }
   pre { white-space: pre-wrap; word-break: break-word; font-size: 12px; padding: .75rem; border-radius: 8px;
-    background: color-mix(in srgb, currentColor 8%, transparent); }
+    background: color-mix(in srgb, currentColor 8%, transparent); max-height: 50vh; overflow: auto; }
   button { font: inherit; padding: .35rem .9rem; border-radius: 8px; cursor: pointer; }
   .primary { background: AccentColor; color: AccentColorText; border: 1px solid transparent; margin-right: .4rem; }
   button:disabled { opacity: .5; cursor: default; }

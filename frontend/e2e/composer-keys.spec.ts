@@ -220,6 +220,28 @@ test('Follow-up behaviour: Steer by default, Queue from Settings, and mod+Enter 
   await expect.poll(() => daemonState.steered).toEqual(['skip the migration', 'one more']);
 });
 
+test('a held Enter sends nothing: it takes a new press', async ({ page }) => {
+  const daemonState = await open(page, { state: 'idle' });
+  await box(page).fill('drop the old table');
+  // The key goes down away from the message box, as on a dialog's button, and is still down when the box has the focus.
+  await box(page).blur();
+  for (const key of ['Enter', 'ControlOrMeta+Enter']) {
+    const [mod] = key.includes('+') ? key.split('+') : [];
+    if (mod) await page.keyboard.down(mod);
+    await page.keyboard.down('Enter');
+    await box(page).focus();
+    await page.keyboard.down('Enter');
+    await page.keyboard.down('Enter');
+    await page.keyboard.up('Enter');
+    if (mod) await page.keyboard.up(mod);
+    await box(page).blur();
+    await expect(box(page), key).toHaveText('drop the old table');
+    expect(daemonState.sent, key).toEqual([]);
+  }
+  await box(page).press('Enter');
+  await expect.poll(() => daemonState.sent).toEqual(['drop the old table']);
+});
+
 test('a steer the turn cannot take goes to the queue, and the note says why', async ({ page }) => {
   await open(page, { refuseSteer: 'A command waits for the turn to end.' });
   await box(page).fill('/compact');

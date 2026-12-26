@@ -95,7 +95,8 @@ export class FrontendHost {
 
   /**
    * Validates what the operator typed and switches to it. A server must prove the identity the Ops Console Vite plugin
-   * keeps; one not on this machine, or whose identity changed, needs `trust` to say yes. Throws the line to show.
+   * keeps; one not on this machine, or whose identity changed, needs `trust` to say yes: any program here can take a
+   * port a development server left. Throws the line to show.
    */
   use(choice: FrontendChoice, trust: (question: TrustQuestion) => Promise<boolean>): Promise<boolean> {
     return this.serial(async () => {
@@ -115,8 +116,9 @@ export class FrontendHost {
       const saved = this.deps.settings.customFrontend;
       const known = saved?.kind === 'server' && saved.url === origin;
       const sameKey = known && saved.public_key === checked.publicKey;
-      if (!isLoopback(host) && !sameKey) {
-        const plainHttp = origin.startsWith('http:') && !host.endsWith('.ts.net') && !/^100\./.test(host);
+      const local = isLoopback(host);
+      if (!sameKey && (known || !local)) {
+        const plainHttp = origin.startsWith('http:') && !local && !host.endsWith('.ts.net') && !/^100\./.test(host);
         const yes = await trust({
           url: origin,
           fingerprint: fingerprint(checked.publicKey),

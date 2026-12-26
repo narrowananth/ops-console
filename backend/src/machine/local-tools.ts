@@ -705,7 +705,7 @@ export class LocalToolsService implements OnApplicationBootstrap {
     this.changed(id);
   }
 
-  /** Sends the program's row to the pages; the hub masks secret values on the way out. */
+  /** Sends the program's row to the pages. */
   private changed(id: LocalToolId): void {
     const tool = this.view(this.tools ?? []).find((one) => one.id === id);
     if (tool) this.store.emit('local_tool.changed', { tool });

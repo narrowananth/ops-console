@@ -2,6 +2,7 @@ import { spawnSync } from 'node:child_process';
 import { mkdir, readFile, rm, writeFile } from 'node:fs/promises';
 import { userInfo } from 'node:os';
 import path from 'node:path';
+import { daemonOf } from './daemon';
 import { type DaemonSpec, daemonSpec } from './daemon-spec';
 import { SERVICE_FILE, SERVICE_NAME } from './paths';
 import { powershellEnv } from './powershell';
@@ -179,19 +180,18 @@ const STOP_TIMEOUT_MS = 25_000;
 /**
  * Asks the daemon to stop itself (`POST /api/daemon/stop`, which writes `stop-requested` in its data folder first) and
  * waits until it no longer answers. A daemon running elevated stops this way with no UAC prompt. `false` when no daemon
- * answered the request, or when one did and has not ended in time.
+ * answered the request or none is proven to run, or when one did and has not ended in time.
  */
 export async function requestStop(dataDir: string, timeoutMs = STOP_TIMEOUT_MS): Promise<boolean> {
-  let runtime: { port: number; token: string };
-  try {
-    runtime = JSON.parse(await readFile(path.join(dataDir, 'runtime.json'), 'utf8'));
-  } catch {
-    return false;
-  }
+  const runtime = await daemonOf(dataDir).catch(() => null);
+  if (runtime === null) return false;
   const url = (route: string) => `http://127.0.0.1:${runtime.port}/api/${route}`;
-  const headers = { Authorization: `Bearer ${runtime.token}` };
   try {
-    const asked = await fetch(url('daemon/stop'), { method: 'POST', headers, signal: AbortSignal.timeout(5000) });
+    const asked = await fetch(url('daemon/stop'), {
+      method: 'POST',
+      headers: { Authorization: `Bearer ${runtime.token}` },
+      signal: AbortSignal.timeout(5000),
+    });
     if (!asked.ok) return false;
   } catch {
     return false;
@@ -199,7 +199,8 @@ export async function requestStop(dataDir: string, timeoutMs = STOP_TIMEOUT_MS):
   const deadline = Date.now() + timeoutMs;
   while (Date.now() < deadline) {
     try {
-      await fetch(url('health'), { headers, signal: AbortSignal.timeout(1000) });
+      // Any answer means it still runs. No token: once it has ended, another program may answer on its port.
+      await fetch(url('health'), { signal: AbortSignal.timeout(1000) });
     } catch {
       return true;
     }

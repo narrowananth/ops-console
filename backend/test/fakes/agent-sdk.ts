@@ -13,6 +13,8 @@ import type {
   SlashCommand,
   WarmQuery,
 } from '@anthropic-ai/claude-agent-sdk';
+import { Client } from '@modelcontextprotocol/sdk/client/index.js';
+import { InMemoryTransport } from '@modelcontextprotocol/sdk/inMemory.js';
 import { collectMessage, parseJson } from '../../src/accounts/harness/anthropic';
 import { SseParser } from '../../src/accounts/harness/sse';
 import type { AgentSdk } from '../../src/agent/agent-sdk';
@@ -117,6 +119,22 @@ const READS = new Set(['Read', 'Glob', 'Grep']);
 const projectKey = (dir: string) => dir.replace(/[^A-Za-z0-9]/g, '-');
 
 const sdk = (message: object) => message as SDKMessage;
+
+/** Whether an in-process MCP tool is annotated read only: in plan mode a hook's `allow` covers no other MCP tool. */
+async function readsOnly(options: Options, tool: string): Promise<boolean> {
+  const [, server = '', name] = tool.split('__');
+  const config = options.mcpServers?.[server];
+  if (!config || !('instance' in config)) return false;
+  const [inside, outside] = InMemoryTransport.createLinkedPair();
+  await config.instance.connect(inside);
+  const client = new Client({ name: 'fake-claude', version: '1' });
+  await client.connect(outside);
+  try {
+    return (await client.listTools()).tools.some((one) => one.name === name && one.annotations?.readOnlyHint === true);
+  } finally {
+    await client.close();
+  }
+}
 
 /**
  * Stands in for the Claude Agent SDK. Replays scripted runs the way Claude Code would: transcripts written to the
@@ -706,7 +724,13 @@ export class FakeAgentSdk implements AgentSdk {
           continue;
         }
         let input = step.input;
-        const hookAllowed = decisions.some((decision) => decision.permissionDecision === 'allow');
+        const hookAllowed =
+          decisions.some((decision) => decision.permissionDecision === 'allow') &&
+          !(
+            options.permissionMode === 'plan' &&
+            step.tool.startsWith('mcp__') &&
+            !(await readsOnly(options, step.tool))
+          );
         if (!hookAllowed && this.asks(options.permissionMode ?? 'default', step)) {
           const answer = await abortable(
             Promise.resolve(

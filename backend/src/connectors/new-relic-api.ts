@@ -49,11 +49,6 @@ const nrqlData = z.object({
   }),
 });
 
-/** The text with the key, and anything shaped like a New Relic key, replaced: an error that is shown holds none. */
-function scrubKey(text: string, key: string): string {
-  return text.replaceAll(key, '[key]').replace(/NRAK-[A-Za-z0-9_-]+/g, '[key]');
-}
-
 /**
  * One call to NerdGraph with the User API key. The key goes in the `API-Key` header and nowhere else, and a redirect
  * is an error, so no other host receives it. A failure is one of the typed errors the MCP route throws.
@@ -89,7 +84,7 @@ async function call<S extends z.ZodType>(
   if (!parsed.success) throw unreadable();
   const { data, errors } = parsed.data;
   if (errors && errors.length > 0) {
-    const message = scrubKey(errors.map((error) => error.message).join('; '), key);
+    const message = errors.map((error) => error.message).join('; ');
     throw RATE_LIMITED.test(message) ? new HostedRateLimited(message) : new HostedFailed(message);
   }
   const answer = schema.safeParse(data);

@@ -299,6 +299,7 @@ export class CheckpointGit {
       'diff',
       '--no-color',
       '--no-ext-diff',
+      '--no-textconv',
       '--no-renames',
       ...(ignoreWhitespace ? ['-w'] : []),
       from,

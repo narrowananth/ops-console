@@ -107,6 +107,12 @@ const withSecret = (config: Record<string, unknown>, secret: string): UrlFill =>
 /** How a network database's driver is told to use TLS; the names follow libpq's `sslmode`. */
 export const TLS_MODES = ['disable', 'require', 'verify-full'] as const;
 export type TlsMode = (typeof TLS_MODES)[number];
+const TLS_FIELD: ConfigField = {
+  key: 'tls',
+  label: 'TLS (optional)',
+  kind: 'text',
+  placeholder: TLS_MODES.join(', '),
+};
 
 /** The SQL a Spanner database speaks, fixed when it was made. */
 export const SPANNER_DIALECTS = ['googlesql', 'postgresql'] as const;
@@ -124,7 +130,7 @@ const TRINO_FIELDS: ConfigField[] = [
   { key: 'user', label: 'User', kind: 'text', placeholder: 'analyst' },
   { key: 'catalog', label: 'Catalog (optional)', kind: 'text', placeholder: 'hive' },
   { key: 'schema', label: 'Schema (optional)', kind: 'text', placeholder: 'default' },
-  { key: 'tls', label: 'TLS (optional)', kind: 'text', placeholder: TLS_MODES.join(', ') },
+  TLS_FIELD,
 ];
 
 const trinoConfig = z.strictObject({
@@ -172,7 +178,7 @@ function networkFields(usual: { port: number; database: string; user: string }):
     { key: 'port', label: 'Port', kind: 'number', placeholder: String(usual.port) },
     { key: 'database', label: 'Database', kind: 'text', placeholder: usual.database },
     { key: 'user', label: 'User', kind: 'text', placeholder: usual.user },
-    { key: 'tls', label: 'TLS (optional)', kind: 'text', placeholder: TLS_MODES.join(', ') },
+    TLS_FIELD,
   ];
 }
 
@@ -184,15 +190,20 @@ const networkConfig = z.strictObject({
   tls: z.enum(TLS_MODES).optional(),
 });
 
+/** The `tls` a SQL database's URL asks for in its `sslmode`. */
+function urlTls(url: ParsedUrl): { tls?: TlsMode } {
+  const tls = TLS_MODES.find((mode) => mode === (url.params.sslmode ?? url.params['ssl-mode'])?.toLowerCase());
+  return tls ? { tls } : {};
+}
+
 /** A network database's URL as its config: the engine's usual port, database and user fill what the URL leaves out. */
 function readNetworkUrl(url: ParsedUrl, usual: { port: number; database: string; user: string }): UrlFill {
-  const tls = TLS_MODES.find((mode) => mode === (url.params.sslmode ?? url.params['ssl-mode'])?.toLowerCase());
   return withSecret(
     {
       ...firstHost(url, usual.port),
       database: url.path || usual.database,
       user: url.user || usual.user,
-      ...(tls ? { tls } : {}),
+      ...urlTls(url),
     },
     url.password,
   );
@@ -262,22 +273,20 @@ export const CONNECTION_CATALOG = [
       { key: 'port', label: 'Port', kind: 'number', placeholder: '5432' },
       { key: 'database', label: 'Database', kind: 'text' },
       { key: 'user', label: 'User', kind: 'text' },
+      TLS_FIELD,
     ],
-    config: z.strictObject({
-      host: z.string().min(1),
-      port,
-      database: z.string().min(1),
-      user: z.string().min(1),
-    }),
+    config: networkConfig,
     secret: { holds: 'password', label: 'Password', required: true },
     server: { runner: 'npx', package: '@bytebase/dbhub' },
     access: ALL_LEVELS,
     accessNote: null,
     url: {
       schemes: ['postgres', 'postgresql'],
-      read: (url) => withSecret({ ...firstHost(url, 5432), database: url.path, user: url.user }, url.password),
+      read: (url) =>
+        withSecret({ ...firstHost(url, 5432), database: url.path, user: url.user, ...urlTls(url) }, url.password),
     },
     local: { image: /postgres|postgis|timescale/, ports: [5432], program: /^postgres/ },
+    agentNote: 'It connects without TLS unless tls is set.',
   }),
   entry({
     id: 'mongodb',
@@ -306,17 +315,32 @@ export const CONNECTION_CATALOG = [
       { key: 'host', label: 'Host', kind: 'text' },
       { key: 'port', label: 'Port', kind: 'number', placeholder: '6379' },
       { key: 'db_index', label: 'DB index', kind: 'number', placeholder: '0' },
+      TLS_FIELD,
     ],
-    config: z.strictObject({ host: z.string().min(1), port, db_index: z.number().int().min(0) }),
+    config: z.strictObject({
+      host: z.string().min(1),
+      port,
+      db_index: z.number().int().min(0),
+      tls: z.enum(TLS_MODES).optional(),
+    }),
     secret: { holds: 'password', label: 'Password', required: false },
     server: { runner: 'uvx', package: 'redis-mcp-server' },
     access: NO_READ_ONLY,
     accessNote: 'redis-mcp-server has no read-only mode, so the agent gets read and write or nothing.',
     url: {
       schemes: ['redis', 'rediss'],
-      read: (url) => withSecret({ ...firstHost(url, 6379), db_index: Number(url.path) || 0 }, url.password),
+      read: (url) =>
+        withSecret(
+          {
+            ...firstHost(url, 6379),
+            db_index: Number(url.path) || 0,
+            ...(url.scheme === 'rediss' ? { tls: 'verify-full' } : {}),
+          },
+          url.password,
+        ),
     },
     local: { image: /redis|valkey/, ports: [6379], program: /^(redis|valkey)-server/ },
+    agentNote: 'It connects without TLS unless tls is set; a rediss:// URL needs tls verify-full.',
   }),
   entry({
     id: 'clickhouse',
@@ -329,12 +353,14 @@ export const CONNECTION_CATALOG = [
       { key: 'http_port', label: 'HTTP port', kind: 'number', placeholder: '8123' },
       { key: 'database', label: 'Database', kind: 'text', placeholder: 'default' },
       { key: 'user', label: 'User', kind: 'text', placeholder: 'default' },
+      TLS_FIELD,
     ],
     config: z.strictObject({
       host: z.string().min(1),
       http_port: port,
       database: z.string().min(1),
       user: z.string().min(1),
+      tls: z.enum(TLS_MODES).optional(),
     }),
     secret: { holds: 'password', label: 'Password', required: false },
     server: { runner: 'uvx', package: 'mcp-clickhouse' },
@@ -343,15 +369,23 @@ export const CONNECTION_CATALOG = [
     url: {
       schemes: ['clickhouse'],
       read: (url) => {
-        const { host, port: httpPort } = firstHost(url, 8123);
+        const secure = url.params.secure === 'true';
+        const { host, port: httpPort } = firstHost(url, secure ? 8443 : 8123);
         return withSecret(
-          { host, http_port: httpPort, database: url.path || 'default', user: url.user || 'default' },
+          {
+            host,
+            http_port: httpPort,
+            database: url.path || 'default',
+            user: url.user || 'default',
+            ...(secure ? { tls: 'verify-full' } : {}),
+          },
           url.password,
         );
       },
     },
     local: { image: /clickhouse/, ports: [8123, 9000], program: /^clickhouse/ },
-    agentNote: 'The port is its http_port.',
+    agentNote:
+      'The port is its http_port. It connects without TLS unless tls is set; over TLS that port is usually 8443.',
   }),
   entry({
     id: 'firebase',
@@ -989,7 +1023,7 @@ export const CONNECTION_CATALOG = [
       { key: 'port', label: 'Port', kind: 'number', placeholder: '443' },
       { key: 'user', label: 'User', kind: 'text', placeholder: 'DBADMIN' },
       { key: 'schema', label: 'Schema (optional)', kind: 'text' },
-      { key: 'tls', label: 'TLS (optional)', kind: 'text', placeholder: TLS_MODES.join(', ') },
+      TLS_FIELD,
     ],
     config: z.strictObject({
       host: z.string().min(1),

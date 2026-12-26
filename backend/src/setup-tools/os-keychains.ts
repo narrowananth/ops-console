@@ -4,14 +4,7 @@ import { ApiError, validationFailed } from '../common/errors';
 import { mapLimit } from '../common/map-limit';
 import { execProgram } from '../common/platform';
 import { type GValue, parseGVariant } from './gvariant';
-import { type KeychainItem, type LocalKeychain, SecurityCliKeychain } from './local-sources';
-
-/** Runs a program and resolves to its stdout. A failure carries `code` (exit code, or `ENOENT`) and `stderr`. */
-export type RunTool = (
-  file: string,
-  args: string[],
-  options?: { env?: NodeJS.ProcessEnv; timeout?: number },
-) => Promise<string>;
+import { type KeychainItem, type LocalKeychain, ownServices, type RunTool, SecurityCliKeychain } from './local-sources';
 
 const runTool: RunTool = async (file, args, options = {}) =>
   (
@@ -28,15 +21,6 @@ const SCANNED_ITEMS = 2000;
 const LIST_MS = 15_000;
 /** Long enough for the operator to answer an unlock prompt. */
 const READ_MS = 120_000;
-
-/** The console's own items: other apps' secrets are imported, never the console's own (ADR 0004). */
-function ownServices(env: NodeJS.ProcessEnv): Set<string> {
-  return new Set([
-    'ops-console',
-    'ops-console-dev',
-    ...(env.OPS_CONSOLE_KEYCHAIN_SERVICE ? [env.OPS_CONSOLE_KEYCHAIN_SERVICE] : []),
-  ]);
-}
 
 const matches = (item: KeychainItem, filter: string) =>
   `${item.service} ${item.account} ${item.label}`.toLowerCase().includes(filter.toLowerCase());
@@ -73,8 +57,8 @@ const searchSchema = z.tuple([z.array(z.string()), z.array(z.string())]);
 /**
  * Other apps' items in the Secret Service (GNOME Keyring, KWallet), through `gdbus`: `SearchItems` with no attributes
  * lists every item, then each item's `Label` and `Attributes`, never its secret. A read goes through `secret-tool
- * lookup` with the item's attributes: a Secret Service session belongs to the D-Bus connection that opened it, so one
- * `gdbus` call cannot read a secret with the session another opened.
+ * lookup` with the item's attributes, when no other item has them all: a Secret Service session belongs to the D-Bus
+ * connection that opened it, so one `gdbus` call cannot read a secret with the session another opened.
  */
 export class SecretServiceKeychain implements LocalKeychain {
   constructor(
@@ -83,19 +67,26 @@ export class SecretServiceKeychain implements LocalKeychain {
   ) {}
 
   async items(filter: string): Promise<KeychainItem[]> {
-    const found = (await this.entries()).map((entry) => entry.item).filter((item) => matches(item, filter));
-    return found.slice(0, KEYCHAIN_ITEMS);
+    const found = this.others(await this.entries()).map((entry) => entry.item);
+    return found.filter((item) => matches(item, filter)).slice(0, KEYCHAIN_ITEMS);
   }
 
   async read(wanted: Pick<KeychainItem, 'kind' | 'service' | 'account'>): Promise<string | null> {
-    const entry = named(await this.entries(), wanted);
+    const entries = await this.entries();
+    const entry = named(this.others(entries), wanted);
     if (!entry) return null;
-    const pairs = Object.entries(entry.attributes).flat();
+    const pairs = Object.entries(entry.attributes);
     if (pairs.length === 0) {
       throw validationFailed(`${wanted.service} has no attributes to look it up by: ask with request_secret`);
     }
+    // `lookup` prints the secret of any item that has these attributes, more of its own or not.
+    if (entries.filter((one) => pairs.every(([name, value]) => one.attributes[name] === value)).length > 1) {
+      throw validationFailed(
+        `another item has every attribute ${wanted.service} has, so its secret cannot be told apart: ask with request_secret`,
+      );
+    }
     try {
-      return await this.run('secret-tool', ['lookup', ...pairs], { env: this.env, timeout: READ_MS });
+      return await this.run('secret-tool', ['lookup', ...pairs.flat()], { env: this.env, timeout: READ_MS });
     } catch (error) {
       if (errorCode(error) === 'ENOENT') {
         throw new ApiError(
@@ -110,19 +101,23 @@ export class SecretServiceKeychain implements LocalKeychain {
     }
   }
 
-  private async entries(): Promise<SecretServiceEntry[]> {
+  /** The items of other apps: all but the console's own. */
+  private others(entries: SecretServiceEntry[]): SecretServiceEntry[] {
     const own = ownServices(this.env);
+    return entries.filter((entry) => !own.has(entry.attributes.service ?? ''));
+  }
+
+  private async entries(): Promise<SecretServiceEntry[]> {
     const [unlocked, locked] = searchSchema.parse(
       await this.gdbus('/org/freedesktop/secrets', 'org.freedesktop.Secret.Service.SearchItems', ['{}']),
     );
     const paths = [...unlocked, ...locked].slice(0, SCANNED_ITEMS);
-    const entries = await mapLimit(paths, 8, async (path) => {
+    return mapLimit(paths, 8, async (path) => {
       const [props] = itemSchema.parse(
         await this.gdbus(path, 'org.freedesktop.DBus.Properties.GetAll', ['org.freedesktop.Secret.Item']),
       );
       return secretServiceEntry(props.Label ?? '', props.Attributes ?? {});
     });
-    return entries.filter((entry) => !own.has(entry.attributes.service ?? ''));
   }
 
   private async gdbus(objectPath: string, method: string, args: string[]): Promise<GValue> {

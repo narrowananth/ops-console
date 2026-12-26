@@ -5,7 +5,7 @@
 
 How one agent run starts, what it is given, how it streams and ends, and how it carries on after a limit, a failure or
 a restart. Runs are never blocked and never ask on the console's account: they run as the operator, with no sandbox,
-and the only rule the console holds over them is that a stored secret is masked wherever it would reach the operator.
+and what they print is shown as it is.
 The Activity page and the Running tray show how each run goes and why it ended, and Insights shows what the agents did
 over a range.
 
@@ -24,16 +24,26 @@ over a range.
    uses one.
 4. The Claude run's `env` carries `CLAUDE_CONFIG_DIR` (the Claude Code home through the relay, else the account's own
    folder), the relay or CLIProxy variables, the account's Environment, `GH_TOKEN` from the GitHub Connector when it
-   holds one, `CLAUDE_CODE_MCP_STARTUP_WAIT_MS` of 10 s (0 for a run that starts no MCP server), and
+   holds one, `CLAUDE_CODE_MCP_STARTUP_WAIT_MS` of 10 s (0 for a run that starts no MCP server),
+   `CLAUDE_CODE_DISABLE_AUTO_MEMORY=1` for a run that keeps no notes (Behavior 7), and
    `CLAUDE_CODE_RESUME_INTERRUPTED_TURN=1` where Behavior 34 says.
 5. A run starts only the MCP servers its kind uses (`agent/mcp-scope.ts`). Servers the operator disabled and
    Connections with Access Level none are denied (`deniedMcpServers`). A server the last Signed-in check found signed
    out for the account is named in the prompt, with the line to tell the operator rather than retry.
 6. Effort passes to the SDK as it is, except `ultrathink`, which goes as a prompt keyword on the models that take it
    there and as `max` elsewhere. Model options (thinking, the 1M window, fast mode) come from the Session's model.
-7. A run on pull request code (a PR Session, a reply in a review thread) and a Verification on a clone of a URL the
-   operator never imported load only the user's settings (`settingSources: ['user']`): no `.claude` settings, hooks,
-   `.mcp.json` or CLAUDE.md from that code. A Repo Session or Fix loads its project settings.
+7. A run on pull request code (a PR Session, a Session a pull request's Fix button made, a reply in a review thread) and
+   every run of an Alert Session on a clone of a URL the operator never imported (its Verification, its Fix, a message)
+   load only the user's settings (`settingSources: ['user']`): no `.claude` settings, hooks, `.mcp.json` or CLAUDE.md
+   from that code. On Codex such a run marks its folder untrusted (`projects.<folder>.trust_level`) and reads no project
+   document (`project_doc_max_bytes=0`). Cursor offers no option for it: it loads the rules, AGENTS.md, CLAUDE.md, MCP
+   servers and permissions of the folder it starts in, so the console starts it outside the run's folder, whatever the
+   Session. A side chat follows its Session. Any other Repo Session, and a Fix in an imported Repo, loads its project
+   settings.
+   These runs and every Verification keep no notes, since every run of a Repo shares them. Claude Code loads and saves
+   none, and the notes folder it knows (`autoMemoryDirectory`) is one nothing reads, so a write to the Repo's notes
+   follows the Access mode like any other edit. Codex's memories are off (`features.memories=false`,
+   `memories.generate_memories=false`), whatever a config file says.
 8. A reply in a review thread runs read-only: no output folder and none of the console's own tools.
 9. Every run logs its start-up stages: set-up, the agent program with its MCP servers, the model.
 
@@ -73,32 +83,50 @@ over a range.
     Full `bypassPermissions` with `allowDangerouslySkipPermissions`. Full, the default, asks nothing. In the other three,
     Claude Code's own edit and command prompts reach the operator as Approvals. While the Interaction mode is plan the
     run uses `plan`, and every write it asks about is an Approval in any mode (`composer-and-conversation.md`).
-20. Codex and Cursor map their approval requests onto the same Access modes; Full allows at once.
+20. Codex and Cursor map their approval requests onto the same Access modes; Full allows at once. In plan mode Codex
+    gets Supervised's approval policy (`untrusted`) in every Access mode, so it asks before a command or an edit; the
+    first turn after plan mode gets the Access mode's own policy again. A Cursor call that carries a command is that
+    command, whatever kind Cursor gives it: a read with a command asks in the modes where a command does. Cursor may
+    send a command in parts, so the Approval and the Action Log row take the whole one from its permission request.
 21. Claude's own settings may turn modes off: `permissions.disableBypassPermissionsMode: "disable"` turns off Full,
     `disableAutoMode: "disable"` turns off Auto, read from the managed, user, remote and folder settings.
     `GET /sessions/:id/access-limits` lists them with the reason; the Access picker greys them, and a `PATCH` to one is
     409 `invalid_state`. The Access ceiling of a Managed policy also caps the mode.
-22. The console's own tools run at once in every mode, each with an Action Log row: `open_pull_request`,
+22. The console's own tools run at once in every Access mode, each with an Action Log row: `open_pull_request`,
     `start_process`, `join_repo`, `save_file`, `spawn_sessions`, `browser_evaluate`, `run_integration` and the Setup
-    tools. `save_file` writes anywhere the operator can and replaces a file of the same name.
+    tools. `save_file` writes anywhere the operator can and replaces a file of the same name. In plan mode Claude Code
+    and Codex ask before a console tool, and the question reaches the operator as an Approval. The tools annotated
+    `readOnlyHint` run at once there too: those that list or read, `query_new_relic`, `process_output`,
+    `wait_for_sessions` and the HTML render tools. `browser_wait_for` carries no such mark, because Claude Code runs
+    marked calls of one message side by side and the read after a wait needs the wait to be over. On Cursor a console
+    tool asks as Cursor's own permission request does (Behavior 20).
 23. `run_integration` runs any command of the five CLIs in the daemon, as the operator, in the Session's output folder,
     with an argument list and no shell. The CLI gets its home folder, PATH and, with Administrator access on,
-    `SUDO_ASKPASS`; its output has stored secrets masked and is cut at 100,000 characters.
+    `SUDO_ASKPASS`; its output is cut at 100,000 characters.
 24. Agent questions and the Masked field of `request_secret` wait for the operator in every mode.
 
 ### Action Log and Approvals
 
-25. Before every Bash call, MCP tool call and Skill load runs, an Action Log row exists with outcome `pending`
-    (`PreToolUse` hook, which runs before every permission step), and so before each console tool that acts outside
-    the run. After it the row is `ok` or `failed`; a denied call is `denied`. Kind: `git …` is `git`, `gh pr …` and
-    `glab mr …` are `pr`, other Bash is `shell`, a Slack tool `message`, an Atlassian issue tool `ticket`, a Skill load
-    `skill`, any other MCP tool `query`. File reads and edits in the working folder are not logged; the diff shows them.
-    WebFetch and WebSearch are not logged.
-26. Commands are masked before they are stored. The Action Log has no update or delete route and is never pruned.
+25. Before every shell call (Claude Code's Bash, PowerShell and Monitor, a Codex or Cursor command), MCP tool call and
+    Skill load runs, an Action Log row exists with outcome `pending` (`PreToolUse` hook, which runs before every
+    permission step), and so before each console tool that acts outside the run. After it the row is `ok` or `failed`; a
+    denied call is `denied`. On Cursor a console tool's row starts when the call reaches the console, or when the
+    operator denies it. A tool call from an MCP app's page has a row too, written before the daemon sends the call.
+    Kind: `git …` is `git`, `gh pr …` and `glab mr …` are `pr`, any other command is `shell`, a Slack tool `message`, an
+    Atlassian issue tool `ticket`, a Skill load `skill`, any other MCP tool `query`. File reads and edits in the working
+    folder are not logged; the diff shows them. WebFetch and WebSearch are not logged.
+26. The Action Log has no update or delete route and is never pruned. A row keeps its command as it ran, and the
+    transcript, tool output and errors read as they were printed, a secret in them included.
 27. An Approval is only one of Claude Code's (or Codex's, Cursor's) own `command` or `edit` prompts. It sets the Session
     `waiting_approval`; Approve lets that one call run, Deny sets the row `denied` and tells the agent no. Deciding one
     that is not `pending` is `invalid_state`. No Approval offers "Don't ask again". `prod_write` and `crucial` stay in
-    the type for older rows only.
+    the type for older rows only. The card shows what will run: the command, the folder of a Codex command that runs
+    outside the Session's, the file of an edit, the access Codex asks for (network, paths to read or write), the host a
+    Codex command reaches, that Codex sends input to a command already running, or a tool's name and input. An edit on
+    Cursor shows each file's path with the removed and added lines, and says how many unchanged lines it leaves out. A
+    tool of another MCP Server shows its name alone, since its input may hold a secret. Nothing on a card is out of
+    sight: a character that is invisible or turns the text around shows as its code (`\u202e`), and more than 3 blank
+    lines or 80 blanks on a line show as `[200 blank lines]` or `[3000 spaces]`.
 
 ### Streaming and ending
 
@@ -129,12 +157,13 @@ over a range.
     then accounts with no usage read. Each move makes the account active, reason `rate_limited`, and the agent is told
     "Your last turn was cut short and now goes on under another Claude account. Carry on from where you stopped." Before
     it skips or picks an account the console reads usage live, at most once per account in 30 seconds. A run that fails
-    to authenticate marks its account signed out and moves the same way, reason `sign_in_failed`.
+    to authenticate marks its account signed out and moves the same way, reason `sign_in_failed`. A run on an account
+    with a Custom endpoint stays on it and ends there, and no other run moves to one (`agents-and-accounts.md`).
 34. Once every account of its agent is used up or refused, a run with Auto-switch or Smart usage on moves to the best
-    account of another agent (`composer-and-conversation.md`); otherwise it ends `rate_limited` or `signed_out`. A Session
-    resumes on its own at most 3 times in 5 minutes; the run that would pass that ends saying so, and Retry carries on.
-    Play after a stop or pause, and Retry or the carry-on after a restart, set `CLAUDE_CODE_RESUME_INTERRUPTED_TURN`; a
-    run that ended on a refused request does not.
+    account of another agent (`composer-and-conversation.md`); otherwise it ends `rate_limited` or `signed_out`. A run in
+    plan mode never moves to another agent. A Session resumes on its own at most 3 times in 5 minutes; the run that would
+    pass that ends saying so, and Retry carries on. Play after a stop or pause, and Retry or the carry-on after a restart,
+    set `CLAUDE_CODE_RESUME_INTERRUPTED_TURN`; a run that ended on a refused request does not.
 35. Resume at reset: a run that ended `rate_limited` with every account used up is armed (`pending_resumes`) to start
     again a minute past the first reset, as Retry does, while Auto-resume (`agent_runtime.auto_resume_limited`, on by
     default, Settings › Sessions) is on. A new message, a dismiss, a run going, the setting off, a reset a day overdue,
@@ -213,7 +242,7 @@ over a range.
     up" with Resume now and Don't resume. The footer has Dismiss all ended.
 50. Failed runs lists every failed run and failed subagent kept (90 days), newest first, 25 at a time with Show more:
     when, the Session (or "Deleted Session" with its old title in a tooltip), account, Failure class badge, first line
-    of the error (opening to the whole, kept masked and cut to 500 characters), failed tool, subagent, retryable and
+    of the error (opening to the whole, cut to 500 characters), failed tool, subagent, retryable and
     reset. Filters: range (Today, 7, 30, 90 days; 7 by default), account (each, CLIProxy, Not attributed), class (one or
     several, or Any error), subagent type as a chip.
 51. The Failure class is read from the outcome, then the error code, then the error's words, then the last failed step.
@@ -245,8 +274,7 @@ over a range.
 ## Settled
 
 - **No sandbox, no asks**: restrictions may come back only as a decision of their own (ADR 0006).
-- **Masking is the one rule**: a stored secret reads `[redacted]` wherever it would reach the operator, and never
-  blocks a call (ADR 0004).
+- **Output as it is**: the console does not look for secrets in what a run prints or in what it posts (ADR 0004).
 - **Default Access mode**: Full, for a new Session and in `session_defaults`.
 - **Resume prompt over re-sending the message**: the transcript already holds it; sending it again restarts the work.
 - **The resume flag after a stop only**: a turn that ended on a refused request is not re-run by Claude Code.
@@ -260,8 +288,6 @@ over a range.
 
 - **Waiting through a restart**: an Approval expires; the run carries on only as Behavior 38 says.
 - **Pausing one command**: Stop ends the run.
-- **Masking pictures, binaries and data at rest**, a value under 6 characters, a value the daemon has not read, and a
-  call the agent makes itself (a `curl`, its own `gh` comment).
 - **Cache poisoning**: a run can write a package cache; nothing checks it.
 - **Per-subagent checkpoints**: a subagent resumes from its own transcript through the agent.
 - **Effort per run**: Insights shows the Session's effort now.
@@ -274,9 +300,9 @@ A run steered by text it read can do what the operator can, and with Administrat
 administrator can: merge, push, write a Connection its Access Level allows, sign in or out, change a credential, delete
 the console's data, read the session token and call the console's API. What stays: the console pushes and opens pull
 requests and posts Rounds (ADR 0002); a Connection with Access Level none is out of every run; a Trigger run gets only
-its skills (`skills-and-triggers.md`); every outside action has an Action Log row first; a stored secret reads
-`[redacted]` wherever it would reach the operator; the daemon's own `git` runs no hook. The safety lines are the guard
-against steering, and nothing enforces them.
+its skills (`skills-and-triggers.md`); every outside action has an Action Log row first; the daemon's own
+`git` runs no hook. The safety lines are the guard against steering, and nothing enforces them. A stored secret a run
+prints or writes down shows in plain text wherever that text goes, a public repository included.
 
 ## Database
 
@@ -318,7 +344,7 @@ WebSocket: `session.output`, `session.finished` (`status`, `state`, `error_code`
 ## UI
 
 - **Session**: the streaming message with its timer and step parts; Approval cards with the kind, summary, command and
-  Approve and Deny ("Approving lets the agent run this once"), held by the Typing guard; "Retrying n/3 in Xs".
+  Approve ("Let the agent do what this asks") and Deny, held by the Typing guard; "Retrying n/3 in Xs".
 - **Access mode chip**: Full reads "Nothing asks: edits, commands and tools all run"; modes Claude's settings turn off
   are greyed with the reason.
 - **Settings › General › On this machine**: Full Disk Access, Start at login, Administrator access and Keychain, each
@@ -329,7 +355,9 @@ WebSocket: `session.output`, `session.finished` (`status`, `state`, `error_code`
 ## Tests
 
 - `backend/test/agent-sessions.test.ts`: 1 to 3, 25 to 32. `run-options.test.ts`: 4 to 7, 17 to 19.
-- `agent-guards.test.ts`: 12, 14, 18, 22, 23, 40. `claude-mode-limits.test.ts`: 21.
+- `agent-guards.test.ts`: 12, 14, 18, 22, 23, 25, 27, 40. `claude-mode-limits.test.ts`: 21. `codex-driver.test.ts`: 7,
+  25, 27. `cursor-driver.test.ts`, `console-tools-bridge.test.ts`: 25, 27. `agent-pages.test.ts`: 25 (an MCP app's
+  call). `plain.test.ts`, `frontend/e2e/composer-rich.spec.ts`: 27 (nothing out of sight).
 - `run-recovery.test.ts`: 32, 36 to 38. `resume-at-reset.test.ts`: 35. `agent-accounts.test.ts`: 33, 34.
 - `run-insight.test.ts`, `run-time.test.ts`: 42 to 47. `agent-runs-insights.test.ts`, `run-analytics.test.ts`: 48,
   50 to 56.
@@ -340,7 +368,7 @@ WebSocket: `session.output`, `session.finished` (`status`, `state`, `error_code`
 
 - **The Run sandbox**, on or as an opt-in Setting: it tied runs to macOS and kept Keychain-held CLIs out (ADR 0006).
 - **Crucial and PROD Approvals, merge denials, `run_integration` lists**: an ask stops a run as surely as a refusal.
-- **Blocking a command that prints a secret**: masking alone keeps it off the operator's screens.
+- **Blocking a command that prints a secret, or masking the secret** (ADR 0004).
 - **Retrying each subagent from the console**: the SDK has no call to resume one from outside the agent.
 - **No cap on automatic resumes**: a usage read that is wrong would send one run round every account.
 - **A separate Failures page, a native select for its filters, sorting tables by cost**.

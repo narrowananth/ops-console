@@ -81,7 +81,7 @@ function recipes(text: string, source: string, tool: string, rule: RegExp): Scri
     const match = rule.exec(line);
     if (!match) return;
     const next = lines[index + 1] ?? '';
-    const first = /^(?:\t| {2,})\s*(.+)$/.exec(next)?.[1]?.trim() ?? '';
+    const first = /^(?:\t| {2})/.test(next) ? next.trim() : '';
     for (const name of (match[1] ?? '').split(/\s+/)) {
       if (name === '' || name.startsWith('.') || name.startsWith('_') || /[%$]/.test(name) || found.has(name)) continue;
       found.set(name, entry(source, name, `${tool} ${shellWord(name)}`, first));
@@ -94,13 +94,13 @@ async function makeTargets(folder: string): Promise<Script[]> {
   const file = await firstOf(folder, ['Makefile', 'makefile', 'GNUmakefile']);
   const text = file === null ? null : await read(folder, file);
   // A rule starts in column one: `name another: deps`. `:=` is an assignment and `http://` is not a rule.
-  return text === null ? [] : recipes(text, 'Makefile', 'make', /^([A-Za-z0-9][\w./ -]*?)\s*:(?![=/:])/);
+  return text === null ? [] : recipes(text, 'Makefile', 'make', /^([A-Za-z0-9][\w./ \t-]*):(?![=/:])/);
 }
 
 async function justRecipes(folder: string): Promise<Script[]> {
   const file = await firstOf(folder, ['justfile', 'Justfile', '.justfile']);
   const text = file === null ? null : await read(folder, file);
-  return text === null ? [] : recipes(text, 'justfile', 'just', /^([A-Za-z][\w-]*)(?:\s+[^:]*)?:(?![=/:])/);
+  return text === null ? [] : recipes(text, 'justfile', 'just', /^([A-Za-z][\w-]*)(?:\s[^:]*)?:(?![=/:])/);
 }
 
 async function pythonCommands(folder: string): Promise<Script[]> {

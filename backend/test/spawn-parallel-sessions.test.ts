@@ -1,9 +1,17 @@
 import { execFileSync } from 'node:child_process';
 import { mkdir, readFile, realpath, rm, writeFile } from 'node:fs/promises';
 import path from 'node:path';
-import { AccessMode, Effort, Model, SessionKind, splitAttachments } from '@ops-console/shared';
+import type { McpSdkServerConfigWithInstance } from '@anthropic-ai/claude-agent-sdk';
+import { Client } from '@modelcontextprotocol/sdk/client/index.js';
+import { InMemoryTransport } from '@modelcontextprotocol/sdk/inMemory.js';
+import { AccessMode, Effort, InteractionMode, Model, SessionKind, splitAttachments } from '@ops-console/shared';
 import { afterEach, describe, expect, it } from 'vitest';
-import { runSpawnSessions, SPAWN_SESSIONS_TOOL, spawnSessionsInputSchema } from '../src/agent/pull-request-tool';
+import {
+  runSpawnSessions,
+  SPAWN_LIMIT,
+  SPAWN_SESSIONS_TOOL,
+  spawnSessionsInputSchema,
+} from '../src/agent/pull-request-tool';
 import { AgentRuntime } from '../src/agent/runtime';
 import { ConnectorsModule } from '../src/connectors/connectors.module';
 import { McpServersModule } from '../src/mcp/mcp-servers.module';
@@ -77,6 +85,7 @@ async function start() {
     idle,
     call,
     childRuns,
+    repo,
     spawner: daemon.app.get(SessionSpawnService),
   };
 }
@@ -338,6 +347,50 @@ describe('spawn parallel Sessions', () => {
     expect(part?.call_id).not.toBe('');
   });
 
+  it('asks before the call in plan mode, in Full access too, and ties a Session to the call the operator approved', async () => {
+    const ctx = await start();
+    const parent = await ctx.anonymous(AccessMode.Full);
+    await ctx.http.patch(`/sessions/${parent}`, { interaction_mode: InteractionMode.Plan });
+    const input = { sessions: [{ repo: 'web', task: 'Fix the cart total.' }] };
+    const spawn = { tool: SPAWN_SESSIONS_TOOL, input };
+    // Claude Code runs the tool itself once the call is allowed.
+    const runTool = async () => {
+      const server = ctx.daemon.sdk.calls[0]?.options.mcpServers?.['ops-console'] as McpSdkServerConfigWithInstance;
+      const [inside, outside] = InMemoryTransport.createLinkedPair();
+      await server.instance.connect(inside);
+      const client = new Client({ name: 'test', version: '1' });
+      await client.connect(outside);
+      await client.callTool({ name: 'spawn_sessions', arguments: input });
+      await client.close();
+    };
+    ctx.daemon.sdk.script(spawn, spawn, { act: runTool });
+    await ctx.http.post(`/sessions/${parent}/messages`, { text: 'split this across the Repos' });
+    for (const decision of ['denied', 'approved']) {
+      const [asked] = await until(
+        async () => (await ctx.http.get('/approvals?status=pending')).body.data as { id: string; summary: string }[],
+        (list) => list.length === 1,
+        'the Approval',
+      );
+      expect(asked?.summary).toContain('spawn_sessions');
+      expect((await ctx.session(parent)).spawned).toEqual([]);
+      await ctx.http.post(`/approvals/${asked?.id}/decision`, { decision });
+    }
+    const { spawned } = await until(
+      () => ctx.session(parent),
+      (one) => one.spawned.length === 1,
+      'the Session to start',
+    );
+    await ctx.idle(parent);
+    const messages = (await ctx.http.get(`/sessions/${parent}/messages`)).body.data as {
+      parts: { kind: string; call_id?: string }[];
+    }[];
+    const calls = messages.flatMap((message) => message.parts).filter((part) => part.kind === 'spawn');
+    expect(calls).toHaveLength(2);
+    expect(spawned[0].call_id).toBe(calls[1]?.call_id);
+    // The operator said yes to this Session's work, so it starts out of plan mode.
+    expect((await ctx.session(spawned[0].id)).interaction_mode).toBe(InteractionMode.Default);
+  });
+
   it('does not let a spawned Session spawn, join or lose the single-Session flow (2, 15)', async () => {
     const ctx = await start();
     const parent = await ctx.anonymous();
@@ -348,5 +401,42 @@ describe('spawn parallel Sessions', () => {
       ctx.spawner.spawn(child?.id ?? '', { sessions: [{ repo: 'billing', task: 'x' }] }, 'call-b'),
     ).rejects.toThrow(/cannot start other Sessions/);
     expect(ctx.spawner.offers(parent)).toBe(true);
+  });
+
+  it.each(['/side', '/btw'])('runs a task that opens with %s in its own Session, under the limit', async (command) => {
+    const ctx = await start();
+    const parent = await ctx.anonymous();
+    const names = [...Array(SPAWN_LIMIT + 1).keys()].map((n) => `service-${n}`);
+    for (const name of names) await ctx.repo(name);
+    const hold = gate();
+    for (const _ of names) ctx.daemon.sdk.script({ wait: hold.promise }, { text: 'done' });
+    const sessions = names.slice(0, SPAWN_LIMIT).map((repo) => ({ repo, task: `${command} fix ${repo}` }));
+    expect((await runSpawnSessions(ctx.spawner, parent, { sessions }, 'call-a')).isError).toBeUndefined();
+
+    const { spawned } = await ctx.session(parent);
+    expect(spawned).toHaveLength(SPAWN_LIMIT);
+    for (const child of spawned as { id: string }[]) {
+      expect(await ctx.session(child.id)).toMatchObject({ state: 'working', side_chats: [] });
+    }
+    await expect(
+      ctx.spawner.spawn(parent, { sessions: [{ repo: `service-${SPAWN_LIMIT}`, task: `${command} fix it` }] }, 'b'),
+    ).rejects.toThrow(/at most 8 started Sessions work at once/);
+    hold.open();
+  });
+
+  it('offers a side chat what its own Session may start', async () => {
+    const ctx = await start();
+    const parent = await ctx.anonymous();
+    await runSpawnSessions(ctx.spawner, parent, { sessions: [{ repo: 'web', task: 'one' }] }, 'call-a');
+    const [child] = (await ctx.session(parent)).spawned as { id: string }[];
+    const sideChat = async (id: string) =>
+      (await ctx.http.post(`/sessions/${id}/messages`, { text: '/side what changed?' })).body.data.side_chat_id;
+    const beside = await sideChat(child?.id ?? '');
+    expect(ctx.spawner.offers(beside)).toBe(false);
+    await expect(ctx.spawner.spawn(beside, { sessions: [{ repo: 'billing', task: 'x' }] }, 'call-b')).rejects.toThrow(
+      /cannot start other Sessions/,
+    );
+    expect(ctx.spawner.offers(await sideChat(beside))).toBe(false);
+    expect(ctx.spawner.offers(await sideChat(parent))).toBe(true);
   });
 });

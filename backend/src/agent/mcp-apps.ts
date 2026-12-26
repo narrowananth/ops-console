@@ -5,6 +5,8 @@ import { StdioClientTransport } from '@modelcontextprotocol/sdk/client/stdio.js'
 import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/streamableHttp.js';
 import { Inject, Injectable, Logger, type OnModuleDestroy } from '@nestjs/common';
 import {
+  ActionKind,
+  ActionOutcome,
   ErrorCode,
   injectMcpAppCsp,
   MCP_APP_MAX_HTML_BYTES,
@@ -22,18 +24,25 @@ import {
   type Part,
   readMcpAppCsp,
   readMcpAppPermissions,
+  withMcpAppNotes,
 } from '@ops-console/shared';
 import { and, asc, eq } from 'drizzle-orm';
 import { z } from 'zod';
 import { AccountsService } from '../accounts/accounts.service';
 import { ConsoleRelay } from '../accounts/console-relay';
+import { ActionLogService } from '../action-log/action-log.service';
+import { classifyCall } from '../action-log/classify';
 import { DATA_DIR } from '../common/data-dir';
 import { ApiError } from '../common/errors';
 import { mcpApps } from '../db/schema';
 import { STORE, type Store } from '../db/store';
 import { readRegistered } from '../mcp/claude-config';
+import { ConnectionLookup } from './connection-lookup';
 import { CONSOLE_TOOLS_SERVER } from './console-tools-bridge';
+import { resultText } from './parts';
+import { keptError } from './run-failure';
 import { SessionsService } from './sessions.service';
+import { callSummary, isClassedTool } from './tool-classes';
 
 /** One MCP server tool as a host lists it: its name, annotations and `_meta`. */
 export type McpAppHostTool = {
@@ -162,6 +171,8 @@ export class McpApps implements OnModuleDestroy {
     @Inject(SessionsService) sessions: SessionsService,
     @Inject(ConsoleRelay) private readonly relay: ConsoleRelay,
     @Inject(AccountsService) private readonly accounts: AccountsService,
+    @Inject(ActionLogService) private readonly actionLog: ActionLogService,
+    @Inject(ConnectionLookup) private readonly connections: ConnectionLookup,
   ) {
     sessions.onRemoved((id) => {
       this.live.delete(id);
@@ -309,7 +320,10 @@ export class McpApps implements OnModuleDestroy {
     };
   }
 
-  /** Runs a tool for the app. A tool the server hides from apps is refused here, whatever the page asked. */
+  /**
+   * Runs a tool for the app, with an Action Log row before it as for the agent's own MCP calls. A tool the server hides
+   * from apps is refused here, whatever the page asked.
+   */
   async callTool(
     sessionId: string,
     callId: string,
@@ -321,7 +335,32 @@ export class McpApps implements OnModuleDestroy {
     if (tool === undefined || !mcpAppToolCallableByApp(tool._meta)) {
       throw new ApiError(403, ErrorCode.ToolNotCallable, 'This app cannot call that tool.');
     }
-    return this.relayed(() => this.hostOf(sessionId).callTool(app.server, name, args));
+    const row = this.logCall(sessionId, app.server, name, args);
+    try {
+      const result = await this.relayed(() => this.hostOf(sessionId).callTool(app.server, name, args));
+      if (result.isError) this.actionLog.finish(row, ActionOutcome.Failed, keptError(resultText(result.content)));
+      else this.actionLog.finish(row, ActionOutcome.Ok);
+      return result;
+    } catch (error) {
+      this.actionLog.finish(row, ActionOutcome.Failed, keptError((error as Error).message));
+      throw error;
+    }
+  }
+
+  private logCall(sessionId: string, server: string, tool: string, args: Record<string, unknown>): string {
+    const name = `mcp__${server}__${tool}`;
+    const command = callSummary(server, tool, args);
+    const connection = this.connections.find(server);
+    return this.actionLog.start({
+      sessionId,
+      ...(classifyCall(name, args, '', (known) => known === server) ?? {
+        kind: ActionKind.Query,
+        target: server,
+        command,
+      }),
+      ...(isClassedTool(name) ? { command } : {}),
+      ...(connection ? { connectionId: connection.id } : {}),
+    });
   }
 
   async readResource(sessionId: string, callId: string, uri: string): Promise<{ contents: unknown[] }> {
@@ -408,9 +447,8 @@ export class McpApps implements OnModuleDestroy {
   withNotes(sessionId: string, prompt: string): string {
     if (/^\s*[/$][A-Za-z0-9:-]+/.test(prompt)) return prompt;
     const notes = this.pendingNotes(sessionId);
-    if (notes === null) return prompt;
-    notes.delivered();
-    return `${notes.text}\n\n${prompt}`;
+    notes?.delivered();
+    return withMcpAppNotes(notes?.text ?? null, prompt);
   }
 
   /** The console's own clients, opened per server on first use and closed after a quiet spell. */

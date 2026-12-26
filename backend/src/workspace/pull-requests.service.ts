@@ -651,7 +651,10 @@ export class PullRequestsService implements OpenPrBranches {
     const slug = repo.remoteSlug as string;
     // An inline comment attaches to the commit the pull request is at now.
     const headSha = input.file_path ? (await this.detail(repo, number)).pr.head_sha : '';
-    const posted = await adapter.postComment(slug, number, { ...input, head_sha: headSha });
+    const posted = await adapter.postComment(slug, number, {
+      ...input,
+      head_sha: headSha,
+    });
     this.patch(
       repo,
       number,
@@ -736,6 +739,7 @@ export class PullRequestsService implements OpenPrBranches {
     const repo = this.hosted(repoId);
     const adapter = this.adapter(repo);
     const slug = repo.remoteSlug as string;
+    const text = body ?? '';
     let head: string | null = null;
     if (event !== PrReviewEvent.Comment || extra.expected_head_sha !== undefined || comments.length > 0) {
       const { pr } =
@@ -752,9 +756,9 @@ export class PullRequestsService implements OpenPrBranches {
       for (const comment of comments) {
         await adapter.postComment(slug, number, { ...comment, head_sha: head ?? '' });
       }
-      await adapter.review(slug, number, event, body ?? '');
+      await adapter.review(slug, number, event, text);
     } else {
-      await adapter.review(slug, number, event, body ?? '', {
+      await adapter.review(slug, number, event, text, {
         ...(comments.length > 0 ? { comments } : {}),
         ...(head !== null ? { head_sha: head } : {}),
       });

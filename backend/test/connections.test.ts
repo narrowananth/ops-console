@@ -1,17 +1,24 @@
-import { readFile, writeFile } from 'node:fs/promises';
+import { readFile, rm, writeFile } from 'node:fs/promises';
 import path from 'node:path';
-import { AccessLevel, connectionListSchema, FirebaseService, type WsEvent } from '@ops-console/shared';
+import { AccessLevel, FirebaseService, type WsEvent } from '@ops-console/shared';
 import { afterEach, describe, expect, it } from 'vitest';
 import { ConnectionsModule } from '../src/connections/connections.module';
 import { ConnectionsService } from '../src/connections/connections.service';
 import { launchFor } from '../src/connections/launch';
+import type { Keychain } from '../src/keychain/keychain';
 import { splitCommand } from '../src/mcp/command-line';
+import { materialize, runMcpExec } from '../src/mcp/launcher';
 import { McpServersModule } from '../src/mcp/mcp-servers.module';
-import { forgetSecrets, rememberSecret } from '../src/secrets/secret-values';
+import { McpServersService } from '../src/mcp/mcp-servers.service';
+import { NpmPackages } from '../src/mcp/npm-packages';
+import { onDemandPlaces } from '../src/mcp/on-demand';
+import { ResolvingKeychain, resolvingKeychain, SecretResolver } from '../src/secrets/secret-references';
 import { type AgentDaemon, api, listen, signIn, startAgentDaemon, until } from './agent-fixtures';
 import { FakeConnectionTester } from './fakes/connection-tester';
 import { FakeKeychain } from './fakes/keychain';
+import { fakeNpm } from './fakes/npm';
 import { FakeProbe } from './fakes/probe';
+import { fakeProgram, tempDir } from './helpers';
 
 const LAUNCHER = '/opt/ops-console/bin/ops-console';
 const LAUNCH_DIR = path.resolve(import.meta.dirname, '../launch');
@@ -30,10 +37,11 @@ type Ctx = {
 };
 type Row = Record<string, unknown> & { id: string; name: string; status: string };
 
-async function start(): Promise<Ctx> {
+async function start(options: { dataDir?: string; keychain?: Keychain; op?: string } = {}): Promise<Ctx> {
   const tester = new FakeConnectionTester();
   const probe = new FakeProbe();
   const daemon = await startAgentDaemon({
+    ...options,
     modules: [
       McpServersModule.forRoot({ probe, launcher: LAUNCHER }),
       ConnectionsModule.forRoot({ tester, launchDir: LAUNCH_DIR }),
@@ -472,6 +480,43 @@ describe('editing and deleting', () => {
     expect(ctx.tester.forgotten).toEqual([body.data.id]);
   });
 
+  it('answers a removal that fails in one account with an error, keeps the Connection and deletes it the second time', async () => {
+    const ctx = await start();
+    const { body } = await api(ctx.daemon).post('/connections', PG);
+    await settled(ctx);
+    const refusal = path.join(ctx.dirs[1] ?? '', 'mcp-fail-remove');
+    await writeFile(refusal, '');
+
+    const failed = await api(ctx.daemon).delete(`/connections/${body.data.id}`);
+    expect(failed.status).toBe(502);
+    expect(failed.body.error).toMatchObject({ code: 'upstream_failed' });
+    expect(failed.body.error.message).toContain('pg-orders was not deleted');
+    expect((await list(ctx)).map((row) => row.id)).toEqual([body.data.id]);
+    // The account that kept the server has no password to start it with.
+    expect((await registered(ctx.dirs[1] ?? ''))['pg-orders']).toBeDefined();
+    expect(ctx.keychain.values.has('mcp:pg-orders')).toBe(false);
+    expect(ctx.daemon.app.get(ConnectionsService).busy()).toBe(false);
+
+    await rm(refusal);
+    expect((await api(ctx.daemon).delete(`/connections/${body.data.id}`)).status).toBe(204);
+    expect(await list(ctx)).toEqual([]);
+    for (const dir of ctx.dirs) expect((await registered(dir))['pg-orders']).toBeUndefined();
+    expect([...ctx.keychain.values.keys()]).toEqual([]);
+  });
+
+  it('registers no server for a Connection deleted while its edit waited', async () => {
+    const ctx = await start();
+    const { body } = await api(ctx.daemon).post('/connections', PG);
+    await settled(ctx);
+    const connections = ctx.daemon.app.get(ConnectionsService);
+    const deleted = connections.remove(body.data.id);
+    await connections.update(body.data.id, { access: AccessLevel.Write });
+    await deleted;
+    await settled(ctx);
+    for (const dir of ctx.dirs) expect((await registered(dir))['pg-orders']).toBeUndefined();
+    expect([...ctx.keychain.values.keys()]).toEqual([]);
+  });
+
   it('reports secret_stored from what was saved, with one Keychain read per Connection however often it lists', async () => {
     const ctx = await start();
     const { body } = await api(ctx.daemon).post('/connections', PG);
@@ -495,6 +540,131 @@ describe('editing and deleting', () => {
   });
 });
 
+describe('Secret references', () => {
+  const OP = fakeProgram(path.resolve(import.meta.dirname, 'fakes/op.mjs'));
+  const REFERENCE = 'op://Dev/db/password';
+  const SECRET = 's3cr3t-pass-1';
+
+  it('stay in the Keychain through a rename, an edit and a restart, and the server signs in with the secret', async () => {
+    const stored = new FakeKeychain();
+    const keychain = resolvingKeychain(stored, async () => OP);
+    const dataDir = await tempDir();
+    const first = await start({ dataDir, keychain });
+    const { body } = await api(first.daemon).post('/connections', { ...PG, secret: REFERENCE });
+    await api(first.daemon).post('/mcp-servers', {
+      name: 'reports',
+      transport: 'stdio',
+      target: 'npx reports',
+      scope: 'user',
+      env: { PGPASSWORD: REFERENCE, PGUSER: 'reader' },
+    });
+    await settled(first);
+    await api(first.daemon).patch(`/connections/${body.data.id}`, { name: 'pg-sales' });
+    await settled(first);
+    await running.pop()?.stop();
+
+    const second = await start({ dataDir, keychain });
+    await api(second.daemon).patch(`/connections/${body.data.id}`, { config: { database: 'sales' } });
+    await api(second.daemon).patch('/mcp-servers/reports', { target: 'npx reports --all' });
+    await settled(second);
+    await second.daemon.app.get(McpServersService).settled();
+    expect(JSON.stringify([...stored.values])).not.toContain(SECRET);
+    expect(stored.values.get(`connection:${body.data.id}`)).toBe(REFERENCE);
+    expect(JSON.parse(stored.values.get('mcp:reports') ?? '{}')).toEqual({ PGPASSWORD: REFERENCE, PGUSER: 'reader' });
+
+    const out = path.join(await tempDir(), 'out.json');
+    const script = () =>
+      `require('node:fs').writeFileSync(${JSON.stringify(out)}, JSON.stringify({ dsn: process.env.DSN, names: Object.keys(process.env) }));`;
+    const code = await runMcpExec(
+      ['pg-sales', '--', ...JSON.parse(stored.values.get('mcp-argv:pg-sales') ?? '[]')],
+      keychain,
+      await tempDir(),
+      path.join(await tempDir(), 'no-handover'),
+      new NpmPackages(await tempDir(), { npm: fakeNpm({ script }).npm }),
+      { places: onDemandPlaces(await tempDir()) },
+    );
+    expect(code).toBe(0);
+    const seen = JSON.parse(await readFile(out, 'utf8'));
+    expect(seen.dsn).toBe(`postgres://reader:${SECRET}@db.example.com:5432/sales?sslmode=disable`);
+    expect(seen.names.filter((name: string) => name.startsWith('@'))).toEqual([]);
+  });
+
+  it('reach a check as a run gets them, before a save and after it, and nothing keeps the secret', async () => {
+    const stored = new FakeKeychain();
+    const ctx = await start({ keychain: stored, op: OP });
+    const tested = await api(ctx.daemon).post('/connections/tests', {
+      type: PG.type,
+      config: PG.config,
+      secret: REFERENCE,
+    });
+    expect(tested.status).toBe(200);
+    expect(stored.values.size).toBe(0);
+    await api(ctx.daemon).post('/connections', { ...PG, secret: REFERENCE });
+    await until(
+      () => ctx.tester.runs.length,
+      (count) => count === 2,
+      'the check after the save',
+    );
+    for (const { launch } of ctx.tester.runs) {
+      const { env } = await materialize(launch.env, []);
+      expect(env.DSN).toBe(`postgres://reader:${SECRET}@db.example.com:5432/orders?sslmode=disable`);
+    }
+    expect(JSON.stringify([...stored.values])).not.toContain(SECRET);
+  });
+
+  it('name a service-account key: it is read before the save, which refuses one for another project', async () => {
+    const stored = new FakeKeychain();
+    const ctx = await start({ keychain: stored, op: OP });
+    const save = (project_id: string) =>
+      api(ctx.daemon).post('/connections', {
+        name: 'fb-demo',
+        type: 'firebase',
+        config: { project_id, services: ['firestore'] },
+        secret: 'op://Dev/google/key',
+      });
+    const refused = await save('other');
+    expect(refused.status).toBe(400);
+    expect(refused.body.error.message).toContain('the key is for project demo, not other');
+    const saved = await save('demo');
+    expect(saved.status).toBe(201);
+    expect(stored.values.get(`connection:${saved.body.data.id}`)).toBe('op://Dev/google/key');
+  });
+
+  it('leave the Connections listed while 1Password cannot be read', async () => {
+    const stored = new FakeKeychain();
+    const dataDir = await tempDir();
+    const first = await start({ dataDir, keychain: stored, op: OP });
+    await api(first.daemon).post('/connections', { ...PG, secret: REFERENCE });
+    await settled(first);
+    await running.pop()?.stop();
+
+    const second = await start({ dataDir, keychain: stored });
+    const listed = await api(second.daemon).get('/connections');
+    expect(listed.status).toBe(200);
+    expect(listed.body.data).toMatchObject([{ name: 'pg-orders', secret_stored: true }]);
+  });
+
+  it('give a Connector the secret for five minutes, then the one 1Password holds by then', async () => {
+    const stored = new FakeKeychain();
+    let now = 0;
+    let secret = 'first-secret-value';
+    const onePassword = {
+      prefix: 'op://',
+      read: async (references: readonly string[]) => references.map(() => secret),
+    };
+    const { daemon } = await start({
+      keychain: new ResolvingKeychain(stored, new SecretResolver([onePassword], () => now)),
+    });
+    await stored.set('mcp:reports', JSON.stringify({ PGPASSWORD: REFERENCE }));
+    const mcp = daemon.app.get(McpServersService);
+    expect(await mcp.envOf('reports')).toEqual({ PGPASSWORD: 'first-secret-value' });
+    secret = 'second-secret-value';
+    expect(await mcp.envOf('reports')).toEqual({ PGPASSWORD: 'first-secret-value' });
+    now = 5 * 60_000;
+    expect(await mcp.envOf('reports')).toEqual({ PGPASSWORD: 'second-secret-value' });
+  });
+});
+
 describe('MCP servers list', () => {
   it('leaves out the server of a Connection and counts it', async () => {
     const ctx = await start();
@@ -507,23 +677,6 @@ describe('MCP servers list', () => {
 });
 
 describe('secrets', () => {
-  it('lists a Postgres Connection whose password is the word postgres, as the page reads it, with the password masked', async () => {
-    const ctx = await start();
-    const created = await api(ctx.daemon).post('/connections', {
-      ...PG,
-      config: { ...PG.config, user: 'postgres' },
-      secret: 'postgres',
-    });
-    expect(created.status).toBe(201);
-    rememberSecret('postgres');
-    try {
-      const [listed] = connectionListSchema.parse((await api(ctx.daemon).get('/connections')).body).data;
-      expect(listed).toMatchObject({ type: 'postgres', config: { user: '[redacted]' } });
-    } finally {
-      forgetSecrets();
-    }
-  });
-
   it('shows no secret in a response, an event, the log or the registered config', async () => {
     const ctx = await start();
     const { events, close } = await listen(ctx.daemon);

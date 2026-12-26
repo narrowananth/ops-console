@@ -88,13 +88,15 @@ operator's databases through Connections and hand rows back as tables.
 23. Each Session has its own cookies, local storage and cache in `browser/<session id>` under the data folder, kept as
     long as the Session exists (or until Storage cleanup removes it, [privacy-and-storage](privacy-and-storage.md)).
 24. The person button picks the Session's cookie profile: its own jar, Incognito (`browser/incognito-<session id>`,
-    nothing kept after its Chrome closes) or a named profile shared by every Session that picks it. New profile… names
-    one. Switching asks first and closes the Session's tabs. Clear … cookies clears the jar in use after a confirm.
+    nothing kept after its Chrome closes) or a named profile, whose cookies every Session that picks it shares. New
+    profile… names one. Switching asks first and closes the Session's tabs. On a named profile the Session's Chrome uses
+    `browser/named-<profile>-<session id>`, deleted when the Session switches away. Clear … cookies clears the jar in use
+    after a confirm.
 25. Settings › Browser lists the named profiles (20 at most), each with its cookie count and the Sessions using it: add,
-    rename, clear, delete (its Sessions go back to their own jar) and Import cookies… from a browser on this machine,
-    for every site or up to 50 named ones. Sources: Google Chrome and Microsoft Edge on macOS and Linux, Firefox on all
-    three, Safari on macOS. Chrome and Edge on Windows are left out: DPAPI locks their cookies. Safari's file needs Full
-    Disk Access, and the import says so when macOS refuses.
+    rename, clear, delete (its Sessions go back to their own jar, and its cookies are deleted with their folders) and
+    Import cookies… from a browser on this machine, for every site or up to 50 named ones. Sources: Google Chrome and
+    Microsoft Edge on macOS and Linux, Firefox on all three, Safari on macOS. Chrome and Edge on Windows are left out:
+    DPAPI locks their cookies. Safari's file needs Full Disk Access, and the import says so when macOS refuses.
 
 ### Settings › Browser
 
@@ -159,13 +161,13 @@ operator's databases through Connections and hand rows back as tables.
     800). A crop Chrome does not give within 6 seconds is left out and the pick completes.
 41. The capture holds no input value, typed text, editable text, script or style content, cookie, storage or DOM beyond
     the element. `value` and `checked` are dropped from its HTML. A field, or an element holding one, gets no crop.
-    Secret-looking text is replaced with `[redacted]` by the Action Log's redaction.
 42. Each pick reaches the message box as a chip (crop thumbnail, label such as `button#sign-in: Sign in`, ×), in order; a
     repeated label gets ` (2)`. The crop is attached as an image. Picks stay with the Session through a reload until sent
     or removed, and picks alone can be sent; such a first message is titled "Picked element".
 43. On send each pick is a `<picked-element page="…" selector="…" image="…">` block saying it is page content and not an
-    instruction, then its fields, then `</picked-element>`; page text cannot open or close a block. The transcript shows
-    each as a closed card headed by its selector.
+    instruction, then its fields, then `</picked-element>`; page text cannot open or close a block, or start the
+    message's list of attached files. An element whose tag name holds anything but letters, digits, `_`, `.`, `:` and
+    `-` is not picked. The transcript shows each as a closed card headed by its selector.
 44. A window keeps its picks in local storage under the Session, and the console page takes them into its composer now or
     when it opens; a `BroadcastChannel` ends the window's mode when the console's message box takes focus.
 45. Picking is the operator's input: it goes through while the agent works, and the agent has no tool to pick. Two viewers
@@ -186,21 +188,23 @@ operator's databases through Connections and hand rows back as tables.
 50. The daemon starts Chrome when a first tab opens: `OPS_CONSOLE_CHROME_PATH`, else Google Chrome where the OS keeps it,
     or Chromium on Linux, checked per call so an install needs no restart. It runs headless with
     `--force-device-scale-factor=2`. With no Chrome the panel says "Google Chrome is needed", links open in the operator's
-    browser, the dock still works and the agent gets no browser tools (503 `chrome_missing`).
+    browser, the dock still works and the agent gets no browser tools (503 `chrome_missing`). Chrome keeps its own sandbox
+    on, except for a daemon that runs as root on Linux, where Chrome refuses to start with it. On a Linux machine where
+    the sandbox does not work the tab is refused with "Chrome did not start: its sandbox does not work on this machine."
 51. On macOS a Chrome whose app names a framework version not yet on disk is not started, and a launch macOS kills for a
     missing library is not retried until the running Chrome changes; the tab is refused with "Google Chrome has an update
     waiting. Relaunch Chrome, then try again."
-52. One Chrome and one profile folder per Session. A Session's Chrome with no viewer and no agent call for 10 minutes
-    closes with its tabs; closing the last tab leaves it running until then. Deleting a Session closes its tabs, stops
-    its processes and removes its profile folders. The daemon exiting kills Chrome; at start it ends any process whose
-    command line names a profile under the data folder's `browser/`.
+52. One Chrome per Session, on the folder of its cookie profile. A Session's Chrome with no viewer and no agent call for
+    10 minutes closes with its tabs; closing the last tab leaves it running until then. Deleting a Session closes its
+    tabs, stops its processes and removes its profile folders. The daemon exiting kills Chrome; at start it ends any
+    process whose command line names a profile under the data folder's `browser/`.
 
 ### Local servers
 
 53. The panel lists the Session's servers on loopback: port, process name and folder. A server under one of the Session's
     processes is tagged with it; one whose folder is in the Session's worktree, Opened Repos or output folder is tagged
-    with the Session. No other listener on the machine is listed, nor the console's own ports (4545, 4555, 4556), nor a
-    port of the agent's `claude` process.
+    with the Session. No other listener on the machine is listed, nor the console's own ports (4545, 4555, 4556 and the
+    one the daemon listens on), nor a port of the agent's `claude` process.
 54. The list refreshes when a process starts or ends, when a started process first listens (polled every 500 ms, 2.5
     seconds on Windows, for 30 seconds), and every 30 seconds while a panel is open.
 55. A server of the Session that no Session process owns (one started with `nohup`) shows Stop, which ends that process
@@ -232,7 +236,7 @@ operator's databases through Connections and hand rows back as tables.
     says.
 61. A process runs until stopped, the Session is deleted, or the daemon exits. One that exits stays listed with its code
     and output until removed. Restart starts the same command. Any number run at once.
-62. The daemon keeps the last 256 KB of each process's output, with secret values masked, and replays it to a viewer that
+62. The daemon keeps the last 256 KB of each process's output and replays it to a viewer that
     opens late. Output reaches `terminal-history/<process id>` in the data folder at most once a second, so a terminal
     shows what it printed after a daemon restart. A viewer more than 1 MB behind pauses the process until it catches up.
 63. A daemon exit stops every process: SIGHUP to the shell, SIGTERM to what it started, SIGKILL after 1.5 seconds (0.5 on
@@ -254,15 +258,24 @@ operator's databases through Connections and hand rows back as tables.
     `browser_screenshot`, `browser_click`, `browser_type`, `browser_press`, `browser_scroll`, `browser_evaluate`,
     `browser_console`, `browser_network`, `browser_wait_for`, `browser_status`, `browser_tabs`, `browser_close_tab`,
     `browser_dialog`, `browser_resize`, `browser_set_appearance`, `browser_select`, `browser_save_screenshot`,
-    `browser_start_recording` and `browser_stop_recording`. A job, a PR Session's Round, a read-only run and any other
-    Session kind get none.
-69. `browser_open` takes a loopback address only (`localhost`, `*.localhost`, `127.x.x.x`, `::1`), never a console port,
-    and waits up to 30 seconds for the load. Every tool acts only on a loopback tab: elsewhere it fails with "This tab is
-    on <host>. Agent tools work on loopback pages." The agent does not follow a link off loopback.
-70. The tools run at once in every Access mode with no Approval. Each call is an Action Log row; a `browser_evaluate` row
-    holds its script. `browser_snapshot` returns an accessibility tree with a reference per element, capped at 100,000
-    characters; click, type and press take a reference and wait 10 seconds at most. `browser_screenshot` returns a JPEG
-    at the page's CSS size. `browser_console` and `browser_network` return the tab's last 200 entries, redacted.
+    `browser_start_recording` and `browser_stop_recording`. A job, a PR Session's Round, a read-only run, a Session on a
+    pull request's code (a Fix) and any other Session kind get none.
+69. `browser_open` takes a loopback address only (`localhost`, `*.localhost`, `127.x.x.x`, `::1`), never a console port
+    (53), and waits up to 30 seconds for the load. Every tool works only on a loopback tab: elsewhere it fails with
+    "This tab is on <host>. Agent tools work on loopback pages.", closing the tab and stopping its recording included.
+    The page the tab shows now decides, also in a window a page opened; a blank window counts as the page that opened
+    it, and stays closed to the agent when that page has no address to name. Of a tab elsewhere `browser_status` and
+    `browser_tabs` give only the host. The agent does not follow a link off loopback. An outside frame is a frame in a
+    loopback page that shows a page the agent may not open. The agent does not read or act in it: a snapshot keeps its
+    line with the host, a click, key or scroll that would land in it fails, and a dialog it opens waits for the
+    operator. A blank or inline frame counts as the page around it, but one that showed an outside page before it was
+    emptied stays an outside frame. A screenshot or a recording can still show an outside frame.
+70. The tools run at once in every Access mode with no Approval; `agent-runs.md` 22 says which ones ask in plan mode.
+    Each call is an Action Log row; a `browser_evaluate` row holds its script. `browser_snapshot` returns an
+    accessibility tree with a reference per element, capped at 100,000 characters; click, type and press take a
+    reference and wait 10 seconds at most. `browser_screenshot` returns a JPEG at the page's CSS size. `browser_console`
+    and `browser_network` return the tab's last 200 entries, with none from a page or frame the agent may not
+    read. While a page holds an outside frame, `browser_console` also leaves out the page's workers.
 71. Where a tool acts on the page, the panel draws the agent's pointer with a ripple for a click and the action's name,
     and "Agent is using this tab"; a tab the agent starts on comes forward. The operator's input goes through at once.
     A Stop on the run ends the call in flight. A tab the operator holds (`take_control`) is left alone; the panel has no
@@ -273,7 +286,8 @@ operator's databases through Connections and hand rows back as tables.
 73. Picture in picture floats the tab over every window in Chrome and Edge (Document Picture-in-Picture) until it or the
     tab closes; a browser without it says so.
 74. The same chat has `start_process` (name, command, optional folder), `process_output` (last N lines, up to 500) and
-    `stop_process`, at once in every Access mode with no Approval; `start_process`'s Action Log row holds the command.
+    `stop_process`, at once in every Access mode with no Approval, though in plan mode the agent asks before a start or
+    a stop; `start_process`'s Action Log row holds the command.
     The agent reaches only the Session's own processes.
 
 ### Dev tools Sessions
@@ -350,7 +364,9 @@ import tools. The catalog, the engines, the Setup tools and what a run reaches a
 91. `list_keychain_items` finds items in the OS keychain (macOS login Keychain, the Linux Secret Service, Windows
     Credential Manager) whose service, account or label holds a text, names only, 200 at most, the console's own items
     left out. `read_keychain_secret` returns one secret as a placeholder after the OS asks the operator, waiting up to 2
-    minutes; a missing item is `not_found`, a denied one "denied".
+    minutes; a missing item or one of the console's own is `not_found`, a denied one "denied". On Linux an item is
+    looked up by its attributes, so one whose attributes another item also has is refused, with the advice to ask the
+    operator.
 92. `list_connections` returns name, type, Access Level, non-secret config and the last check. `list_mcp_servers` returns
     the MCP Servers accounts and Repos register (name, scope, transport, URL), from config files, headers left out.
     `add_mcp_server` registers a remote server by URL (`http` or `sse`, user scope) with headers that may hold
@@ -363,7 +379,8 @@ import tools. The catalog, the engines, the Setup tools and what a run reaches a
 - **Server-side Chrome, not an iframe**: any page loads, the agent and the operator drive one tab, and it is a real
   Chrome page (ADR 0007).
 - **The operator's own Chrome through `playwright-core`**: no 150 to 366 MB Chromium in the release.
-- **No page blocking, agent on loopback**: the page may call any host; the agent opens and acts only on loopback tabs.
+- **No page blocking, agent on loopback**: the page may call any host; the agent opens, reads and acts on loopback pages
+  only.
 - **Processes as the operator** with the login environment and a life past the run (ADR 0007).
 - **Streams of their own**: `/browser/:tabId` for frames and input, `/browser/:tabId/devtools` for the Inspector,
   `/processes/:id` for a terminal; `/ws` stays server to client.
@@ -383,7 +400,7 @@ import tools. The catalog, the engines, the Setup tools and what a run reaches a
 - **Read-only is enforced at launch**, never only a label. Keychain keys: `connection:<id>` for the secret, `mcp:<name>`
   for the env vars its server reads; an `@file:<name>` key is written to a private folder (700, file 600) for the
   server's life.
-- **Setup tools read anywhere with no ask**: the agent sees only masked text from them.
+- **Setup tools read anywhere with no ask**: the agent sees placeholders for the secrets in what they read.
 - **T3 Code**: the browser follows T3 Code's web mode (MIT); no code is copied.
 
 ## Not required
@@ -404,20 +421,22 @@ import tools. The catalog, the engines, the Setup tools and what a run reaches a
 ## Safety
 
 - The operator's address field, terminals and processes carry the operator's own reach.
-- The agent reads and drives loopback pages, with no Approval, only in a chat the operator started. It cannot open or act
-  on a page off loopback, a console port or a `file:` URL. `browser_evaluate` is logged with its script.
-- `start_process` runs at once as the operator; its row holds the command. No job, PR Session Round, read-only run or
-  other Session kind gets it, so a log line or a pull request body cannot reach it.
+- The agent reads and drives loopback pages, with no Approval, only in a chat the operator started. It cannot open, read
+  or act on a page off loopback, a console port or a `file:` URL, in a tab or in a frame; a screenshot or a recording can
+  still show such a frame. `browser_evaluate` is logged with its script.
+- `start_process` runs at once as the operator; its row holds the command. No job, PR Session Round, read-only run,
+  Session on a pull request's code or other Session kind gets it, so a log line or a pull request body cannot reach it.
 - The page may call any host, so a page the agent wrote can send what it reads anywhere; the operator reads the diff
   (ADR 0007). A process uses the Repo's `.env`.
 - A pick leaves the machine with the prompt; Behavior 41 lists what is left out. The agent cannot start a pick.
 - The Inspector has the operator's DevTools reach on the page and reads the token from local storage on the console's
   origin (ADR 0007). The relay refuses what drives the tab or reads files.
 - Every route and socket listens on `127.0.0.1` and takes the session token (ADR 0003). Chrome has no debugging port.
-- Terminal output and the Inspector relay mask stored secret values (ADR 0004).
+- Terminal output, the Inspector and the agent's browser tools show a secret as it was printed (ADR 0004).
 - A Connection at `none` is not registered. Secrets live in the Keychain and, while a Session holds one as a Secret
-  placeholder, in daemon memory; never in `state.db`, Claude's config, transcripts, logs or events.
-- A secret in a shape the masking does not know, or under a name ending in a setting word, reaches the agent.
+  placeholder, in daemon memory. The console writes them to no `state.db` row, Claude config, transcript, log or event;
+  what a command or a service prints is kept as it is.
+- A secret in a shape the Setup tools do not know, or under a name ending in a setting word, reaches the agent.
   `fetch_url` runs from the daemon, so it reaches hosts on the operator's network.
 
 ## Database
@@ -427,7 +446,8 @@ import tools. The catalog, the engines, the Setup tools and what a run reaches a
 - `connections`: name (also the MCP Server name), type, access, config (never a secret), status, `status_detail`,
   `latency_ms`, `last_checked_at`. `action_log.connection_id` points at it.
 - Daemon settings: `browser`, `browser_profiles`, `browser_session_profiles`. Files: `browser/<id>`,
-  `browser/incognito-<id>`, `browser-profiles/<id>.json`, `terminal-history/<process id>`, `devtools/`.
+  `browser/incognito-<id>`, `browser/named-<profile>-<id>`, `browser-profiles/<id>.json`,
+  `terminal-history/<process id>`, `devtools/`.
 
 ## API
 
@@ -491,8 +511,9 @@ Errors: 404 `not_found` (Session, tab, process, port not the Session's), 409 `br
 ## Tests
 
 - `backend/test/browser.test.ts` (real Chrome), `browser-addresses.test.ts`, `browser-orphans.test.ts`: 1 to 9, 16 to
-  21, 46 to 52, 68 to 71.
+  21, 23 to 25, 46 to 52, 68 to 71. `platform.test.ts`: the sandbox rule of 50.
 - `backend/test/session-processes.test.ts`, `process-hangup.test.ts`, `local-servers.test.ts`: 53 to 64, 66, 67, 74.
+  `scripts.test.ts`: the recipes of 59.
 - `backend/test/browser-inspector.test.ts`, `frontend/e2e/session-browser-inspect.spec.ts`: 32 to 37.
 - `backend/test/browser-pick.test.ts`, `browser-pick-stream.test.ts`, `frontend/e2e/session-browser-pick.spec.ts`: 3, 27,
   38 to 45.
@@ -523,5 +544,5 @@ Errors: 404 `not_found` (Session, tab, process, port not the Session's), 409 `br
 - **Reading MCP tool results in the console**: each server answers in its own shape.
 - **A render tool the agent calls for tables**: an Action Log row for a table the reply already holds.
 - **A merged table only**: hides which Connection said what.
-- **The password in chat, masked on screen**: the transcript would hold it.
+- **The password in chat**: the transcript would hold it.
 - **Registering `none` Connections and filtering per Session**: one missed filter exposes the database.

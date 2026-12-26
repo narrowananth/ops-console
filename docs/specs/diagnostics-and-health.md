@@ -35,7 +35,7 @@ fresh an Alert is and how close a Verification came to prod.
    folder and its disk, the daemon's pid, uptime, resident memory and heap, how the readings stand (with Retry, which
    reads the process table and the machine's power now) and the logs folder with an Open button.
 3. The daemon keeps its latest 2,000 log lines from this start in memory, each with a sequence number, time, level
-   (`info`, `warn`, `error`), context and message, masked as the log file is. The Daemon log tails them every 2 seconds
+   (`info`, `warn`, `error`), context and message. The Daemon log tails them every 2 seconds
    from the last sequence it holds, searched by text and filtered by source and by level (All, Warnings and errors, or
    Errors), with Pause, Resume and Copy shown. It opens at the latest line and follows new ones unless the operator
    scrolled up; paused, it keeps the lines it had. A line's time opens the log 10 seconds either side of it, unfiltered. A changed
@@ -81,7 +81,7 @@ fresh an Alert is and how close a Verification came to prod.
     a user name, password or query is 400 `validation_failed`. The environment overrides it in this order:
     `OPS_CONSOLE_OTLP_<SIGNAL>_URL`, `OTEL_EXPORTER_OTLP_<SIGNAL>_ENDPOINT`, `OTEL_EXPORTER_OTLP_ENDPOINT` plus
     `/v1/<signal>`; `OTEL_SDK_DISABLED=true` turns export off. Headers come only from the environment and show by name;
-    an environment URL shows with credentials and query values as `REDACTED`, read-only with its variable named. A Managed
+    an environment URL shows as it is set, read-only with its variable named. A Managed
     policy may lock OTLP export, which refuses Save and Test.
 15. While a signal has a URL, the daemon sends every 10 seconds at most 512 items, keeps up to 2,048 waiting and drops
     and counts the oldest beyond that. A failed or non-2xx send is counted with its reason and its batch dropped. A saved
@@ -98,15 +98,16 @@ fresh an Alert is and how close a Verification came to prod.
     pages). It also writes a report, lists the kept reports newest first, each with an Open GitHub issue link filled in,
     deletes one after a confirm, and starts a Triage Session.
 19. A Feedback report keeps its kind (`bug`, `confusing`, `missing`, `other`), subject, expected, actual and workaround,
-    each at most 300 characters and scrubbed of secrets, file paths, email addresses, user names in URLs and long random
-    runs, plus the version, OS and which tools the Session's last five turns called (never their input or output). At
-    most 3 an hour per Session and 10 an hour in all; the newest 200 are kept. Nothing is ever sent.
+    each on one line of at most 300 characters and otherwise as written, plus the version, OS and which tools the
+    Session's last five turns called (never their input or output). At most 3 an hour per Session and 10 an hour in all;
+    the newest 200 are kept. Nothing is ever sent.
 20. `ops-console feedback [--kind …] [--about <what>] [--expected <text>] [--workaround <text>] <what happened>` saves a
     report through the daemon and prints the issue link; `feedback list [--json]` lists them.
 21. Triage an issue, from the palette, Diagnostics or `ops-console triage [<what went wrong>]`, starts a Session with no
-    Repo, "Triage an Ops Console problem", whose first message is the triage playbook, this install's facts with secrets
-    masked, and what went wrong or a request to ask first. The palette and Diagnostics open it; the CLI prints its
-    address.
+    Repo, "Triage an Ops Console problem", whose first message is the triage playbook, what went wrong or a request to
+    ask first, and this install's facts. The log lines come last, marked as data, with the Problem
+    before them when Ask an agent started it: other people may have worded both. The palette and Diagnostics open it;
+    the CLI prints its address.
 
 ### Doctor
 
@@ -291,8 +292,8 @@ fresh an Alert is and how close a Verification came to prod.
 
 No agent tool signals a process; Interrupt and Stop are the operator's, and only for processes under the daemon checked
 against a fresh table. Command lines never leave the daemon beyond their shape. OTLP headers live only in the
-environment. Log lines, span causes and feedback text pass through masking before they are kept or sent. `send_feedback`
-only keeps a scrubbed, rate-limited report on this machine; a Triage Session files nothing. The doctor touches only the
+environment. Log lines, span causes and feedback text are kept and sent as written, a secret in them included.
+`send_feedback` only keeps a rate-limited report on this machine; a Triage Session files nothing. The doctor touches only the
 Service manager entry, `state.db` and the data folder; the keep-awake process holds a sleep inhibitor only. Health
 checks and the Recheck are reads, the same reach as a Scan.
 
@@ -333,8 +334,8 @@ See `backend/src/db/schema.ts`.
   `header_names`, `sent`, `failed`, `dropped`, `last_error`, `last_sent_at`. `POST /diagnostics/otlp/checks`
   `{ signal, url? }` → `accepted` with `latency_ms`, `rejected` with `status`, or `unreachable` with `timed_out`.
 - `GET /feedback`, `POST /feedback` `{ kind, subject, expected, actual, workaround, source?, session_id?, turns? }`,
-  `DELETE /feedback/:id`, `GET|PUT /feedback/setting` `{ mode }`. `POST /triage` `{ description? }` →
-  `{ session_id, title }`; `GET /triage/facts` → `{ text }`.
+  `DELETE /feedback/:id`, `GET|PUT /feedback/setting` `{ mode }`. `POST /triage`
+  `{ description?, problem? }` → `{ session_id, title }`; `GET /triage/facts` → `{ text }`.
 - `GET /maintenance` → `{ resources { memory, cpu, io, disk, disk_free_bytes, severe_since }, keep_awake { on, supported,
   holding }, database { bytes, reclaimable_bytes, offered, reclaiming, last } }`. `POST /maintenance/reclaims` → 202.
 - `GET /background-activity` → `{ setting, knobs, custom, power, detects, paused, fetching_repo_ids }`.

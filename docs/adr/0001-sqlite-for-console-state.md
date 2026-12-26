@@ -17,4 +17,7 @@ The run detail (each run's steps, subagents, cost and outcome) is kept 90 days, 
 20 MB rebuilds it once no run is going. The Usage history, a few rows per day, is kept as long as the console runs on the
 machine: no delete, clean-up or retention removes it, because the Usage tab and Insights read it.
 
-The file grows with the Monitor: a resolved Alert keeps up to 9 KB of sample log lines, which was most of one install's 180 MB. The Privacy tab shows the file's size, clears those lines for resolved Alerts and rebuilds the file; open Alerts keep theirs, because Verify reads them.
+The file grows with the Monitor: a resolved Alert keeps up to 25 sample log lines with all their attributes, request
+bodies included and with no size limit. At 9 KB an Alert, without bodies, they were most of one install's 180 MB. The
+Privacy tab shows the file's size, clears those lines for resolved Alerts and rebuilds the file; open Alerts keep
+theirs, because Verify reads them.

@@ -1,12 +1,18 @@
 import {
+  AGENT_PAGE_PATH,
+  CONFIRM_WORDS,
   clampMcpAppHeight,
   injectMcpAppBootstrap,
+  isClearCommand,
+  isCompactCommand,
   MCP_APP_DEFAULT_HEIGHT,
   MCP_APP_MAX_HEIGHT,
   type McpApp,
   mcpAppAllowAttribute,
   mcpAppStyleVariables,
   mcpCallToolResultSchema,
+  parseGoalCommand,
+  sideChatCommand,
 } from '@ops-console/shared';
 import { type FocusEvent, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { flushSync } from 'react-dom';
@@ -77,7 +83,20 @@ function saveBlob(blob: Blob, name: string) {
 const refusal = (error: unknown) =>
   new McpAppHostRefusal(error instanceof Error && error.message.trim() !== '' ? error.message : 'Request failed.');
 
-type Ask = { title: string; detail: string; settle: (approved: boolean) => void };
+/** What the console does with a message before the agent reads it, for the approval of one an app wrote. */
+function messageEffect(text: string): string | undefined {
+  if (
+    isClearCommand(text) ||
+    isCompactCommand(text) ||
+    parseGoalCommand(text) !== null ||
+    sideChatCommand(text) !== null
+  )
+    return `The console reads this as its command ${text.trim().split(/\s/)[0]}.`;
+  if (CONFIRM_WORDS.includes(text.trim().toLowerCase()))
+    return 'In an Alert Session this confirms the Alert and starts its Fix.';
+}
+
+type Ask = { title: string; detail: string; note?: string | undefined; settle: (approved: boolean) => void };
 
 /**
  * The app of the tool call `callId`, once its page is captured. Read only (a device without the Sessions scope): the
@@ -159,7 +178,7 @@ function McpAppView({
   // Show app after a close loads a new document, with a new proof.
   const [opening, setOpening] = useState(0);
   // The frame keeps its first address: a new one would reload the app.
-  const [appDocument, setAppDocument] = useState<{ src: string; proof: string } | null>(null);
+  const [appDocument, setAppDocument] = useState<{ html: string; proof: string } | null>(null);
   const [asking, setAsking] = useState<Ask | null>(null);
 
   // Read live values without rebuilding the host, which would lose the app's state.
@@ -169,22 +188,17 @@ function McpAppView({
   // biome-ignore lint/correctness/useExhaustiveDependencies: a document is made once per opening; the scheme is the one at load
   useEffect(() => {
     let current = true;
-    let made: string | null = null;
     mcpAppDocument(sessionId, app.call_id).then(
       (html) => {
         if (!current) return;
         const proof = crypto.randomUUID();
         // The app paints before `ui/initialize`, so its colour scheme goes in with the document.
-        made = URL.createObjectURL(
-          new Blob([injectMcpAppBootstrap(html, proof, live.current.theme.appearance)], { type: 'text/html' }),
-        );
-        setAppDocument({ src: made, proof });
+        setAppDocument({ html: injectMcpAppBootstrap(html, proof, live.current.theme.appearance), proof });
       },
       () => current && setFailed(true),
     );
     return () => {
       current = false;
-      if (made) URL.revokeObjectURL(made);
     };
   }, [sessionId, app.call_id, opening]);
 
@@ -268,13 +282,14 @@ function McpAppView({
       };
     };
     // The app goes back inline first, so the approval shows above it.
-    const ask = (title: string, detail: string) => {
+    const ask = (title: string, detail: string, note?: string) => {
       flushSync(() => setDisplayMode('inline'));
       openApprovals += 1;
       return new Promise<boolean>((resolve) =>
         setAsking({
           title,
           detail,
+          note,
           settle: (approved) => {
             openApprovals -= 1;
             setAsking(null);
@@ -288,6 +303,7 @@ function McpAppView({
     };
     const link = attachMcpAppDocumentLink(
       frame,
+      appDocument.html,
       appDocument.proof,
       (data) => host.receive(data),
       (reason) => {
@@ -333,11 +349,11 @@ function McpAppView({
       },
       sendMessage: async (text) => {
         if (live.current.readOnly) throw new McpAppHostRefusal('Messages are not available here.');
-        const approved = await ask(`Send this message from ${app.server}?`, text);
+        const approved = await ask(`Send this message from ${app.server}?`, text, messageEffect(text));
         if (!approved) throw new McpAppHostRefusal('Declined by the user.');
         requireCurrentDocument();
-        // Queued as t3code sends it: it starts now with no run going, or after the running turn.
-        await live.current.queue.queue.mutateAsync(text).catch((error: unknown) => {
+        // Queued as t3code sends it: it starts now with no run going, or after the running turn. The app wrote it.
+        await live.current.queue.queue.mutateAsync({ text, typed: '' }).catch((error: unknown) => {
           throw refusal(error);
         });
       },
@@ -438,6 +454,7 @@ function McpAppView({
           {asking.detail}
         </pre>
       )}
+      {asking.note && <p className="mt-2 mb-0">{asking.note}</p>}
     </ConfirmDialog>
   );
 
@@ -507,8 +524,10 @@ function McpAppView({
           </p>
         ) : appDocument !== null ? (
           <iframe
+            // The address never changes, so a new document takes a new frame.
+            key={appDocument.proof}
             ref={frameRef}
-            src={appDocument.src}
+            src={AGENT_PAGE_PATH}
             referrerPolicy="no-referrer"
             title={`${app.server} app`}
             // Without allow-same-origin the app has an opaque origin: no reach into the console's session or API.

@@ -1,8 +1,13 @@
 /** The plan's title: the text of its first Markdown heading, or null when it has none. */
 export function planTitle(markdown: string): string | null {
   for (const line of markdown.replace(/^﻿/, '').split(/\r\n?|\n/)) {
-    const heading = /^ {0,3}#{1,6}[ \t]+(.*?)(?:[ \t]+#+)?[ \t]*$/.exec(line);
-    if (heading?.[1]) return heading[1].replace(/[*_`]/g, '').trim() || null;
+    const marks = /^ {0,3}#{1,6}[ \t]/.exec(line);
+    if (!marks) continue;
+    let heading = line.slice(marks[0].length).trim();
+    // Closing marks count only after a space: `# Use C#` keeps its own.
+    const bare = heading.replace(/(?<!#)#+$/, '');
+    if (/[ \t]$/.test(bare)) heading = bare;
+    if (heading) return heading.replace(/[*_`]/g, '').trim() || null;
   }
   return null;
 }
@@ -40,7 +45,8 @@ export function planFileName(markdown: string): string {
     .toLowerCase()
     .replace(/[`'".,!?()[\]{}]+/g, '')
     .replace(/[^\p{L}\p{N}]+/gu, '-')
-    .replace(/^-+/, '');
+    .replace(/^-+/, '')
+    .slice(0, MAX_NAME_BYTES);
   while (bytes(slug) > MAX_NAME_BYTES) slug = slug.slice(0, -1);
   slug = slug.replace(/-+$/, '');
   if (/^(?:con|prn|aux|nul|(?:com|lpt)[1-9])$/.test(slug)) slug = `${slug}-plan`;

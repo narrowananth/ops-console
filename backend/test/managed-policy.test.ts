@@ -1,9 +1,19 @@
-import { writeFile } from 'node:fs/promises';
+import { execFileSync } from 'node:child_process';
+import { mkdir, writeFile } from 'node:fs/promises';
 import path from 'node:path';
-import { ManagedPolicyError, Model } from '@ops-console/shared';
+import { AccessMode, Effort, ManagedPolicyError, Model, SESSION_LIFECYCLE_DEFAULTS } from '@ops-console/shared';
 import { afterEach, describe, expect, it } from 'vitest';
+import { BrowserModule } from '../src/browser/browser.module';
+import { BrowserProfiles } from '../src/browser/browser-profiles';
+import { ConnectorsModule } from '../src/connectors/connectors.module';
+import { McpServersModule } from '../src/mcp/mcp-servers.module';
 import { ManagedPolicy } from '../src/policy/managed-policy';
+import { ReposModule } from '../src/repos/repos.module';
+import { WorkspaceModule } from '../src/workspace/workspace.module';
 import { type AgentDaemon, api, startAgentDaemon } from './agent-fixtures';
+import { FakeConnectorTools } from './fakes/connector-tools';
+import { FakeGitHost } from './fakes/git-host';
+import { FakeProbe } from './fakes/probe';
 import { startTestDaemon, tempDir } from './helpers';
 
 const running: AgentDaemon[] = [];
@@ -119,5 +129,141 @@ describe('Managed policy limits', () => {
     const sent = await api(daemon).post(`/sessions/${id}/messages`, { text: 'go' });
     expect(sent.body.error.code).toBe('policy_denied');
     expect(daemon.sdk.calls).toHaveLength(0);
+  });
+});
+
+describe("a locked setting and a Repo's own value", () => {
+  const LOCKED = policy({
+    settings: {
+      'session_defaults.model': { value: Model.Sonnet, locked: true },
+      'session_defaults.effort': { value: Effort.Low, locked: true },
+      'session_defaults.access_mode': { value: AccessMode.Supervised, locked: true },
+      'browser.agent_access': { value: false, locked: true },
+    },
+  });
+
+  /** A daemon on `dataDir` that adds Repos and starts Sessions in them, under `rules` when there are any. */
+  async function startWithRepos(dataDir: string, rules?: object) {
+    const daemon = await startAgentDaemon({
+      dataDir,
+      fixtureKinds: false,
+      ...(rules ? { policy: rules } : {}),
+      modules: [
+        McpServersModule.forRoot({ probe: new FakeProbe(), launcher: '/opt/ops-console' }),
+        ConnectorsModule.forRoot({ tools: new FakeConnectorTools() }),
+        ReposModule.forRoot(),
+        WorkspaceModule.forRoot({ hosts: new FakeGitHost() }),
+        BrowserModule.forRoot({ chromePath: '/nonexistent/chrome' }),
+      ],
+    });
+    running.push(daemon);
+    const http = api(daemon);
+    return {
+      daemon,
+      http,
+      addRepo: async (name: string) => {
+        const dir = path.join(await tempDir('ops-console-git-'), name);
+        await mkdir(dir);
+        const git = (...args: string[]) => execFileSync('git', args, { cwd: dir, stdio: 'pipe' });
+        git('init', '-q', '-b', 'main');
+        git(
+          '-c',
+          'user.name=Test',
+          '-c',
+          'user.email=test@example.com',
+          'commit',
+          '-q',
+          '--allow-empty',
+          '-m',
+          'first',
+        );
+        return (await http.post('/repos', { path: dir })).body.data.id as string;
+      },
+      newSession: async (repoId: string) =>
+        (await http.post('/sessions', { repo_id: repoId, branch: 'main', workspace_mode: 'folder' })).body.data,
+      agentBrowses: (repoId: string) => daemon.app.get(BrowserProfiles).agentAccess(repoId),
+    };
+  }
+
+  it('answers 409 on every path that saves one, and saves nothing', async () => {
+    const { http, addRepo } = await startWithRepos(await tempDir(), LOCKED);
+    const repoId = await addRepo('orders-api');
+    const refused = [
+      await http.put(`/repos/${repoId}/settings/browser.agent_access`, { value: true }),
+      await http.put(`/repos/${repoId}/settings/session_defaults.access_mode`, { value: AccessMode.Full }),
+      await http.put(`/repos/${repoId}/session-defaults`, { model: Model.Opus, effort: null }),
+      await http.put(`/repos/${repoId}/session-defaults`, { model: null, effort: Effort.Max }),
+      await http.patch(`/repos/${repoId}`, { name: 'Orders', default_access_mode: AccessMode.Full }),
+    ];
+    expect(refused.map((answer) => [answer.status, answer.body.error?.code, answer.body.error?.message])).toEqual(
+      [
+        'browser.agent_access',
+        'session_defaults.access_mode',
+        'session_defaults.model',
+        'session_defaults.effort',
+        'session_defaults.access_mode',
+      ].map((id) => [409, 'setting_locked', `Example Corp manages ${id}: it cannot be changed here.`]),
+    );
+    expect((await http.get('/settings/repo-overrides')).body.data).toEqual([]);
+    expect((await http.get(`/repos/${repoId}/session-defaults`)).body.data).toEqual({ model: null, effort: null });
+    expect((await http.get('/repos')).body.data).toEqual([
+      expect.objectContaining({ name: 'orders-api', default_access_mode: null }),
+    ]);
+    // A setting the policy leaves alone stays the Repo's to set.
+    expect((await http.put(`/repos/${repoId}/settings/continue_after_restart`, { value: false })).status).toBe(200);
+  });
+
+  it('refuses each field of a setting locked as a whole', async () => {
+    const { http, addRepo } = await startWithRepos(
+      await tempDir(),
+      policy({
+        settings: {
+          continue_after_restart: { value: true, locked: true },
+          session_lifecycle: { value: SESSION_LIFECYCLE_DEFAULTS, locked: true },
+        },
+      }),
+    );
+    const repoId = await addRepo('orders-api');
+    for (const id of ['continue_after_restart', 'session_lifecycle.auto_settle_on_merge']) {
+      const answer = await http.put(`/repos/${repoId}/settings/${id}`, { value: false });
+      expect([id, answer.status, answer.body.error?.code]).toEqual([id, 409, 'setting_locked']);
+    }
+  });
+
+  it('does not use one saved before the policy, and can still clear it', async () => {
+    const dataDir = await tempDir();
+    const before = await startWithRepos(dataDir);
+    const [orders, billing] = [await before.addRepo('orders-api'), await before.addRepo('billing')];
+    const ownOrders = { model: Model.Opus, effort: Effort.Max };
+    await before.http.put(`/repos/${orders}/session-defaults`, ownOrders);
+    await before.http.patch(`/repos/${orders}`, { default_access_mode: AccessMode.AcceptEdits });
+    const ownBilling = {
+      'session_defaults.model': Model.Opus,
+      'session_defaults.effort': Effort.Max,
+      'session_defaults.access_mode': AccessMode.AcceptEdits,
+      'browser.agent_access': true,
+    };
+    for (const [id, value] of Object.entries(ownBilling)) {
+      await before.http.put(`/repos/${billing}/settings/${id}`, { value });
+    }
+    const own = { ...ownOrders, access_mode: AccessMode.AcceptEdits };
+    expect(await before.newSession(orders)).toMatchObject(own);
+    expect(await before.newSession(billing)).toMatchObject(own);
+    await before.daemon.stop();
+
+    const { http, newSession, agentBrowses } = await startWithRepos(dataDir, LOCKED);
+    const managed = { model: Model.Sonnet, effort: Effort.Low, access_mode: AccessMode.Supervised };
+    expect(await newSession(orders)).toMatchObject(managed);
+    expect(await newSession(billing)).toMatchObject(managed);
+    expect(agentBrowses(billing)).toBe(false);
+
+    const cleared = [
+      await http.put(`/repos/${orders}/session-defaults`, { model: null, effort: null }),
+      await http.patch(`/repos/${orders}`, { default_access_mode: null }),
+      await http.delete(`/repos/${billing}/settings/browser.agent_access`),
+      await http.delete(`/repos/${billing}/settings`),
+    ];
+    expect(cleared.map((answer) => answer.status)).toEqual([200, 200, 204, 204]);
+    expect((await http.get('/settings/repo-overrides')).body.data).toEqual([]);
   });
 });

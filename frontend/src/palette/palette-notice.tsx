@@ -26,7 +26,7 @@ export function PaletteNotice() {
   return (
     <div
       role={notice.error ? 'alert' : 'status'}
-      className={`fixed bottom-4 left-1/2 z-70 max-w-[min(32rem,90vw)] -translate-x-1/2 truncate rounded-lg border border-line bg-popover px-3 py-2 text-xs shadow-lg ${notice.error ? 'text-accent-700' : 'text-text'}`}
+      className={`fixed bottom-4 left-1/2 z-70 max-w-[min(32rem,90vw)] -translate-x-1/2 wrap-anywhere rounded-lg border border-line bg-popover px-3 py-2 text-xs shadow-lg ${notice.error ? 'text-accent-700' : 'text-text'}`}
     >
       {notice.text}
     </div>

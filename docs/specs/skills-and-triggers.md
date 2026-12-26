@@ -71,10 +71,11 @@ and diagrams.
 
 ### How a run gets its skills
 
-17. The daemon writes a run's own skills (its Trigger skill or a skill message's) as a local plugin, `ops-console-skills`,
-    in a fresh folder under the temp folder's `ops-console-skills/`, and removes it when the run ends; a folder a crash
-    leaves is removed by the start-up sweep after a day. Two Sessions get their own copies. A run whose skills cannot
-    be written fails with "could not hand the Skills to the run:" and the reason, and never runs without them.
+17. The daemon writes a run's own skills (its Trigger skill or a skill message's) as a local plugin,
+    `ops-console-skills`, in a fresh folder under `skill-runs/` in the data folder, which no other user of the computer
+    can write to, and removes it when the run ends; a folder a crash leaves is removed by the start-up sweep after a
+    day. Two Sessions get their own copies. A run whose skills cannot be written fails with "could not hand the Skills
+    to the run:" and the reason, and never runs without them.
 18. In a run a skill is `ops-console-skills:<name>`. A Built-in skill's text names its pack siblings in backticks; the
     daemon rewrites those to the plugin names when it writes the run's copy, so a call reaches the pack's copy and never
     a Project, user or Bundled skill of that name. The source text keeps bare names.
@@ -99,7 +100,7 @@ and diagrams.
     data out, and to commit a document the Repo keeps on its branch and never push it.
 24. Every run loads them except a pull request Round's: Session messages, skill messages, Reply in thread,
     Verifications and Fixes. They come from the plugin `ops-console-defaults` (`ops-console-defaults:docs`,
-    `ops-console-defaults:diagrams`), written afresh into `defaults-<session id>` under the same temp folder when the
+    `ops-console-defaults:diagrams`), written afresh into `defaults-<session id>` under the same `skill-runs/` when the
     run starts, so a spare process and the run it serves load one path and nothing an earlier run wrote reaches the next.
 25. Every run's prompt says to use a skill for documents and diagrams: one the run was given or the Repo or folder
     provides comes first, else the Ops Console `docs` and `diagrams` skills when they are in the skill list.
@@ -206,7 +207,7 @@ A Built-in skill's id is `builtin:<pack>/<name>`; a Trigger skill's `builtin:ops
 ## Tests
 
 - `backend/test/skills.test.ts`: 1 to 7, 17, 21. `skill-kinds.test.ts`: 8 to 16, 34 to 36.
-- `skill-allowlist.test.ts`: 19, 20. `default-skills.test.ts`: 23 to 26.
+- `skill-allowlist.test.ts`: 19, 20. `default-skills.test.ts`: 17, 23 to 26. `retention.test.ts`: 17.
 - `triggers.test.ts`: 27 to 31, the upgrade from Playbooks. `monitor.test.ts`, `pr-actions.test.ts`: 29, 30.
 - `frontend/e2e/skills.spec.ts`, `skill-kinds.spec.ts`, `triggers.spec.ts`: UI.
 

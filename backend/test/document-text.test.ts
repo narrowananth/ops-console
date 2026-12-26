@@ -4,6 +4,7 @@ import path from 'node:path';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { documentText } from '../src/agent/document-text';
 import { zipOf } from './fakes/zip';
+import { cpuTime } from './helpers';
 
 let dir = '';
 beforeAll(async () => {
@@ -104,6 +105,155 @@ describe('documentText', () => {
     expect(notebook).toBe(
       '## Cell 1 (markdown)\n\n# Load\n\n## Cell 2 (code)\n\n```python\nprint(1)\n```\n\nOutput:\n\n```\n1\n```',
     );
+  });
+
+  /** A workbook of one sheet with these rows. */
+  const workbook = (rows: string, strings = '') =>
+    zipOf({
+      'xl/workbook.xml': '<workbook><sheets><sheet name="Far" sheetId="1" r:id="rId1"/></sheets></workbook>',
+      'xl/_rels/workbook.xml.rels':
+        '<Relationships><Relationship Id="rId1" Target="worksheets/sheet1.xml"/></Relationships>',
+      'xl/sharedStrings.xml': `<sst><si><t>${strings}</t></si></sst>`,
+      'xl/worksheets/sheet1.xml': `<worksheet><sheetData>${rows}</sheetData></worksheet>`,
+    });
+
+  it('reads a cell in the last column of a sheet, and skips one past it', async () => {
+    const last = await textOf('last.xlsx', workbook('<row><c r="XFD1"><v>7</v></c></row>'));
+    expect(last).toBe(`## Sheet: Far\n\n${'\t'.repeat(16_383)}7`);
+
+    const past = '<c r="XFE1"><v>8</v></c><c r="AAAAAAA1"><v>9</v></c>';
+    const first = await textOf('past.xlsx', workbook(`<row><c r="A1"><v>7</v></c>${past}</row>`));
+    expect(first).toBe('## Sheet: Far\n\n7');
+  });
+
+  it('stops reading a workbook at the text limit', async () => {
+    const files = {
+      'columns.xlsx': workbook('<row><c r="XFD1"><v>7</v></c></row>'.repeat(5000)),
+      'empty.xlsx': workbook('<row><c r="A1"><v>7</v></c><c r="XFD1"/></row>'.repeat(5000)),
+      'strings.xlsx': workbook(`<row>${'<c t="s"><v>0</v></c>'.repeat(10_000)}</row>`, 'word '.repeat(10_000)),
+    };
+    for (const [name, body] of Object.entries(files)) {
+      let text: string | null = null;
+      expect(
+        await cpuTime(async () => {
+          text = await textOf(name, body);
+        }),
+        name,
+      ).toBeLessThan(1500);
+      expect(text, name).toMatch(
+        name === 'empty.xlsx' ? /^## Sheet: Far(\n+7)+$/ : /\[Text cut at 2000000 characters\]$/,
+      );
+    }
+  });
+
+  it('reads long runs of spaces, tabs and unclosed marks in a moment', async () => {
+    const odt = (body: string) => zipOf({ 'content.xml': `<office:body>${body}` });
+    const files = {
+      'spaces.odt': odt(`<text:p>${' '.repeat(100_000)}x</text:p>`),
+      'spaces.rtf': `{\\rtf1 ${' '.repeat(100_000)}x}`,
+      'cells.odt': odt(`${'<table:table-cell/>'.repeat(100_000)}<text:p>x</text:p>`),
+      'counted.odt': odt('<text:p>x<text:s text:c="500000000"/></text:p>'),
+      'comments.odt': odt(`<text:p>x</text:p>${'<!--a>'.repeat(100_000)}`),
+      'tags.odt': odt(`<text:p>x</text:p>${'<a '.repeat(100_000)}`),
+      'declarations.odt': odt(`<text:p>x</text:p>${'<?'.repeat(100_000)}`),
+    };
+    for (const [name, body] of Object.entries(files)) {
+      let text: string | null = null;
+      expect(
+        await cpuTime(async () => {
+          text = await textOf(name, body);
+        }),
+        name,
+      ).toBeLessThan(1000);
+      expect(text, name).toMatch(/^x/);
+    }
+  });
+
+  it('leaves out a document that names one inner file very many times, in a moment', async () => {
+    const epub = (page: string, times: number) =>
+      zipOf({
+        'META-INF/container.xml': '<rootfile full-path="book.opf"/>',
+        'book.opf': `<item id="c1" href="one.xhtml"/>${'<itemref idref="c1"/>'.repeat(times)}`,
+        'one.xhtml': page,
+      });
+    const blank = `<p>word</p>${' '.repeat(1_000_000)}`;
+    const files = {
+      'sheets.xlsx': zipOf({
+        'xl/workbook.xml': '<sheet name="Same" r:id="rId1"/>'.repeat(5000),
+        'xl/_rels/workbook.xml.rels': '<Relationship Id="rId1" Target="sheet1.xml"/>',
+        'xl/sheet1.xml': blank,
+      }),
+      'chapters.epub': epub(blank, 5000),
+      'small.epub': epub('<p>word</p>', 200_000),
+    };
+    for (const [name, body] of Object.entries(files)) {
+      let text: string | null = '';
+      const spent = await cpuTime(async () => {
+        text = await textOf(name, body);
+      });
+      expect(text, name).toBeNull();
+      expect(spent, name).toBeLessThan(2000);
+    }
+  });
+
+  it('stops at the text limit in an RTF and an EPUB, and at a file no program wrote', async () => {
+    const book = zipOf({
+      'META-INF/container.xml': '<rootfile full-path="book.opf"/>',
+      'book.opf': `<item id="c1" href="one.xhtml"/>${'<itemref idref="c1"/>'.repeat(50)}`,
+      'one.xhtml': '<p>word</p>'.repeat(200_000),
+    });
+    const files: Record<string, [Buffer | string, RegExp | null]> = {
+      'long.rtf': [`{\\rtf1 ${'a'.repeat(20_000_000)}}`, /^a+\n\n\[Text cut at 2000000 characters\]$/],
+      'deep.rtf': [`{\\rtf1${'{'.repeat(10_000_000)}`, null],
+      'long.epub': [book, /\[Text cut at 2000000 characters\]$/],
+      'cells.ipynb': [`{"cells":[${'{},'.repeat(1_000_000)}{}]}`, null],
+      'large.ipynb': ['['.repeat(17 * 1024 * 1024), null],
+    };
+    for (const [name, [body, expected]] of Object.entries(files)) {
+      let text: string | null = null;
+      const spent = await cpuTime(async () => {
+        text = await textOf(name, body);
+      });
+      if (expected === null) expect(text, name).toBeNull();
+      else expect(text, name).toMatch(expected);
+      expect(spent, name).toBeLessThan(1500);
+    }
+  });
+
+  it('skips a cell whose reference is very long', async () => {
+    const reference = 'A'.repeat(60_000_000);
+    const row = `<row><c r="A1"><v>7</v></c><c r="${reference}1"><v>8</v></c></row>`;
+    expect(await textOf('reference.xlsx', workbook(row))).toBe('## Sheet: Far\n\n7');
+  });
+
+  it('lets the daemon answer while it reads a dense document', async () => {
+    const files = {
+      'tags.docx': zipOf({ 'word/document.xml': '<a>'.repeat(4_000_000) }),
+      'entities.docx': zipOf({ 'word/document.xml': `<w:t>${'&amp;'.repeat(3_000_000)}` }),
+      'words.rtf': `{\\rtf1 ${'\\a'.repeat(6_000_000)}}`,
+    };
+    for (const [name, body] of Object.entries(files)) {
+      // The most CPU time spent between two turns of the event loop: a busy machine does not lengthen it.
+      let longest = 0;
+      let reading = true;
+      let last = process.cpuUsage();
+      const turn = () => {
+        const { user, system } = process.cpuUsage(last);
+        longest = Math.max(longest, (user + system) / 1000);
+        last = process.cpuUsage();
+        if (reading) setImmediate(turn);
+      };
+      setImmediate(turn);
+      await textOf(name, body);
+      reading = false;
+      turn();
+      expect(longest, name).toBeLessThan(200);
+    }
+  });
+
+  it('keeps every sign of a text with entities', async () => {
+    const xml = '<w:p><w:t>a&amp;b &lt;c&gt; &unknown; d & e &</w:t></w:p>';
+    expect(await textOf('signs.docx', zipOf({ 'word/document.xml': xml }))).toBe('a&b <c> &unknown; d & e &');
   });
 
   it('gives nothing for a damaged document or a file of another kind', async () => {

@@ -15,11 +15,13 @@ import { afterCursor, toPage } from '../common/pagination';
 import { actionLog, approvals, nowIso } from '../db/schema';
 import { STORE, type Store } from '../db/store';
 import { ActionLogService } from './action-log.service';
-import { redact } from './redact';
 
 const SEQ = sql<number>`"approvals"."rowid"`;
 
 export type Decision = ApprovalStatus.Approved | ApprovalStatus.Denied;
+
+/** One file of an edit: its text before, null for a new file, and after. */
+export type FileChange = { path: string; before: string | null; after: string };
 
 /** An edit or a command Claude Code's Access mode asks about. */
 export type ApprovalRequest = {
@@ -28,9 +30,33 @@ export type ApprovalRequest = {
   sessionId: string;
   kind: ApprovalKind;
   summary: string;
+  /** The files an edit writes, for an agent that shows the change nowhere else. */
+  changes?: FileChange[];
   /** The subagent whose tool call asked, when one did. */
   subagentId?: string | null;
 };
+
+const linesOf = (text: string) => (text === '' ? [] : text.split('\n'));
+
+/** An edit as `-` and `+` lines, without the lines both texts start and end with, whose number it gives. */
+function changedLines(before: string, after: string): string[] {
+  const [old, now] = [linesOf(before), linesOf(after)];
+  const shorter = Math.min(old.length, now.length);
+  let head = 0;
+  while (head < shorter && old[head] === now[head]) head++;
+  let tail = 0;
+  while (tail < shorter - head && old.at(-1 - tail) === now.at(-1 - tail)) tail++;
+  return [
+    ...old.slice(head, old.length - tail).map((line) => `- ${line}`),
+    ...now.slice(head, now.length - tail).map((line) => `+ ${line}`),
+    ...(head + tail === 0 ? [] : [`Lines that stay the same and are not shown: ${head + tail}`]),
+  ];
+}
+
+/** The summary, then each changed file with its changed lines. */
+function shownSummary(summary: string, changes: FileChange[]): string {
+  return [summary, ...changes.flatMap((one) => [one.path, ...changedLines(one.before ?? '', one.after)])].join('\n');
+}
 
 @Injectable()
 export class ApprovalsService {
@@ -45,7 +71,7 @@ export class ApprovalsService {
   /** Creates a `pending` Approval and resolves with the operator's decision. */
   request(request: ApprovalRequest): Promise<Decision> {
     const id = crypto.randomUUID();
-    const summary = redact(request.summary);
+    const summary = shownSummary(request.summary, request.changes ?? []);
     const decision = new Promise<Decision>((resolve) => this.waiting.set(id, resolve));
     this.store.write((tx, emit) => {
       tx.insert(approvals)

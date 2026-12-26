@@ -1,5 +1,5 @@
 import { execFileSync } from 'node:child_process';
-import { mkdir, readdir, readFile, stat, writeFile } from 'node:fs/promises';
+import { mkdir, readdir, readFile, stat, symlink, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { otherProtocolUrl, parseCloneAddress } from '@ops-console/shared';
 import { afterEach, describe, expect, it } from 'vitest';
@@ -181,5 +181,39 @@ describe('Repo identity (21-28)', () => {
     );
     expect(await readFile(env, 'utf8')).toBe('TOKEN=example\n');
     expect(await readdir(tree)).not.toContain('missing.env');
+  });
+
+  it('copies nothing through a link that leads out of the Repo folder or the worktree (28)', async () => {
+    const { daemon, http } = await start({ workspace: true });
+    const dir = await makeRepo('orders-api');
+    const outside = await tempDir('ops-console-outside-');
+    await writeFile(path.join(outside, 'key'), 'dummy\n');
+    await mkdir(path.join(outside, 'folder'));
+    git(dir, 'checkout', '-q', '-b', 'work');
+    await symlink(path.join(outside, 'folder'), path.join(dir, 'config'));
+    await symlink(path.join(outside, 'later'), path.join(dir, 'notes'));
+    const worktreeCopy = ['key', 'config/new.txt', 'notes', 'linked.env'];
+    await writeFile(path.join(dir, 'ops-console.json'), JSON.stringify({ worktreeCopy }));
+    git(dir, 'add', '.');
+    git(dir, 'commit', '-q', '-m', 'Links');
+    git(dir, 'checkout', '-q', 'main');
+    await symlink(path.join(outside, 'key'), path.join(dir, 'key'));
+    await mkdir(path.join(dir, 'config'));
+    for (const file of ['config/new.txt', 'notes', '.env']) await writeFile(path.join(dir, file), 'copied\n');
+    await symlink('.env', path.join(dir, 'linked.env'));
+    const repoId = (await http.post('/repos', { path: dir })).body.data.id as string;
+
+    const created = await http.post('/sessions', { repo_id: repoId, branch: 'work' });
+    expect(created.status).toBe(201);
+    const tree = path.join(daemon.dataDir, 'session-worktrees', created.body.data.id as string);
+    // The last file in the list: a link that stays in the Repo folder is copied.
+    await until(
+      () => readFile(path.join(tree, 'linked.env'), 'utf8').catch(() => ''),
+      (text) => text === 'copied\n',
+      'the last copy',
+    );
+    expect(await readdir(tree)).not.toContain('key');
+    expect((await readdir(outside)).sort()).toEqual(['folder', 'key']);
+    expect(await readdir(path.join(outside, 'folder'))).toEqual([]);
   });
 });

@@ -11,9 +11,9 @@ import {
   withoutUltrathink,
 } from '@ops-console/shared';
 import { z } from 'zod';
-import { mcpTool } from '../action-log/classify';
-import { redact } from '../action-log/redact';
+import { mcpTool, shellCommand } from '../action-log/classify';
 import { backgroundStartOf, taskNotificationOf } from './claude-tasks';
+import { CONSOLE_TOOLS_SERVER } from './console-tools-bridge';
 import { isGoalAcknowledgement } from './goals';
 import { HTML_RENDER_TOOL_NAME } from './html-render-tool';
 import { SPAWN_SESSIONS_TOOL, spawnSessionsInputSchema } from './pull-request-tool';
@@ -158,12 +158,28 @@ const lines = (text: unknown, sign: '+' | '-') =>
 export type ServerLabel = (server: string) => string | null;
 
 export function stepText(name: string, input: Record<string, unknown>, label?: ServerLabel | null): string {
-  if (name === 'Bash') return `$ ${redact(String(input.command ?? ''))}`;
+  const command = shellCommand(name, input);
+  if (command !== null) return `$ ${command}`;
   if (name === 'Skill' && typeof input.skill === 'string') return `Skill ${skillNameOf(input.skill)}`;
-  const mcp = mcpTool(name);
+  const mcp = mcpTool(name, (server) => (label?.(server) ?? null) !== null);
   if (mcp) return `${label?.(mcp.server) ?? mcp.server}: ${mcp.tool}`;
   const subject = input.file_path ?? input.pattern ?? input.url ?? input.query ?? input.description;
   return typeof subject === 'string' ? `${name} ${subject}` : name;
+}
+
+/**
+ * What an Approval shows for a call: its command, or the whole input of one of the console's own tools and of a tool the
+ * console has no words for. Another MCP Server's tool shows its name alone, since its input may hold a secret the
+ * console does not know.
+ */
+export function commandSummary(toolName: string, input: Record<string, unknown>): string {
+  const command = shellCommand(toolName, input);
+  if (command !== null) return `$ ${command}`;
+  if (toolName.startsWith(`mcp__${CONSOLE_TOOLS_SERVER}__`))
+    return `${stepText(toolName, input)}\n${JSON.stringify(input)}`;
+  return toolName !== 'Skill' && toolCallOf(toolName, input, '').kind === ToolCallKind.Other
+    ? `${toolName} ${JSON.stringify(input)}`
+    : stepText(toolName, input);
 }
 
 const word = (value: unknown) => (typeof value === 'string' && value.trim() !== '' ? value : undefined);
@@ -171,11 +187,12 @@ const word = (value: unknown) => (typeof value === 'string' && value.trim() !== 
 /** The call behind a tool step, before its result: what kind it is and what it ran, read or searched. */
 export function toolCallOf(name: string, input: Record<string, unknown>, id: string): ToolCall {
   const base = { id, name, status: ToolCallStatus.Running };
-  if (name === 'Bash') {
+  const command = shellCommand(name, input);
+  if (command !== null) {
     return {
       ...base,
       kind: ToolCallKind.Command,
-      command: redact(String(input.command ?? '')),
+      command,
       description: word(input.description),
     };
   }
@@ -232,7 +249,7 @@ function resultOf(content: unknown, keep?: KeepImage): { text: string; images: s
             })
             .join('\n')
         : '';
-  return { text: text.replace(REMINDER, '').replace(/\s+$/, ''), images };
+  return { text: text.replace(REMINDER, '').trimEnd(), images };
 }
 
 /** A tool result's text: its text blocks joined, an image named, Claude Code's reminders to the model left out. */

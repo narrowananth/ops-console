@@ -1,7 +1,14 @@
 import { mkdir, readdir, readFile, rm, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { Readable } from 'node:stream';
-import { AccessMode, Effort, SessionKind, splitAttachments, withAttachments } from '@ops-console/shared';
+import {
+  AccessMode,
+  Effort,
+  InteractionMode,
+  SessionKind,
+  splitAttachments,
+  withAttachments,
+} from '@ops-console/shared';
 import { eq } from 'drizzle-orm';
 import request from 'supertest';
 import { afterEach, describe, expect, it } from 'vitest';
@@ -1881,6 +1888,17 @@ describe('forking from a response', () => {
       { role: 'agent', text: 'Done.' },
     ]);
     expect((await said(daemon, id)).map(({ text }) => text)).toEqual(['first', 'Done.', 'second', 'Second answer.']);
+  });
+
+  it('keeps plan mode in the fork of a Session that plans', async () => {
+    const daemon = await start();
+    makesSessions(daemon);
+    const id = daemon.createSession();
+    await api(daemon).patch(`/sessions/${id}`, { interaction_mode: InteractionMode.Plan });
+    await converse(daemon, id, 'plan the fix');
+    const [, answer] = await said(daemon, id);
+    const forked = await api(daemon).post(`/sessions/${id}/messages/${answer?.id}/fork`);
+    expect(forked.body.data.interaction_mode).toBe('plan');
   });
 
   it('gives the fork its own copy of the files attached so far, which outlives the source', async () => {

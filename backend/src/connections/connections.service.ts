@@ -21,7 +21,9 @@ import { mergeConfig } from '../common/merge-config';
 import { connections } from '../db/schema';
 import { STORE, type Store } from '../db/store';
 import { KEYCHAIN, type Keychain } from '../keychain/keychain';
+import { parseEnv } from '../mcp/launcher';
 import { ConnectionServers, McpServersService } from '../mcp/mcp-servers.service';
+import { resolvedText, storedText } from '../secrets/secret-references';
 import { CONNECTION_TESTER, type ConnectionTester } from './connection-tester';
 import { type Launch, launchFor, secretProblem } from './launch';
 
@@ -41,10 +43,10 @@ export class ConnectionsService implements OnModuleInit, OnModuleDestroy {
   private readonly logger = new Logger('connections');
   /**
    * Claude Code registrations, one at a time and in order. Each runs `claude mcp` once per account, near a second
-   * apiece, so a create, edit or delete answers before it and the work goes on here.
+   * apiece, so a create or edit answers before it and the work goes on here. A delete waits for its own.
    */
   private queue: Promise<void> = Promise.resolve();
-  /** Names whose server is queued to go, so a Connection can take one again at once. */
+  /** Names whose server is queued to go, so a Connection can take one an edit gave up at once. */
   private readonly leaving = new Set<string>();
   /** Ids of the Connections whose secret the Keychain holds. Every write to `connection:<id>` goes through this service. */
   private readonly stored = new Set<string>();
@@ -132,7 +134,7 @@ export class ConnectionsService implements OnModuleInit, OnModuleDestroy {
   private readStored(): Promise<void> {
     this.storedRead ??= Promise.all(
       this.rows().map(async (row) => {
-        if ((await this.keychain.get(secretKey(row.id))) !== null) this.stored.add(row.id);
+        if ((await storedText(this.keychain, secretKey(row.id))) !== null) this.stored.add(row.id);
       }),
     ).then(
       () => {},
@@ -147,7 +149,7 @@ export class ConnectionsService implements OnModuleInit, OnModuleDestroy {
   async create(body: CreateConnection): Promise<Connection> {
     const config = this.validConfig(body.type, body.config);
     if (catalogEntry(body.type).secret.required && !body.secret) throw validationFailed('invalid body: secret');
-    this.checkKey(body.type, config, body.secret ?? null);
+    await this.checkKey(body.type, config, body.secret ?? null);
     if (await this.taken(body.name)) throw new ApiError(409, ErrorCode.Duplicate, `${body.name} is already used`);
     const access = this.accessFor(body.type, body.access);
     const id = crypto.randomUUID();
@@ -176,13 +178,18 @@ export class ConnectionsService implements OnModuleInit, OnModuleDestroy {
     const name = body.name ?? row.name;
     if (name !== row.name && (await this.taken(name)))
       throw new ApiError(409, ErrorCode.Duplicate, `${name} is already used`);
-    const secret = body.secret ?? (await this.keychain.get(secretKey(id)));
-    if (body.secret !== undefined || body.config !== undefined) this.checkKey(row.type, config, secret);
+    const secret = body.secret ?? (await storedText(this.keychain, secretKey(id)));
+    if (body.secret !== undefined || body.config !== undefined) await this.checkKey(row.type, config, secret);
     const changed = [body.name, body.access, body.config, body.secret].some((value) => value !== undefined);
     if (body.secret) await this.saveSecret(id, body.secret);
     if (changed) {
       await this.tester.forget?.(id);
-      if (name !== row.name) this.leave(row.name);
+      if (name !== row.name)
+        void this.leave(row.name, async () => {
+          // A Connection that took the name again while this waited has registered it already.
+          if (!this.rows().some((other) => other.name === row.name))
+            await this.mcp.unregisterConnectionServer(row.name);
+        });
       // As after a create: the changed Connection is checked again, so an old failure clears once it answers.
       this.sync(id, name, async () => {
         await this.register(name, { type: row.type, config, secret, access });
@@ -198,16 +205,24 @@ export class ConnectionsService implements OnModuleInit, OnModuleDestroy {
     return this.get(id);
   }
 
+  /** The row goes last: a delete that fails keeps the Connection, so the operator can delete it again. */
   async remove(id: string): Promise<void> {
-    const row = this.row(id);
-    await this.keychain.delete(secretKey(id));
-    this.stored.delete(id);
-    await this.tester.forget?.(id);
-    this.store.write((tx, emit) => {
-      tx.delete(connections).where(eq(connections.id, id)).run();
-      emit('connection.removed', { id });
+    const { name } = this.row(id);
+    await this.leave(name, async () => {
+      try {
+        await this.mcp.unregisterConnectionServer(name);
+      } catch (error) {
+        const reason = error instanceof ApiError ? error.message : 'claude mcp remove failed';
+        throw new ApiError(502, ErrorCode.UpstreamFailed, `${name} was not deleted: ${reason}`);
+      }
+      await this.keychain.delete(secretKey(id));
+      this.stored.delete(id);
+      await this.tester.forget?.(id);
+      this.store.write((tx, emit) => {
+        tx.delete(connections).where(eq(connections.id, id)).run();
+        emit('connection.removed', { id });
+      });
     });
-    this.leave(row.name);
   }
 
   /** Used by a Connection, or by an MCP Server that is not on its way out. */
@@ -216,38 +231,50 @@ export class ConnectionsService implements OnModuleInit, OnModuleDestroy {
     return !this.leaving.has(name) && (await this.mcp.exists(name));
   }
 
-  private leave(name: string): void {
+  /** Queues the work that takes the server `name` away; rejects when it fails. */
+  private leave(name: string, work: () => Promise<void>): Promise<void> {
     this.leaving.add(name);
-    this.sync(null, name, async () => {
-      // A Connection that took the name again while this waited has registered it already.
-      if (!this.rows().some((row) => row.name === name)) await this.mcp.unregisterConnectionServer(name);
-      this.leaving.delete(name);
-    });
+    const removal = this.queue.then(work).finally(() => this.leaving.delete(name));
+    this.queue = removal.catch((error) =>
+      this.logger.warn(`removing ${name} from Claude Code failed: ${String(error)}`),
+    );
+    return removal;
   }
 
-  /** Queues a registration. A failure shows on the Connection as a failed check, with what Claude Code said. */
-  private sync(id: string | null, name: string, work: () => Promise<void>): void {
-    this.queue = this.queue.then(work).catch((error) => {
-      this.logger.warn(`registering ${name} with Claude Code failed: ${String(error)}`);
-      if (id === null || !this.store.db.select().from(connections).where(eq(connections.id, id)).get()) return;
-      const detail = `not added to Claude Code: ${error instanceof Error ? error.message : String(error)}`;
-      this.store.write((tx, emit) => {
-        tx.update(connections)
-          .set({ status: HealthStatus.Fail, statusDetail: detail, lastCheckedAt: new Date().toISOString() })
-          .where(eq(connections.id, id))
-          .run();
-        emit('connection.checked', {
-          target: CheckTarget.Connection,
-          id,
-          status: HealthStatus.Fail,
-          detail,
-          latency_ms: null,
+  /**
+   * Queues a registration, dropped when its Connection is deleted first. A failure shows on the Connection as a failed
+   * check, with what Claude Code said.
+   */
+  private sync(id: string, name: string, work: () => Promise<void>): void {
+    const exists = () => this.rows().some((row) => row.id === id);
+    this.queue = this.queue
+      .then(async () => {
+        if (exists()) await work();
+      })
+      .catch((error) => {
+        this.logger.warn(`registering ${name} with Claude Code failed: ${String(error)}`);
+        if (!exists()) return;
+        const detail = `not added to Claude Code: ${error instanceof Error ? error.message : String(error)}`;
+        this.store.write((tx, emit) => {
+          tx.update(connections)
+            .set({ status: HealthStatus.Fail, statusDetail: detail, lastCheckedAt: new Date().toISOString() })
+            .where(eq(connections.id, id))
+            .run();
+          emit('connection.checked', {
+            target: CheckTarget.Connection,
+            id,
+            status: HealthStatus.Fail,
+            detail,
+            latency_ms: null,
+          });
         });
       });
-    });
   }
 
-  /** Starts the server with the given secret held in memory and runs one read. Nothing is stored. */
+  /**
+   * Starts the server with the given secret held in memory and runs one read. A Secret reference is read as the launcher
+   * reads it for a run. Nothing is stored.
+   */
   async test(
     type: ConnectionType,
     rawConfig: Record<string, unknown>,
@@ -255,10 +282,11 @@ export class ConnectionsService implements OnModuleInit, OnModuleDestroy {
     pool?: string,
   ): Promise<ConnectionTestResult> {
     const config = this.validConfig(type, rawConfig);
-    this.checkKey(type, config, secret);
+    await this.checkKey(type, config, secret);
     const launch = launchFor({ type, config, secret, access: AccessLevel.Read, launchDir: this.launchDir });
     if (!launch) return { status: HealthStatus.Fail, latency_ms: null, detail: `no MCP server for ${type}` };
-    return this.tester.run(type, launch, pool);
+    const env = parseEnv(await resolvedText(this.keychain, JSON.stringify(launch.env)));
+    return this.tester.run(type, { ...launch, env }, pool);
   }
 
   /**
@@ -268,7 +296,7 @@ export class ConnectionsService implements OnModuleInit, OnModuleDestroy {
     const row = this.row(id);
     const stored = JSON.parse(row.config) as Record<string, unknown>;
     const config = body.config === undefined ? stored : mergeConfig(stored, body.config);
-    return this.test(row.type, config, body.secret ?? (await this.keychain.get(secretKey(id))));
+    return this.test(row.type, config, body.secret ?? (await storedText(this.keychain, secretKey(id))));
   }
 
   /** The same test with the stored secret; records the result. `scheduled` is the health watch, which waits for the operator's own work. */
@@ -284,7 +312,7 @@ export class ConnectionsService implements OnModuleInit, OnModuleDestroy {
 
   private async checked(id: string) {
     const row = this.row(id);
-    const secret = await this.keychain.get(secretKey(id));
+    const secret = await storedText(this.keychain, secretKey(id));
     // A server started with no password or key falls back to whatever the machine has, such as a Firebase CLI login,
     // and fails with that tool's own words. Say what is wrong here instead.
     const result =
@@ -325,8 +353,8 @@ export class ConnectionsService implements OnModuleInit, OnModuleDestroy {
   }
 
   /** A secret the type's Recipe can tell is not this Connection's, such as a Firebase key for another project. */
-  private checkKey(type: ConnectionType, config: Record<string, unknown>, secret: string | null): void {
-    const problem = secret ? secretProblem(type, config, secret) : null;
+  private async checkKey(type: ConnectionType, config: Record<string, unknown>, secret: string | null): Promise<void> {
+    const problem = secret ? await secretProblem(type, config, () => resolvedText(this.keychain, secret)) : null;
     if (problem) throw validationFailed(`invalid body: secret (${problem})`);
   }
 

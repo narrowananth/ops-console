@@ -110,7 +110,7 @@ Settings › Storage & privacy lists how much each kind of data takes: Session w
 | Delete Sessions that have ended | Every Session with no run going |
 | Delete every Session | Every Session, after stopping its runs. Type DELETE to confirm |
 
-A deleted Session takes its worktree, conversation, files and browser tabs, and cannot come back. Your Git host and branches are not touched.
+A deleted Session takes its worktree, conversation, files and browser tabs, and cannot come back. Your Git host and branches are not touched. For a Session on Cursor, its commands' output and its subagents' conversations stay in the Cursor account's folder until you remove that account.
 
 Under Clean up by itself, choose when ended Sessions and old log lines go. Both are off until you turn them on. On its own, the console trims Monitor history after 30 days, run details after 90 days, and transcripts no Session holds after 14 days.
 

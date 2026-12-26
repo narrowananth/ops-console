@@ -44,7 +44,7 @@ import { type LifecycleCall, useSessionLifecycleSetting } from '../lib/session-l
 import { ascending } from '../lib/sort';
 import { ago } from '../monitor/scan-scope';
 import { showPaletteNotice } from '../palette/palette-notice';
-import { takePendingPrompt } from '../palette/prompt-links';
+import { PendingPrompt, takePendingPrompt } from '../palette/prompt-links';
 import { RepoBadge } from '../repos/repo-badge';
 import { groupHeading, inRepoOrder, shownRepos } from '../repos/repo-order';
 import { attachToDraft, filesIn } from './attachments';
@@ -361,6 +361,7 @@ function NewSession({
       ) : (
         <AnonymousStart onCreated={onCreated} />
       )}
+      <PendingPrompt />
     </div>
   );
 }
@@ -847,6 +848,8 @@ export function SessionsPane({ selected, onSelect }: { selected: string | null; 
     setStarting(true);
     takeNewRequest();
   }, [newRequested, newRepo, takeNewRequest]);
+  // The form closed without a Session, or the page did: its link's prompt goes with it.
+  useEffect(() => (starting ? () => void takePendingPrompt() : undefined), [starting]);
   // Escape clears the Selection before anything else takes it, such as Stop.
   useEffect(() => {
     if (picked.size === 0) return;

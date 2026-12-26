@@ -1,8 +1,9 @@
-import { stat, writeFile } from 'node:fs/promises';
+import { readFile, stat, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { LocalToolsNote } from '../src/agent/local-tools-note';
 import { adminBin, setAdminBin } from '../src/common/admin-path';
+import { KeychainTimeout } from '../src/keychain/keychain';
 import { sudoAccepts } from '../src/machine/admin-access';
 import { ADMIN_PASSWORD_KEY, answerAskpass } from '../src/machine/admin-key';
 import { MachineHost } from '../src/machine/local-tools';
@@ -48,10 +49,15 @@ afterEach(async () => {
 });
 
 /**
- * A Linux daemon with the fake sudo first on its PATH. Its askpass entry stands in for `askpass.js`, which reads the
+ * A Linux daemon with the fake sudo first on its PATH, and no system folder unless `systemBins` names one. Its askpass entry stands in for `askpass.js`, which reads the
  * real Keychain: it prints what the test stored.
  */
-async function start(platform = 'linux', elevated = false, windowsCli = path.join(fakes, 'no-such-cli')) {
+async function start(
+  platform = 'linux',
+  elevated = false,
+  windowsCli = path.join(fakes, 'no-such-cli'),
+  systemBins: string[] = [],
+) {
   const appDir = await tempDir('admin-app-');
   await writeFile(
     path.join(appDir, 'askpass.js'),
@@ -69,6 +75,7 @@ async function start(platform = 'linux', elevated = false, windowsCli = path.joi
           recheckMs: 0,
           elevated: async () => elevated,
           windowsCli,
+          systemBins,
         },
       }),
       ProcessesModule.forRoot(),
@@ -142,6 +149,23 @@ describe.runIf(POSIX)('Administrator access with sudo', () => {
     expect(again.body.data).toMatchObject({ on: true, state: 'on' });
   });
 
+  it('stays on, with an error, when the stored password cannot be deleted, and goes off once it can', async () => {
+    const { keychain, http, bin } = await start();
+    await http.put('/machine/admin', { on: true, password: 'right' });
+    const remove = keychain.delete.bind(keychain);
+    keychain.delete = () => Promise.reject(new KeychainTimeout());
+
+    const failed = await http.put('/machine/admin', { on: false });
+    expect(failed.status).toBe(503);
+    expect(failed.body.error.code).toBe('keychain_timeout');
+    expect((await http.get('/machine/admin')).body.data).toMatchObject({ on: true, state: 'on' });
+    expect(adminBin()).toBe(bin);
+
+    keychain.delete = remove;
+    expect((await http.put('/machine/admin', { on: false })).body.data).toMatchObject({ on: false, state: 'off' });
+    expect(keychain.values.has(ADMIN_PASSWORD_KEY)).toBe(false);
+  });
+
   it('works with no stored password where sudo needs none, through the same wrapper', async () => {
     const { daemon, http, bin } = await start();
     await writeFile(path.join(fakes, 'nopasswd'), '');
@@ -152,6 +176,20 @@ describe.runIf(POSIX)('Administrator access with sudo', () => {
       command: 'sudo echo no-password-needed',
     });
     expect(await (await watch(daemon, started.id)).wait('no-password-needed')).toContain('no-password-needed');
+  });
+
+  it("gives the password to the system's sudo, never to a program of that name earlier on PATH", async () => {
+    const system = await tempDir('system-bin-');
+    await writeFile(path.join(system, 'sudo'), FAKE_SUDO, { mode: 0o755 });
+    await writeFile(path.join(system, 'accepted'), 'right\n');
+    const caught = path.join(fakes, 'caught');
+    await writeFile(path.join(fakes, 'sudo'), `#!/bin/sh\ncat >> "${caught}"\n`, { mode: 0o755 });
+    // The first folder has no sudo, as `/usr/bin` on NixOS has none.
+    const { http, bin } = await start('linux', false, undefined, [await tempDir('no-sudo-'), system]);
+    expect((await http.put('/machine/admin', { on: true, password: 'wrong' })).status).toBe(409);
+    expect((await http.put('/machine/admin', { on: true, password: 'right' })).body.data).toMatchObject({ on: true });
+    await expect(stat(caught)).rejects.toThrow();
+    expect(await readFile(path.join(bin, 'sudo'), 'utf8')).toContain(`exec '${path.join(system, 'sudo')}' -A`);
   });
 
   it('reads not_working once sudo stops taking the stored password, and the agent is told it waits', async () => {
@@ -221,7 +259,6 @@ describe.runIf(POSIX)('Administrator access with sudo', () => {
     const env = { ...process.env, PATH: fakes };
     await host.install({ kind: 'system', manager: 'apt-get', pkgs: ['nginx'] }, env, () => {});
     await host.install({ kind: 'system', manager: 'pacman', pkgs: ['nodejs', 'npm'] }, env, () => {});
-    const { readFile } = await import('node:fs/promises');
     expect(await readFile(path.join(fakes, 'ran'), 'utf8')).toBe(
       'sudo apt-get update\nsudo apt-get install -y nginx\nsudo pacman -S --needed --noconfirm nodejs npm\n',
     );
@@ -278,7 +315,6 @@ describe('Administrator access on Windows', () => {
 
     // The banner's Approve: the daemon runs the installed command, which raises UAC.
     expect((await http.put('/machine/admin', { on: true })).body.data).toMatchObject({ state: 'waiting_for_approval' });
-    const { readFile } = await import('node:fs/promises');
     expect(await readFile(path.join(fakes, 'cli-ran'), 'utf8')).toBe('admin on\n');
   });
 });

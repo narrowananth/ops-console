@@ -2,11 +2,12 @@ import { projectActionSchema, sessionProcessSchema } from '@ops-console/shared';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { z } from 'zod';
 import { apiBlob, apiGet, apiSend } from './api';
+import { imageAddress } from './image-address';
 import { queryKeys } from './queries';
 import { sessionToken } from './session';
 
 /**
- * The Repo's icon as an object URL: the file's `iconPath`, then the usual places. Null when it has none. Read again when
+ * The Repo's icon as an address for an `<img>`: the file's `iconPath`, then the usual places. Null when it has none. Read again when
  * the file names another.
  */
 export function useRepoIcon(repoId: string, iconPath: string | null) {
@@ -14,7 +15,7 @@ export function useRepoIcon(repoId: string, iconPath: string | null) {
     queryKey: ['repo', repoId, 'icon', iconPath],
     queryFn: async () => {
       try {
-        return URL.createObjectURL(await apiBlob(`/repos/${repoId}/icon`));
+        return await imageAddress(await apiBlob(`/repos/${repoId}/icon`));
       } catch {
         return null;
       }

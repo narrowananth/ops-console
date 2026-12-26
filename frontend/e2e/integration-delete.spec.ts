@@ -63,9 +63,9 @@ test('a row offers Delete… when it is off with settings kept, failed or needs 
     }),
     connector('figma', 'Figma', 'Figma MCP', { status: 'ok' }),
     connector('notion', 'Notion', 'Notion MCP'),
-    // A stored secret masked a default value, so the config no longer reads as the defaults; the daemon says it is.
+    // The daemon says whether the config is the defaults; the page does not compare it.
     connector('loki_logs', 'Loki logs', 'Grafana Cloud MCP', {
-      config: { route: 'grafana_cloud', parked: { route: 'direct', url: 'http://[redacted]:3100' } },
+      config: { route: 'grafana_cloud', parked: { route: 'direct', url: 'http://localhost:3100' } },
       customized: false,
     }),
   ]);

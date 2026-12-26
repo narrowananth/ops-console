@@ -1,7 +1,5 @@
-import { lookup } from 'node:dns/promises';
 import { constants } from 'node:fs';
 import { mkdir, open, readFile, realpath, rm, stat, writeFile } from 'node:fs/promises';
-import { isIP } from 'node:net';
 import path from 'node:path';
 import { Inject, Injectable, Logger } from '@nestjs/common';
 import {
@@ -14,16 +12,16 @@ import {
   HTML_RENDER_MEASURE_WIDTHS,
   type HtmlRender,
   injectHtmlRenderBootstrap,
-  isPrivateHost,
   privateAddressesIn,
 } from '@ops-console/shared';
 import { and, asc, eq } from 'drizzle-orm';
 import { type Browser, chromium } from 'playwright-core';
-import { findChrome } from '../browser/browser-options';
+import { chromeSandbox, findChrome, startFailure } from '../browser/browser-options';
 import { DATA_DIR } from '../common/data-dir';
 import { ApiError } from '../common/errors';
 import { htmlRenders } from '../db/schema';
 import { STORE, type Store } from '../db/store';
+import { startPublicProxy } from './public-proxy';
 import { SessionsService } from './sessions.service';
 
 const MIB = 1024 * 1024;
@@ -370,23 +368,6 @@ export async function inlineLocalImages(
   return { html: inlined, missing: paths.filter((reference) => !dataUris.has(reference)) };
 }
 
-/** Whether a request from the preview's Chrome goes to a local or private address, its name resolved first. */
-async function privateRequest(url: string): Promise<boolean> {
-  let parsed: URL;
-  try {
-    parsed = new URL(url);
-  } catch {
-    return true;
-  }
-  if (parsed.protocol === 'data:' || parsed.protocol === 'blob:' || parsed.protocol === 'about:') return false;
-  if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:' && parsed.protocol !== 'wss:') return true;
-  const host = parsed.hostname.replace(/^\[|\]$/g, '');
-  if (isPrivateHost(host)) return true;
-  if (isIP(host) !== 0) return false;
-  const addresses = await lookup(host, { all: true }).catch(() => []);
-  return addresses.some((address) => isPrivateHost(address.address));
-}
-
 /** Runs `work` once one of the browser places is free. */
 class Places {
   private free = MAX_CONCURRENT_BROWSERS;
@@ -573,9 +554,12 @@ export class HtmlRenders {
     });
   }
 
+  /**
+   * Runs `work` in a page of a Chrome of its own. After `limitMs`, the wait for a place included, it fails with `late`
+   * and the Chrome closes: a page that never yields answers nothing, and would keep its place for good.
+   */
   private async withPage<T>(
-    width: number,
-    scheme: 'light' | 'dark',
+    { width, scheme, limitMs, late }: { width: number; scheme: 'light' | 'dark'; limitMs: number; late: Error },
     work: (page: import('playwright-core').Page) => Promise<T>,
   ): Promise<T> {
     const executable = this.chromePath();
@@ -586,24 +570,65 @@ export class HtmlRenders {
         'Chrome is not installed on this machine, so the page cannot be previewed.',
       );
     }
-    return this.places.run(async () => {
-      const browser: Browser = await chromium.launch({ executablePath: executable, headless: true });
-      try {
-        const context = await browser.newContext({
-          viewport: { width, height: 600 },
-          colorScheme: scheme,
-          serviceWorkers: 'block',
-        });
-        // Local and private addresses stay out of reach, as in the Session's frame.
-        await context.route('**/*', async (route) => {
-          if (await privateRequest(route.request().url())) await route.abort('blockedbyclient');
-          else await route.continue();
-        });
-        return await work(await context.newPage());
-      } finally {
-        await browser.close().catch(() => undefined);
-      }
+    let timer: NodeJS.Timeout | undefined;
+    let over = false;
+    const timeUp = new Promise<never>((_resolve, reject) => {
+      timer = setTimeout(() => {
+        over = true;
+        reject(late);
+      }, limitMs);
+      timer.unref();
     });
+    const run = async (): Promise<T> => {
+      if (over) throw late;
+      // Local and private addresses stay out of reach, as in the Session's frame.
+      const proxy = await startPublicProxy();
+      let browser: Browser | undefined;
+      try {
+        browser = await chromium
+          .launch({
+            executablePath: executable,
+            headless: true,
+            chromiumSandbox: chromeSandbox(),
+            proxy: { server: proxy.url },
+            // WebRTC sends UDP past a proxy unless told otherwise.
+            args: ['--webrtc-ip-handling-policy=disable_non_proxied_udp'],
+          })
+          .catch((error: unknown) => {
+            throw new ApiError(503, ErrorCode.ChromeMissing, startFailure(error));
+          });
+        return await Promise.race([timeUp, this.inPage(browser, width, scheme, work)]);
+      } finally {
+        await browser?.close().catch(() => undefined);
+        proxy.stop();
+      }
+    };
+    try {
+      return await Promise.race([timeUp, this.places.run(run)]);
+    } finally {
+      clearTimeout(timer);
+    }
+  }
+
+  private async inPage<T>(
+    browser: Browser,
+    width: number,
+    scheme: 'light' | 'dark',
+    work: (page: import('playwright-core').Page) => Promise<T>,
+  ): Promise<T> {
+    const context = await browser.newContext({
+      viewport: { width, height: 600 },
+      colorScheme: scheme,
+      serviceWorkers: 'block',
+    });
+    const page = await context.newPage();
+    // The page comes in through `setContent`, so a navigation of its top frame is the page leaving.
+    await page.route('**/*', (route, request) =>
+      request.isNavigationRequest() && request.frame() === page.mainFrame()
+        ? route.abort('blockedbyclient')
+        : route.fallback(),
+    );
+    return work(page);
   }
 
   /** The page's height at each width a frame may have; `[]` when Chrome is missing or slow. */
@@ -611,19 +636,22 @@ export class HtmlRenders {
     if (this.chromePath() === null) return [];
     try {
       const heights: [number, number][] = [];
-      await Promise.race([
-        this.withPage(HTML_RENDER_MEASURE_WIDTHS[0], 'dark', async (page) => {
+      await this.withPage(
+        {
+          width: HTML_RENDER_MEASURE_WIDTHS[0],
+          scheme: 'dark',
+          limitMs: MEASURE_TIMEOUT_MS,
+          late: new Error('measuring took too long'),
+        },
+        async (page) => {
           await page.setContent(html, { waitUntil: 'load' });
           for (const width of HTML_RENDER_MEASURE_WIDTHS) {
             await page.setViewportSize({ width, height: 600 });
             const height = await page.evaluate<number>(PAGE_HEIGHT);
             heights.push([width, clampHtmlRenderHeight(height)]);
           }
-        }),
-        new Promise((_resolve, reject) =>
-          setTimeout(() => reject(new Error('measuring took too long')), MEASURE_TIMEOUT_MS).unref(),
-        ),
-      ]);
+        },
+      );
       return heights.sort(([left], [right]) => left - right);
     } catch (error) {
       this.logger.warn(`could not measure an HTML render; publishing it without heights: ${String(error)}`);
@@ -652,8 +680,14 @@ export class HtmlRenders {
     const note = (level: HtmlPreview['consoleMessages'][number]['level'], text: string) => {
       if (consoleMessages.length < MAX_CONSOLE_MESSAGES) consoleMessages.push({ level, text: text.slice(0, 2000) });
     };
-    const shot = await Promise.race([
-      this.withPage(width, input.appearance ?? 'dark', async (page) => {
+    const shot = await this.withPage(
+      {
+        width,
+        scheme: input.appearance ?? 'dark',
+        limitMs: PREVIEW_TIMEOUT_MS,
+        late: new HtmlRenderRefusal('The preview took longer than 20 seconds.'),
+      },
+      async (page) => {
         page.on('console', (message) => {
           const type = message.type();
           note(
@@ -674,14 +708,8 @@ export class HtmlRenders {
           clip: { x: 0, y: 0, width, height: Math.max(1, capturedHeight) },
         });
         return { png: png.toString('base64'), contentHeight, capturedHeight };
-      }),
-      new Promise<never>((_resolve, reject) =>
-        setTimeout(
-          () => reject(new HtmlRenderRefusal('The preview took longer than 20 seconds.')),
-          PREVIEW_TIMEOUT_MS,
-        ).unref(),
-      ),
-    ]);
+      },
+    );
     return {
       ...shot,
       width,

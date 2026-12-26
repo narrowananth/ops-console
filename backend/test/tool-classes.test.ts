@@ -15,7 +15,7 @@ describe('what the agent is told about a Connector server', () => {
 });
 
 describe('the Action Log summary of a Notion call', () => {
-  it('summarises a call with its tool and its main inputs, capped and redacted', () => {
+  it('summarises a call with its tool and its main inputs, capped', () => {
     expect(
       callSummary('notion', 'notion-update-page', {
         page_id: '1f3a-9',
@@ -26,9 +26,6 @@ describe('the Action Log summary of a Notion call', () => {
     const long = callSummary('notion', 'notion-update-page', { page_id: 'p', content: 'x'.repeat(5000) });
     expect(long.length).toBeLessThan(200);
     expect(long).toContain('…');
-    expect(
-      callSummary('notion', 'notion-update-page', { page_id: 'p', content: 'use token=hunter2 for it' }),
-    ).not.toContain('hunter2');
     expect(callSummary('notion', 'notion-update-page', {})).toBe('notion-update-page');
   });
 
@@ -77,7 +74,7 @@ describe('the Action Log summary of a Render call', () => {
     ).not.toContain('marker-value-4');
   });
 
-  it('caps the variable names and the SQL, and redacts a secret in the SQL', () => {
+  it('caps the variable names and the SQL', () => {
     const tool = 'query_render_postgres';
     const sql = callSummary('render', tool, {
       postgresId: 'dpg-1',
@@ -86,7 +83,6 @@ describe('the Action Log summary of a Render call', () => {
     expect(sql.startsWith('query_render_postgres, postgresId dpg-1, "SELECT * FROM users')).toBe(true);
     expect(sql.length).toBeLessThan(220);
     expect(sql).toContain('…');
-    expect(callSummary('render', tool, { sql: 'SELECT 1 /* token=hunter2 */' })).not.toContain('hunter2');
     const many = Array.from({ length: 200 }, (_, index) => ({ key: `VARIABLE_${index}`, value: 'v' }));
     expect(callSummary('render', 'update_environment_variables', { envVars: many }).length).toBeLessThan(220);
   });
@@ -138,13 +134,13 @@ describe('the Action Log summary of a Stripe call', () => {
 });
 
 describe('the Action Log summary of a Cloudflare call', () => {
-  it('shows the code of an execute capped at 120 characters and redacted, and the account', () => {
+  it('shows the code of an execute capped at 120 characters, and the account', () => {
     const code = `async () => cloudflare.request({ path: '/zones' }) // ${'x'.repeat(300)}`;
     const summary = callSummary('cloudflare', 'execute', { code, account_id: 'acc-9' });
     expect(summary).toBe(`execute, "${code.slice(0, 120)}…", account_id acc-9`);
-    expect(
-      callSummary('claude_ai_Cloudflare_Developer_Platform', 'execute', { code: 'use token=hunter2 here' }),
-    ).not.toContain('hunter2');
+    expect(callSummary('claude_ai_Cloudflare_Developer_Platform', 'execute', { code: 'zones()' })).toBe(
+      'execute, "zones()"',
+    );
   });
 
   it("leaves out the code of another server's execute", () => {
@@ -171,7 +167,7 @@ describe('the Action Log summary of a Jenkins call', () => {
     expect(callSummary('jenkins', 'whoAmI', {})).toBe('whoAmI');
   });
 
-  it('shows the pattern of a log search and the SCM URL of a job search, capped and redacted', () => {
+  it('shows the pattern of a log search and the SCM URL of a job search, capped', () => {
     expect(
       callSummary('jenkins', 'searchBuildLog', { jobFullName: 'shop/api', buildNumber: 7, pattern: 'ERROR.*timeout' }),
     ).toBe('searchBuildLog, "shop/api", "7", "ERROR.*timeout"');
@@ -181,7 +177,6 @@ describe('the Action Log summary of a Jenkins call', () => {
     const long = callSummary('jenkins', 'searchBuildLog', { jobFullName: 'shop/api', pattern: 'x'.repeat(5000) });
     expect(long.length).toBeLessThan(200);
     expect(long).toContain('…');
-    expect(callSummary('jenkins', 'searchBuildLog', { pattern: 'token=hunter2' })).not.toContain('hunter2');
   });
 
   it('shows the job of a new pipeline and of a replay, never the script', () => {
@@ -219,7 +214,7 @@ describe('the Action Log summary of a Jenkins call', () => {
 describe('the Action Log summary of an AWS call', () => {
   const MARKER = 'marker-value-8c1f';
 
-  it('shows the first 120 characters of a script, redacted, and the profile, and nothing else of the call', () => {
+  it('shows the first 120 characters of a script and the profile, and nothing else of the call', () => {
     const script = `import boto3\ns3 = boto3.client('s3')\nprint(s3.list_buckets())\n# ${'x'.repeat(200)}`;
     const summary = callSummary('aws', 'aws___run_script', {
       script,
@@ -228,7 +223,6 @@ describe('the Action Log summary of an AWS call', () => {
     });
     expect(summary).toBe(`aws___run_script, "${script.slice(0, 120)}…", "shop-ro"`);
     expect(summary).not.toContain(MARKER);
-    expect(callSummary('aws', 'aws___run_script', { script: "token='hunter2'\nprint(1)" })).not.toContain('hunter2');
     expect(callSummary('aws', 'aws___run_script', { script: 'print(1)' })).toBe('aws___run_script, "print(1)"');
   });
 
@@ -333,14 +327,13 @@ describe('the Action Log summary of an Azure DevOps call', () => {
     expect(callSummary('azure-devops', 'core_list_projects', {})).toBe('core_list_projects');
   });
 
-  it("shows a query's text, capped and redacted", () => {
+  it("shows a query's text, capped", () => {
     expect(callSummary('azure-devops', 'search_code', { searchText: 'CheckoutTotals', top: 10 })).toBe(
       'search_code, "CheckoutTotals"',
     );
     const long = callSummary('azure-devops', 'search_workitem', { searchText: 'x'.repeat(5000) });
     expect(long.length).toBeLessThan(200);
     expect(long).toContain('…');
-    expect(callSummary('azure-devops', 'search_code', { searchText: 'token=hunter2' })).not.toContain('hunter2');
   });
 
   it("logs a call to Microsoft's server under another name the same way, in any case", () => {
@@ -443,7 +436,7 @@ describe('the Action Log summary of an Outlook or Teams call', () => {
     ).toHaveLength(6);
   });
 
-  it("shows a search's text, capped and redacted", () => {
+  it("shows a search's text, capped", () => {
     expect(callSummary('outlook', 'list-mail-messages', { $search: '"checkout timeout"', $top: 5 })).toBe(
       'list-mail-messages, ""checkout timeout""',
     );
@@ -461,7 +454,6 @@ describe('the Action Log summary of an Outlook or Teams call', () => {
     const long = callSummary('outlook', 'search-files', { queryString: 'x'.repeat(5000) });
     expect(long.length).toBeLessThan(200);
     expect(long).toContain('…');
-    expect(callSummary('outlook', 'list-mail-messages', { $search: 'password=hunter2' })).not.toContain('hunter2');
   });
 
   it("logs a call to Softeria's server under another name the same way, in any case", () => {

@@ -127,3 +127,32 @@ test('on Every Repo, a row some Repos set says how many, and can make them inher
   await page.getByRole('button', { name: 'Settings for' }).click();
   await expect(page.getByRole('option', { name: /^orders-api/ })).toContainText('Inherits every setting');
 });
+
+test("a setting the policy locks takes no change on a Repo's row, and its earlier value can be reset", async ({
+  page,
+}) => {
+  await page.route(/\/api\/policy$/, async (route) => {
+    const { data } = await (await route.fetch()).json();
+    const locked = { managed: true, organization: 'Example Corp', locked_settings: [MERGE, 'session_defaults.effort'] };
+    await route.fulfill({ json: { data: { ...data, ...locked } } });
+  });
+  const headers = { Authorization: `Bearer ${daemon.token}` };
+  const settings = (await (await page.request.get(`${daemon.url}/api/settings`, { headers })).json()).data;
+  const managed: boolean = settings.session_lifecycle.auto_settle_on_merge;
+  const state = await fakeOverrides(page, [{ repo_id: 'r1', setting_id: MERGE, value: !managed, updated_at: NOW }]);
+  await page.goto(`${daemon.url}/settings?tab=sessions&repo=r1#token=${daemon.token}`);
+
+  const merge = page.locator('#setting-settle-on-merge');
+  await expect(merge.getByText('Managed by Example Corp')).toBeVisible();
+  const toggle = merge.getByRole('switch', { name: 'Settle when the pull request merges' });
+  await expect(toggle).toBeDisabled();
+  await expect(toggle).toBeChecked({ checked: managed });
+  await expect(page.getByRole('switch', { name: 'Keep Sessions with a pull request' })).toBeEnabled();
+  await merge.getByRole('button', { name: 'Reset Settle when the pull request merges for orders-api' }).click();
+  await expect.poll(() => state.calls).toEqual([`DELETE r1 ${MERGE}`]);
+
+  await page.getByRole('navigation', { name: 'Settings' }).getByRole('button', { name: 'Accounts' }).click();
+  await expect(page.locator('#setting-default-effort').getByText('Managed by Example Corp')).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Default effort' })).toBeDisabled();
+  await expect(page.getByRole('button', { name: 'Default model' })).toBeEnabled();
+});

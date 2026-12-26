@@ -381,14 +381,15 @@ export class ConsoleRelay implements OnApplicationBootstrap, OnModuleDestroy {
   }
 
   /** The Session's live key, made on its run's first attempt, bound anew on each; what it served stays with it. */
-  private keyFor(sessionId: string, bind: Omit<RelayKey, 'sessionId' | 'served'>): string {
+  private keyFor(sessionId: string, bind: Omit<RelayKey, 'sessionId' | 'served' | 'endpoint'>): string {
     let key = this.bySession.get(sessionId);
     if (key === undefined) {
       key = `ocr-${randomBytes(32).toString('base64url')}`;
       this.bySession.set(sessionId, key);
     }
     const served = this.keys.get(key)?.served ?? new Map<string, number>();
-    this.keys.set(key, { sessionId, served, ...bind });
+    const account = bind.accountId === null ? null : this.accounts.find(bind.accountId);
+    this.keys.set(key, { sessionId, served, endpoint: account?.endpointBaseUrl != null, ...bind });
     return key;
   }
 
@@ -491,6 +492,9 @@ export class ConsoleRelay implements OnApplicationBootstrap, OnModuleDestroy {
     // An account on a Custom endpoint sends to that endpoint, with its key, whatever the program.
     const bound = session.accountId === null ? null : this.accounts.find(session.accountId);
     const onEndpoint = bound !== null && bound.endpointBaseUrl !== null;
+    if (session.endpoint && !onEndpoint) {
+      return deny(response, 401, 'authentication_error', 'the account of this run has no Custom endpoint now');
+    }
     // A Codex run speaks OpenAI's Responses API; Claude Code, Anthropic's Messages API.
     if (session.program === Agent.Codex) {
       if (call !== 'POST /v1/responses' && call !== 'GET /v1/models') {
@@ -697,6 +701,8 @@ export class ConsoleRelay implements OnApplicationBootstrap, OnModuleDestroy {
         method: 'POST',
         headers,
         body: JSON.stringify(request),
+        // A followed redirect takes `x-api-key` along to any host.
+        redirect: 'manual',
         signal,
       });
     } catch (error) {
@@ -708,7 +714,7 @@ export class ConsoleRelay implements OnApplicationBootstrap, OnModuleDestroy {
       const error = errorSchema.safeParse(safeJson(text)).data?.error;
       return {
         ok: false,
-        status: answer.status,
+        status: answer.status >= 400 ? answer.status : 502,
         type: error?.type ?? 'api_error',
         message: error?.message ?? `${new URL(endpoint.baseUrl).host} answered ${answer.status}`,
       };

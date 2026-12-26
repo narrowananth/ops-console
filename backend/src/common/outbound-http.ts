@@ -9,6 +9,20 @@ export function outboundProxy(env: NodeJS.ProcessEnv): string | null {
   return env.HTTPS_PROXY || env.https_proxy || env.HTTP_PROXY || env.http_proxy || null;
 }
 
+/** This machine, where the relay, CLIProxy and the bridges live: never behind a proxy. */
+const THIS_MACHINE = ['localhost', '127.0.0.1', '::1'];
+
+/**
+ * An agent run's environment. A run with a proxy still reaches this machine without it, so the relay's key and the
+ * conversation never pass through the proxy. Every run gets this: Claude Code also takes a proxy from its settings
+ * files, which the console does not read. The hosts the operator exempted stay.
+ */
+export function pastProxy(env: NodeJS.ProcessEnv): NodeJS.ProcessEnv {
+  const exempt = (own = '') => (own.trim() === '*' ? own : [...THIS_MACHINE, own].filter(Boolean).join(','));
+  // Programs differ in which of the two names they read first.
+  return { ...env, NO_PROXY: exempt(env.NO_PROXY || env.no_proxy), no_proxy: exempt(env.no_proxy || env.NO_PROXY) };
+}
+
 /**
  * The console's own fetches (GitHub, Datadog, updates, agent accounts) honour `HTTPS_PROXY`, `HTTP_PROXY` and
  * `NO_PROXY` as set by the service manager or `service.env`, speak HTTP/1.1, and try IPv4 and IPv6 side by side so a
@@ -27,8 +41,7 @@ export function configureOutboundHttp(env: NodeJS.ProcessEnv = process.env): str
           connect,
           httpProxy: env.HTTP_PROXY || env.http_proxy || proxy,
           httpsProxy: proxy,
-          // The relay, CLIProxy and the bridges live on this machine and never go through a proxy.
-          noProxy: ['localhost', '127.0.0.1', '::1', env.NO_PROXY || env.no_proxy || ''].filter(Boolean).join(','),
+          noProxy: [...THIS_MACHINE, env.NO_PROXY || env.no_proxy || ''].filter(Boolean).join(','),
         }),
   );
   return proxy;

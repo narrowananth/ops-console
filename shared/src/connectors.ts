@@ -832,10 +832,7 @@ export const connectorSchema = z.object({
   account_label: z.string().nullable(),
   login: z.string().nullable(),
   config: z.record(z.string(), z.unknown()),
-  /**
-   * Whether `config` differs from the Connector's defaults, read before masking: a stored secret that is an ordinary
-   * word such as `localhost` masks a default value in `config`, which then no longer matches the defaults.
-   */
+  /** Whether `config` differs from the Connector's defaults. */
   customized: z.boolean().default(false),
   last_checked_at: z.string().nullable(),
   /** Set while a sign-in waits on the operator; `code` is the one-time code GitHub asks for, else `null`. */

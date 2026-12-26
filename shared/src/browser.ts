@@ -48,7 +48,7 @@ export enum TabAction {
   Stop = 'stop',
 }
 
-/** The console's own ports: the installed app and the dev frontend and backend. */
+/** The console's usual ports: the installed app and the dev frontend and backend. The daemon adds the one it listens on. */
 export const CONSOLE_PORTS = [4545, 4555, 4556] as const;
 
 /** `width` and `height` null means the panel's own size. */
@@ -237,7 +237,7 @@ const modifiers = z.number().int().min(0).max(15);
 
 /**
  * What an element pick takes from the page, for the operator's prompt. It never holds a typed value, a cookie, storage or
- * the page's full DOM; secret-looking text is redacted. `crop` is a base64 JPEG of the element, null when the element
+ * the page's full DOM. `crop` is a base64 JPEG of the element, null when the element
  * holds something typed or is out of view.
  */
 export const elementCaptureSchema = z.object({

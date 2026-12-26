@@ -1,0 +1,6 @@
+#!/bin/sh
+# `xdg-mime query default <type>`: one app for every type, unless the test names another for HTML files.
+case "$3" in
+  text/html) echo "${FAKE_HTML_APP-${FAKE_BROWSER_APP-browser.desktop}}" ;;
+  *) echo "${FAKE_BROWSER_APP-browser.desktop}" ;;
+esac

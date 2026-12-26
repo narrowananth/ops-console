@@ -47,14 +47,14 @@ export const sendFeedbackInputSchema = feedbackInputSchema.extend({
 });
 
 /**
- * `send_feedback`: the agent files a Feedback report about the console itself. It is kept on this machine only, its
- * text scrubbed, with the tool names of the Session's latest turns; the operator sees it under Settings › Diagnostics.
+ * `send_feedback`: the agent files a Feedback report about the console itself. It is kept on this machine only, with
+ * the tool names of the Session's latest turns; the operator sees it under Settings › Diagnostics.
  */
 export function sendFeedbackTool(recorder: FeedbackRecorder, sessionId: string) {
   const asked = recorder.setting().mode === FeedbackMode.OnRequest ? ' Only when the operator asked you to.' : '';
   return tool(
     'send_feedback',
-    `Files a Feedback report about Ops Console itself: one of its tools, ops-console commands or pages that broke, was confusing or is missing. Not for the operator's own code or services. The report is kept on this machine, never sent; secrets, paths and emails are taken out, and the tool names of this Session's latest turns are added. Keep each field short and plain.${asked} At most a few an hour.`,
+    `Files a Feedback report about Ops Console itself: one of its tools, ops-console commands or pages that broke, was confusing or is missing. Not for the operator's own code or services. The report is kept on this machine, never sent; the tool names of this Session's latest turns are added. Keep each field short and plain.${asked} At most a few an hour.`,
     sendFeedbackInputSchema.shape,
     async ({ operator_asked, turns, ...input }) => {
       try {

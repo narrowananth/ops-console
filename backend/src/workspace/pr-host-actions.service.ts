@@ -202,7 +202,7 @@ export class PrHostActionsService {
     });
     try {
       const base = await this.git.remoteHead(repo.path, pr.base_branch);
-      if (!(await this.git.hasCommit(repo.path, sha))) await this.git.fetchRef(repo.path, pr.base_branch);
+      if (!(await this.git.hasCommit(repo.path, sha))) await this.git.fetchBranch(repo.path, pr.base_branch);
       await mkdir(path.dirname(dir), { recursive: true });
       await this.git.addWorktree(repo.path, dir, base);
       try {

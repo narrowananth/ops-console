@@ -223,7 +223,7 @@ test('the Connections page lists every Connector the app has, in its groups', as
     assert.ok(section(html, id), `the page has its ${id} section`);
   }
   const secrets = section(html, 'secrets-in-the-keychain');
-  assert.match(secrets, /<code>\[redacted\]<\/code>/, 'stored secrets read [redacted]');
+  assert.match(secrets, /shows in plain text/, 'the page says that output is shown as it is');
   assert.match(secrets, /Masked field/);
   assert.match(section(html, 'databases'), /<td>read and write<\/td>/, 'Access Levels are listed');
 });

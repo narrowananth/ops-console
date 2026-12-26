@@ -34,8 +34,8 @@ export async function listenForCallback(port: number, state: string): Promise<Ca
   let answered = false;
 
   const handle = (req: IncomingMessage, res: ServerResponse): void => {
-    const url = new URL(req.url ?? '/', 'http://localhost');
-    if (req.method !== 'GET' || url.pathname !== '/auth/callback') {
+    const url = URL.parse(req.url ?? '/', 'http://localhost');
+    if (url === null || req.method !== 'GET' || url.pathname !== '/auth/callback') {
       page(res, 404, 'Not found', 'This page is not part of the ChatGPT sign-in.');
       return;
     }

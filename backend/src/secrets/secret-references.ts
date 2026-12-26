@@ -2,7 +2,6 @@ import { ErrorCode, isSecretReference } from '@ops-console/shared';
 import { ApiError } from '../common/errors';
 import type { Keychain } from '../keychain/keychain';
 import { OnePassword } from './onepassword';
-import { rememberSecret } from './secret-values';
 
 /** A Secret provider: reads the secrets its references name, in order. */
 export interface SecretSource {
@@ -21,19 +20,21 @@ export function referencesIn(value: string): string[] {
   if (isSecretReference(value)) return [value.trim()];
   if (!/^\s*[{[]/.test(value) || !value.includes('op://')) return [];
   try {
-    const found = new Set<string>();
-    const walk = (inner: unknown): void => {
-      if (typeof inner === 'string') {
-        if (isSecretReference(inner)) found.add(inner.trim());
-      } else if (inner !== null && typeof inner === 'object') {
-        for (const each of Object.values(inner)) walk(each);
-      }
-    };
-    walk(JSON.parse(value));
-    return [...found];
+    const references = stringsIn(JSON.parse(value)).filter(isSecretReference);
+    return [...new Set(references.map((reference) => reference.trim()))];
   } catch {
     return [];
   }
+}
+
+function stringsIn(value: unknown): string[] {
+  if (typeof value === 'string') return [value];
+  return value !== null && typeof value === 'object' ? Object.values(value).flatMap(stringsIn) : [];
+}
+
+/** Whether a string in `answer` names a Secret reference, on its own or inside longer text. */
+export function holdsReference(answer: unknown): boolean {
+  return stringsIn(answer).some((text) => /\bop:\/\/[^/\s]+\/[^/\s]+\/[^/\s]/.test(text));
 }
 
 function substitute(value: string, secrets: ReadonlyMap<string, string>): string {
@@ -50,8 +51,8 @@ function substitute(value: string, secrets: ReadonlyMap<string, string>): string
 }
 
 /**
- * Reads the secrets Secret references name, through the provider each one's prefix picks. A read secret is masked from
- * then on (ADR 0004) and kept in memory for five minutes; nothing writes it to disk.
+ * Reads the secrets Secret references name, through the provider each one's prefix picks. A read secret is kept in
+ * memory for five minutes; nothing writes it to disk.
  */
 export class SecretResolver {
   private readonly kept = new Map<string, { value: string; until: number }>();
@@ -88,7 +89,6 @@ export class SecretResolver {
       }
       mine.forEach((reference, at) => {
         const value = values[at] ?? '';
-        rememberSecret(value);
         this.kept.set(reference, { value, until: now + KEEP_MS });
         secrets.set(reference, value);
       });
@@ -117,17 +117,27 @@ export class ResolvingKeychain implements Keychain {
     return this.resolver.resolve(value);
   }
 
+  getStored(key: string): Promise<string | null> {
+    return storedText(this.inner, key);
+  }
+
+  resolve(value: string): Promise<string> {
+    return this.resolver.resolve(value);
+  }
+
   delete(key: string): Promise<void> {
     return this.inner.delete(key);
   }
+}
 
-  manifest(): string[] | null {
-    return this.inner.manifest?.() ?? null;
-  }
+/** An item as stored, for a value that is changed and saved again: it keeps its Secret references. */
+export function storedText(keychain: Keychain, key: string): Promise<string | null> {
+  return keychain.getStored ? keychain.getStored(key) : keychain.get(key);
+}
 
-  watchValues(listener: (key: string, value: string) => void): void {
-    this.inner.watchValues?.(listener);
-  }
+/** A value not stored yet, as a reader of the Keychain would get it: each Secret reference in it read. */
+export async function resolvedText(keychain: Keychain, value: string): Promise<string> {
+  return keychain.resolve ? keychain.resolve(value) : value;
 }
 
 /** Wraps `keychain` so Secret references in its items resolve through 1Password's `op`, found by `findOp`. */

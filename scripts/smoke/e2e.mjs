@@ -7,6 +7,7 @@
 // Built-ins only, so the installed app's bundled Node runs it. Prints PASS or FAIL per step; exits 1 on any FAIL.
 import { spawnSync } from 'node:child_process';
 import { existsSync, readFileSync, writeFileSync } from 'node:fs';
+import { createRequire } from 'node:module';
 import { createServer } from 'node:net';
 import { homedir } from 'node:os';
 import path from 'node:path';
@@ -134,6 +135,21 @@ await step('health answers with the expected version', async () => {
   if (wanted) check(json.data.version === wanted, `version ${json.data.version}, expected ${wanted}`);
   return `version ${json.data.version}`;
 });
+
+// The installed app's own keychain module, beside the Node this runs on. A daemon run from source has none there.
+const keyring = path.join(path.dirname(process.execPath), '..', 'app', 'node_modules', '@napi-rs', 'keyring');
+if (platform === 'win32' && existsSync(keyring)) {
+  await step("the keychain module loads Microsoft's C++ runtime from the installed app", async () => {
+    createRequire(import.meta.url)(keyring);
+    process.report.excludeNetwork = true;
+    const loaded = process.report.getReport().sharedObjects.filter((file) => /vcruntime\d+\.dll$/i.test(file));
+    check(loaded.length > 0, 'no C++ runtime is loaded');
+    // A copy from System32 is one this machine has and another may not.
+    const outside = loaded.filter((file) => !file.includes('@napi-rs'));
+    check(outside.length === 0, `loaded ${outside.join(', ')}`);
+    return loaded.join(', ');
+  });
+}
 
 await step('start at login reads this OS', async () => {
   const { json } = await api('GET', '/terminals/start-at-login');

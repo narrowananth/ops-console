@@ -52,6 +52,7 @@ import { connectors, healthChecks, scans } from '../db/schema';
 import { STORE, type Store } from '../db/store';
 import { KEYCHAIN, type Keychain } from '../keychain/keychain';
 import { GOOGLE_ENV } from '../mcp/google-bridge';
+import { basicEnv, bearerEnv } from '../mcp/launcher';
 import { McpServersService } from '../mcp/mcp-servers.service';
 import {
   cloudWatchLogsConfig,
@@ -67,7 +68,7 @@ import { GOOGLE_AUTH, type GoogleAuth, GoogleSignInError } from './google-auth';
 import { LOKI_OAUTH_KEY } from './grafana-auth';
 import { HostedAuthError, readFailure } from './hosted-mcp';
 import { HostedServers } from './hosted-servers';
-import { jenkinsHeader, jenkinsHealth, jenkinsUrl } from './jenkins';
+import { jenkinsHealth, jenkinsUrl } from './jenkins';
 import {
   addressReading,
   addressSetupReading,
@@ -300,7 +301,7 @@ export class ConnectorsService implements OnModuleDestroy {
     // A key-only Connector's key is required: without one nothing starts. Reconnect may leave it out to use the one held.
     if (id === ConnectorId.Jenkins) await this.jenkinsSetup(input);
     else if (id === ConnectorId.AzureDevOps) await this.azureDevOpsSetup(input);
-    else if (KEYED.includes(id) && (input.api_key !== undefined || (await this.heldKey(id)) === null))
+    else if (KEYED.includes(id) && (input.api_key !== undefined || (await this.heldEnv(id)) === null))
       pastedKey(id, input);
     // A Loki at an address, its own or behind a self-hosted Grafana, is read before this answers: no sign-in to wait on.
     const parked = id === ConnectorId.LokiLogs ? this.parkedTarget(id, input.setup) : null;
@@ -805,21 +806,24 @@ export class ConnectorsService implements OnModuleDestroy {
   }
 
   /**
-   * The `Bearer <key>` a connected key-only Connector's server holds in the Keychain; `null` with none, or once the
-   * Connector is off: a Disconnect's removal may still be deleting it.
+   * The env a connected key-only Connector's server holds in the Keychain, as stored: a Reconnect keeps a Secret
+   * reference. `null` with no key in it, or once the Connector is off: a Disconnect's removal may still be deleting it.
    */
-  private async heldKey(id: ConnectorId): Promise<string | null> {
+  private async heldEnv(id: ConnectorId): Promise<Record<string, string> | null> {
     const server = CONNECTOR_SERVERS[id];
     if (!server || this.row(id).status === HealthStatus.Off) return null;
-    return (await this.mcp.envOf(server.name))[keyEnv(id)] ?? null;
+    const env = await this.mcp.storedEnv(server.name);
+    return env[keyEnv(id)] === undefined ? null : env;
   }
 
   /**
-   * The Jenkins a Connect registers: the URL and username typed, or the ones kept, and the header from the token sent or
+   * The Jenkins a Connect registers: the URL and username typed, or the ones kept, and the env from the token sent or
    * the one held. 400 `validation_failed` for a value of the wrong shape, and for no token where none is held or the
    * username changed, since the held header names the old user.
    */
-  private async jenkinsSetup(input: ConnectInput): Promise<{ url: string; username: string; header: string }> {
+  private async jenkinsSetup(
+    input: ConnectInput,
+  ): Promise<{ url: string; username: string; env: Record<string, string> }> {
     const stored = connectorConfigSchemas[ConnectorId.Jenkins].parse(JSON.parse(this.row(ConnectorId.Jenkins).config));
     const typed = input.url ?? stored.url;
     if (typed === '') throw validationFailed('a Jenkins URL is required');
@@ -827,22 +831,24 @@ export class ConnectorsService implements OnModuleDestroy {
     const username = input.username ?? stored.username;
     if (username === '') throw validationFailed('a Jenkins username is required');
     if (username.includes(':')) throw validationFailed('a Jenkins username cannot hold a colon');
-    if (input.api_key !== undefined)
-      return { url, username, header: jenkinsHeader(username, pastedKey(ConnectorId.Jenkins, input)) };
-    const held = await this.heldKey(ConnectorId.Jenkins);
+    if (input.api_key !== undefined) {
+      const token = pastedKey(ConnectorId.Jenkins, input);
+      return { url, username, env: basicEnv(keyEnv(ConnectorId.Jenkins), username, token) };
+    }
+    const held = await this.heldEnv(ConnectorId.Jenkins);
     if (held === null) throw validationFailed('an API token is required');
     if (username !== stored.username) throw validationFailed('a new Jenkins username needs its API token');
-    return { url, username, header: held };
+    return { url, username, env: held };
   }
 
   /**
    * The Azure DevOps server a Connect registers: the organization typed or kept, the sign-in sent or kept, and on the
-   * token route the variable value from the token sent or the one held. 400 `validation_failed` for a value of the
+   * token route the env from the token sent or the one held. 400 `validation_failed` for a value of the
    * wrong shape, a token sent with the Microsoft sign-in, and the token route with no token sent and none held.
    */
   private async azureDevOpsSetup(
     input: ConnectInput,
-  ): Promise<{ organization: string; auth: AzureDevOpsAuth; token: string | null }> {
+  ): Promise<{ organization: string; auth: AzureDevOpsAuth; env: Record<string, string> }> {
     const id = ConnectorId.AzureDevOps;
     const stored = connectorConfigSchemas[id].parse(JSON.parse(this.row(id).config));
     const typed = input.organization ?? stored.organization;
@@ -852,20 +858,18 @@ export class ConnectorsService implements OnModuleDestroy {
     const auth = input.auth ?? stored.auth;
     if (auth === 'interactive') {
       if (input.pat !== undefined) throw validationFailed('a personal access token goes with the token sign-in only');
-      return { organization, auth, token: null };
+      // The Microsoft sign-in is the server's own: an empty env holds nothing, and drops a token held before.
+      return { organization, auth, env: {} };
     }
     if (input.pat !== undefined) {
       if (input.pat.length < 20)
         throw validationFailed('that is too short to be an Azure DevOps personal access token');
       // Microsoft's server takes the base64 of `<email>:<token>`, and any non-empty email.
-      return { organization, auth, token: Buffer.from(`ops-console:${input.pat}`).toString('base64') };
+      return { organization, auth, env: basicEnv(keyEnv(id), 'ops-console', input.pat, '') };
     }
-    const held =
-      this.row(id).status === HealthStatus.Off
-        ? null
-        : ((await this.mcp.envOf(azureDevOpsServer({ organization, auth }).name))[AZURE_DEVOPS_TOKEN_ENV] ?? null);
+    const held = await this.heldEnv(id);
     if (held === null) throw validationFailed('a personal access token is required');
-    return { organization, auth, token: held };
+    return { organization, auth, env: held };
   }
 
   private async signIn(
@@ -975,8 +979,8 @@ export class ConnectorsService implements OnModuleDestroy {
         const server = CONNECTOR_SERVERS[id] as McpSpec;
         // The key reaches the server through the Keychain and the launcher, never Claude Code's config. A key that
         // differs from the stored one registers the server again; Reconnect with none keeps the one held.
-        const held = input.api_key === undefined ? await this.heldKey(id) : null;
-        await this.mcp.ensureRegistered(server, { [keyEnv(id)]: held ?? `Bearer ${pastedKey(id, input)}` });
+        const held = input.api_key === undefined ? await this.heldEnv(id) : null;
+        await this.mcp.ensureRegistered(server, held ?? bearerEnv(keyEnv(id), pastedKey(id, input)));
         const found = await this.mcp.checkOne(server.name);
         if (!signal.aborted) this.record(id, serverReading(found, config, true));
         return;
@@ -997,7 +1001,7 @@ export class ConnectorsService implements OnModuleDestroy {
           await this.mcp.remove(server.name).catch(ignoreMissing);
           await this.mcp.settled();
         }
-        await this.mcp.ensureRegistered(server, { [keyEnv(id)]: setup.header });
+        await this.mcp.ensureRegistered(server, setup.env);
         this.setConfig(id, { url: setup.url, username: setup.username });
         const checked = await this.mcp.checkOne(server.name);
         if (!signal.aborted) this.record(id, serverReading(checked, config, true));
@@ -1012,8 +1016,7 @@ export class ConnectorsService implements OnModuleDestroy {
           await this.mcp.remove(server.name).catch(ignoreMissing);
           await this.mcp.settled();
         }
-        // The Microsoft sign-in is the server's own: an empty env holds nothing, and drops a token held before.
-        await this.mcp.ensureRegistered(server, setup.token === null ? {} : { [AZURE_DEVOPS_TOKEN_ENV]: setup.token });
+        await this.mcp.ensureRegistered(server, setup.env);
         this.setConfig(id, { organization: setup.organization, auth: setup.auth });
         const checked = await this.mcp.checkOne(server.name);
         if (!signal.aborted) this.record(id, serverReading(checked, config, true));
@@ -1929,9 +1932,6 @@ export const SERVER_ONLY: ConnectorId[] = [
  */
 const KEYED: ConnectorId[] = [ConnectorId.Render, ConnectorId.Terraform, ConnectorId.Jenkins, ConnectorId.AzureDevOps];
 
-/** The env var Microsoft's Azure DevOps server reads its token from on the token route. */
-const AZURE_DEVOPS_TOKEN_ENV = 'PERSONAL_ACCESS_TOKEN';
-
 type McpSpec = NonNullable<(typeof CONNECTOR_SERVERS)[ConnectorId]>;
 
 function isStale(lastCheckedAt: string | null): boolean {
@@ -2125,14 +2125,15 @@ function unreachable(error: unknown): Reading {
 // A status number stands alone: `retry in 401ms` and `10.4.0.3` are not a refusal.
 const REFUSED_KEY = /(?<![\w.])(?:401|403)(?![\w.])|\b(?:unauthori[sz]ed|forbidden|invalid (?:api )?(?:key|token))\b/i;
 
-/** The key or token a key-only Connector's Connect needs, trimmed by the body's schema; 422 `validation_failed` without one. */
-/** The env var a key-only Connector's server reads its `Authorization` value from. */
-const keyEnv = (id: ConnectorId): string => `${id.toUpperCase()}_AUTH`;
+/** The env var a key-only Connector's server reads its key from. Microsoft's Azure DevOps server names its own. */
+const keyEnv = (id: ConnectorId): string =>
+  id === ConnectorId.AzureDevOps ? 'PERSONAL_ACCESS_TOKEN' : `${id.toUpperCase()}_AUTH`;
 
+/** The key or token a key-only Connector's Connect needs, trimmed by the body's schema; 422 `validation_failed` without one. */
 function pastedKey(id: ConnectorId, input: ConnectInput): string {
   const noun = id === ConnectorId.Render ? 'API key' : 'API token';
   if (input.api_key === undefined) throw validationFailed(`an ${noun} is required`);
-  // A shorter value is no key, and scrubbing it from an error would hide every letter it holds.
+  // A shorter value is no key.
   if (input.api_key.length < 8) throw validationFailed(`that is too short to be a ${CONNECTOR_NAMES[id]} ${noun}`);
   return input.api_key;
 }

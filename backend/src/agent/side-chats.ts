@@ -65,12 +65,13 @@ export class SideChats {
     const chat = this.sessions.write(row.id, {
       title: SIDE_CHAT_TITLE,
       harness: parent.harness,
+      interactionMode: parent.interactionMode,
       extraRepoIds: parent.extraRepoIds,
       ...(parent.kind === SessionKind.Anonymous ? { branch: parent.branch } : {}),
     });
     void this.carryOver(parent, chat)
       .then(() => {
-        if (text !== undefined) this.runtime.send(chat.id, text);
+        if (text !== undefined) this.runtime.send(chat.id, text, undefined, { typed: text });
       })
       .catch((error: unknown) => {
         const why = error instanceof Error ? error.message : String(error);

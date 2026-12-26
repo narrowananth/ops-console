@@ -65,7 +65,8 @@ runs is Insights, on the Activity page (`agent-runs.md`).
     `health_checks`), oldest first, 250 rows a statement with a 25 ms pause between, each batch its own transaction. It
     runs a minute after start and then daily, never when a run starts, and never touches the Usage history. A prune
     that leaves 5% of the file's pages or 20 MB free rebuilds the file once no run is going; with one going the next
-    pass looks again. The same sweep deletes a transcript no Session holds after 14 days.
+    pass looks again. The same sweep deletes a transcript, a Codex thread or a Cursor conversation no Session holds
+    after 14 days with no write. The thread of a Codex subagent stays while the thread that started it is held.
 16. A removed account's runs stay, named by the email kept in `removed_claude_accounts` (its label with none), with a
     Removed chip; an id with no account and no kept row reads "Unknown account". Adding the account back gives a new id.
 

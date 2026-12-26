@@ -47,6 +47,19 @@ test('Checks lists each check with its link and Required, failing first, and Fix
   ]);
 });
 
+test('A check links only to a web page', async ({ page }) => {
+  await routeHost(page, { current: pullRequest() });
+  await answerChecks(page, [
+    check('site', 'passed', { url: 'http://ci.example.com/site' }),
+    check('script', 'passed', { url: 'javascript:alert(1)' }),
+    check('file', 'passed', { url: 'file:///etc/hosts' }),
+  ]);
+  await openPullRequest(page);
+  const rows = page.getByRole('list', { name: 'Each check' });
+  await expect(rows.getByRole('listitem')).toHaveText([/file/, /script/, /site/]);
+  await expect(rows.getByRole('link')).toHaveText(['site']);
+});
+
 test('One failing check fixes on its own, and a run from a fork waits for Approve and run', async ({ page }) => {
   const detail = { current: pullRequest({ capabilities: ['checks', 'approve_workflows'] }) };
   const sent = await routeHost(page, detail, (one) =>

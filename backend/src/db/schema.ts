@@ -228,6 +228,7 @@ export const sessions = sqliteTable(
     /** `repo` and `pr_review` Sessions run in a Repo; the service enforces which kind has which column. */
     repoId: text('repo_id').references((): AnySQLiteColumn => repos.id, { onDelete: 'restrict' }),
     branch: text(),
+    /** The pull request whose code the Session works on: a `pr_review` or PR Session's, or a Fix session's. */
     prNumber: integer('pr_number'),
     /** The button the current Round of a PR Session was started from; null for any other Session. */
     prAction: text('pr_action').$type<PrAction>(),
@@ -263,7 +264,7 @@ export const sessions = sqliteTable(
     spawnCallId: text('spawn_call_id'),
     /** The kind of work a Spawned Session was given (`SpawnRole`); null for any other Session. */
     spawnRole: text('spawn_role').$type<SpawnRole>(),
-    /** A Spawned Session's reply when its last run ended, masked and cut, and when it ended. */
+    /** A Spawned Session's reply when its last run ended, cut, and when it ended. */
     spawnResult: text('spawn_result'),
     spawnResultAt: text('spawn_result_at'),
     /** When the starting Session's agent got that result (a wait, a status read or a report message); null until then. */
@@ -353,7 +354,6 @@ export const runSteps = sqliteTable(
     /** The subagent that made the call; null for the main agent. */
     agentId: text('agent_id'),
     tool: text().notNull(),
-    /** Redacted. */
     summary: text().notNull(),
     phase: text().$type<RunPhase>().notNull(),
     startedAt: text('started_at').notNull(),
@@ -361,7 +361,6 @@ export const runSteps = sqliteTable(
     /** Time the call spent waiting for an Approval or an answer. */
     waitedMs: integer('waited_ms').notNull().default(0),
     ok: bool('ok'),
-    /** Redacted. */
     error: text(),
   },
   (table) => [
@@ -387,12 +386,12 @@ export const runAgents = sqliteTable(
     /** The subagent that started this one; null when the main agent did. */
     parentId: text('parent_id'),
     type: text(),
-    /** Redacted, cut to 200 characters. */
+    /** Cut to 200 characters. */
     description: text().notNull(),
     status: text().$type<SubagentStatus>().notNull(),
     startedAt: text('started_at').notNull(),
     finishedAt: text('finished_at'),
-    /** Why a failed subagent failed, when the SDK said: redacted, cut to 500 characters. */
+    /** Why a failed subagent failed, when the SDK said: cut to 500 characters. */
     error: text(),
     /**
      * The tool call that started the subagent in this run: its Agent call, or the SendMessage that resumed it. Its model
@@ -455,7 +454,7 @@ export const runOutcomes = sqliteTable(
     outcome: text().$type<RunOutcome>().notNull(),
     /** `FailureClass`; null for a run that did not fail. */
     failureClass: text('failure_class').$type<FailureClass>(),
-    /** The exact error: the SDK's words, what was thrown, or the failed step's error. Redacted, 500 characters. */
+    /** The exact error: the SDK's words, what was thrown, or the failed step's error. Cut to 500 characters. */
     message: text(),
     /** The SDK's error code or subtype, or the console's own `ErrorCode`. */
     code: text(),
@@ -550,7 +549,6 @@ export const actionLog = sqliteTable(
     kind: text().$type<ActionKind>().notNull(),
     sessionId: text('session_id').references(() => sessions.id, { onDelete: 'set null' }),
     target: text().notNull(),
-    /** Redacted. */
     command: text().notNull(),
     outcome: text().$type<ActionOutcome>().notNull().default(ActionOutcome.Pending),
     errorMessage: text('error_message'),
@@ -1349,8 +1347,8 @@ export const repoSessionDefaults = sqliteTable('repo_session_defaults', {
 });
 
 /**
- * A Feedback report, kept on this machine only: nothing sends it. The text is scrubbed before it is stored; `trace`
- * is JSON, the tool names of the Session's last turns and how each ended, never what went in or came out.
+ * A Feedback report, kept on this machine only: nothing sends it. `trace` is JSON, the tool names of the Session's last
+ * turns and how each ended, never what went in or came out.
  */
 export const feedbackReports = sqliteTable(
   'feedback_reports',

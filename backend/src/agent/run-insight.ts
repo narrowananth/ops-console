@@ -13,6 +13,7 @@ import {
   SubagentStatus,
   type TimedStep,
 } from '@ops-console/shared';
+import { keptError } from './run-failure';
 
 /** One tool call of a run, as the page reads it. Times are epoch milliseconds. */
 export type StepFacts = {
@@ -268,7 +269,7 @@ export function classifyFailure(input: {
   }
   const step = lastFailedStep(input.steps);
   const text = [step?.error, input.lastError].filter(Boolean).join('\n');
-  const raw = text === '' ? null : text.slice(0, 500);
+  const raw = text === '' ? null : keptError(text);
   const doing = step
     ? `The agent ran ${step.summary.startsWith('$ ') ? `\`${step.summary.slice(2)}\`` : step.summary} and it failed.`
     : 'The run ended with an error.';

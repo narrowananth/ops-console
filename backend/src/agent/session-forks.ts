@@ -77,11 +77,14 @@ export class SessionForks {
       source.kind === SessionKind.Repo
         ? { kind: SessionKind.Repo, repo_id: source.repoId, branch: source.branch, ...common }
         : { kind: SessionKind.Anonymous, ...common },
+      // A fork of a Session on a pull request's code works on that code too, also when a side chat of it is forked.
+      this.kinds.owner(source).prNumber ?? undefined,
     );
     try {
       this.sessions.write(created.id, {
         sdkSessionId: forked,
         accountId: source.accountId,
+        interactionMode: source.interactionMode,
         title: `${source.title} (fork)`,
       });
       await this.checkpoints.copy(source, created.id, kept);

@@ -38,6 +38,17 @@ describe('log groups', () => {
     expect(groups[1]?.query).toBe('env:prod service:orders-api');
   });
 
+  it("escapes the query syntax in a Route's path", () => {
+    const logs = [
+      log(0, 'boom', http('GET', '/files/a b) OR service:*')),
+      log(1, 'bang', http('GET', '/draft-orders/1042/lines:batch')),
+    ];
+    expect(groupLogs(logs, 'service:apis').map((group) => group.query)).toEqual([
+      'service:apis @http.method:GET @http.url_details.path:/files/a\\ b\\)\\ OR\\ service\\:\\*',
+      'service:apis @http.method:GET @http.url_details.path:/draft-orders/*/lines\\:batch',
+    ]);
+  });
+
   it('splits a Route by HTTP status code, read as a number or a string', () => {
     const coded = (code: unknown) => ({ http: { method: 'GET', url_details: { path: '/me' }, status_code: code } });
     const logs = [log(0, 'denied', coded(401)), log(1, 'denied', coded('401')), log(2, 'denied', coded(500))];

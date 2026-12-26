@@ -1,5 +1,5 @@
 import { execFileSync } from 'node:child_process';
-import { mkdir, rename, rm, writeFile } from 'node:fs/promises';
+import { mkdir, readFile, rename, rm, writeFile } from 'node:fs/promises';
 import { homedir } from 'node:os';
 import path from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
@@ -328,5 +328,26 @@ describe('project scope MCP servers', () => {
     await daemon.app.get(McpServersService).settled();
     const after = JSON.parse((await import('node:fs')).readFileSync(path.join(repo.path, '.mcp.json'), 'utf8'));
     expect(after.mcpServers.docs).toBeUndefined();
+  });
+
+  it('writes a project server’s headers into the Repo .mcp.json, beside the servers it holds', async () => {
+    const { daemon } = await start();
+    const dir = await makeRepo('header-mcp');
+    const docs = { type: 'stdio', command: 'node', args: ['docs.js'], env: {} };
+    await writeFile(path.join(dir, '.mcp.json'), JSON.stringify({ mcpServers: { docs } }));
+    const repo = (await api(daemon).post('/repos', { path: dir })).body.data;
+    const created = await api(daemon).post('/mcp-servers', {
+      name: 'api',
+      transport: 'http',
+      target: 'https://mcp.example.com/mcp',
+      scope: 'project',
+      repo_id: repo.id,
+      headers: { 'X-Api-Key': 'key-value-123' },
+    });
+    expect(created.status).toBe(201);
+    expect(JSON.parse(await readFile(path.join(repo.path, '.mcp.json'), 'utf8')).mcpServers).toEqual({
+      docs,
+      api: { type: 'http', url: 'https://mcp.example.com/mcp', headers: { 'X-Api-Key': 'key-value-123' } },
+    });
   });
 });

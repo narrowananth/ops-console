@@ -1,2 +1,5 @@
 #!/bin/sh
 echo "$@" >> "$FAKE_OPEN_RECORD"
+# A real one becomes the browser, which writes to the terminal it was started from.
+echo 'Gtk-Message: Not loading module "atk-bridge"' >&2
+exit "${FAKE_OPEN_EXIT:-0}"

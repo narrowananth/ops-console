@@ -1,12 +1,23 @@
 import { existsSync, readFileSync } from 'node:fs';
 import { readdir } from 'node:fs/promises';
 import path from 'node:path';
-import { Model, type WsEvent } from '@ops-console/shared';
+import { Agent, Model, type WsEvent } from '@ops-console/shared';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { AccountsService } from '../src/accounts/accounts.service';
-import { type AgentDaemon, api, converse, gate, listen, signIn, startAgentDaemon, until } from './agent-fixtures';
+import {
+  type AgentDaemon,
+  api,
+  converse,
+  gate,
+  listen,
+  signIn,
+  startAgentDaemon,
+  startWithGeminiAccount,
+  until,
+} from './agent-fixtures';
+import type { Step } from './fakes/agent-sdk';
 
-const running: AgentDaemon[] = [];
+const running: { stop: () => Promise<void> }[] = [];
 afterEach(async () => {
   vi.useRealTimers();
   for (const daemon of running.splice(0)) await daemon.stop();
@@ -1089,6 +1100,118 @@ describe('a run whose account cannot sign in', () => {
     });
     expect(daemon.sdk.calls).toHaveLength(1);
     close();
+  });
+});
+
+describe('an account on a Custom endpoint', () => {
+  /** A Claude account that sends to the operator's own API. */
+  async function addOnEndpoint(daemon: AgentDaemon): Promise<{ id: string; configDir: string }> {
+    const gateway = await addSignedIn(daemon, 'gateway');
+    const put = await api(daemon).put(`/agent-accounts/${gateway.id}/endpoint`, {
+      base_url: 'https://llm.example.com',
+      auth: 'bearer',
+      api_key: 'sk-dummy',
+    });
+    expect(put.status).toBe(200);
+    return gateway;
+  }
+  const activeId = async (daemon: AgentDaemon) => (await accounts(daemon)).meta.active_account_id;
+  const primaryId = (daemon: AgentDaemon) => path.basename(daemon.home);
+  const LIMIT: Step[] = [
+    { rateLimit: { status: 'rejected', five_hour: { pct: 100, resetsInHours: 1 } } },
+    { rejected: true },
+  ];
+
+  it.each<{ stopped: string; steps: Step[]; activeAfter: boolean }>([
+    { stopped: 'a limit', steps: LIMIT, activeAfter: true },
+    { stopped: 'a refused sign-in', steps: [{ signInExpired: true }], activeAfter: false },
+  ])('takes no run that $stopped stopped on another account', async ({ steps, activeAfter }) => {
+    const daemon = await start();
+    await addOnEndpoint(daemon);
+    await api(daemon).post(`/agent-accounts/${primaryId(daemon)}/activate`);
+
+    daemon.sdk.script(...steps);
+    const session = await converse(daemon, daemon.createSession(), 'go');
+
+    expect(session.state).toBe('failed');
+    expect(daemon.sdk.calls.map((call) => call.configDir)).toEqual([daemon.home]);
+    expect(await activeId(daemon)).toBe(activeAfter ? primaryId(daemon) : null);
+  });
+
+  it('is no Smart pick, whatever usage it had before', async () => {
+    const daemon = await start();
+    const gateway = await addSignedIn(daemon, 'gateway');
+    await pollUsage(daemon, [
+      [daemon.home, 60, 60],
+      [gateway.configDir, 5, 5],
+    ]);
+    expect((await accounts(daemon)).meta.smart_pick).toMatchObject({ account_id: gateway.id });
+    await api(daemon).post(`/agent-accounts/${primaryId(daemon)}/activate`);
+    await api(daemon).put(`/agent-accounts/${gateway.id}/endpoint`, { base_url: 'https://llm.example.com' });
+
+    const list = await accounts(daemon);
+    expect(list.meta.smart_pick).toMatchObject({ account_id: primaryId(daemon) });
+    expect(list.data.find((one) => one.id === gateway.id)?.smart_note).toBe('Custom endpoint, skipped');
+    daemon.sdk.script(...LIMIT);
+    expect((await converse(daemon, daemon.createSession(), 'go')).state).toBe('failed');
+    expect(daemon.sdk.calls).toHaveLength(1);
+  });
+
+  it.each<{ ended: string; steps: Step[] }>([
+    { ended: 'its endpoint answers with a limit', steps: LIMIT },
+    { ended: 'its endpoint refuses the key', steps: [{ signInExpired: true }] },
+  ])('keeps its run and stays active when $ended', async ({ steps }) => {
+    const { daemon, stop } = await startWithGeminiAccount();
+    running.push({ stop });
+    const gateway = await addOnEndpoint(daemon);
+    await api(daemon).post(`/agent-accounts/${gateway.id}/activate`);
+
+    const id = daemon.createSession();
+    for (let i = 0; i < 2; i++) {
+      daemon.sdk.script(...steps);
+      const session = await converse(daemon, id, 'go');
+      expect(session).toMatchObject({ state: 'failed', agent: Agent.Claude, account_id: gateway.id });
+      expect(session.resume ?? null).toBeNull();
+    }
+    expect(daemon.sdk.calls).toHaveLength(2);
+    expect(await activeId(daemon)).toBe(gateway.id);
+  });
+
+  it('stays active when the limit of a run on another account moves that run', async () => {
+    const daemon = await start();
+    const spare = await addSignedIn(daemon, 'spare');
+    const gateway = await addOnEndpoint(daemon);
+    await api(daemon).post(`/agent-accounts/${primaryId(daemon)}/activate`);
+    const used = gate();
+    daemon.sdk.script({ wait: used.promise }, ...LIMIT);
+    const id = daemon.createSession();
+    await api(daemon).post(`/sessions/${id}/messages`, { text: 'go' });
+    await until(
+      () => daemon.sdk.calls.length,
+      (calls) => calls === 1,
+    );
+    await api(daemon).post(`/agent-accounts/${gateway.id}/activate`);
+    used.open();
+
+    await until(
+      async () => (await api(daemon).get(`/sessions/${id}`)).body.data,
+      (session) => session.state === 'idle',
+      'the run to end',
+    );
+    expect(daemon.sdk.calls.map((call) => call.configDir)).toEqual([daemon.home, spare.configDir]);
+    expect(await activeId(daemon)).toBe(gateway.id);
+  });
+
+  it('runs a Session of an agent with no other account, which stays on that agent', async () => {
+    const { daemon, gemini, stop } = await startWithGeminiAccount();
+    running.push({ stop });
+    const gateway = await addOnEndpoint(daemon);
+    await api(daemon).post(`/agent-accounts/${primaryId(daemon)}/logout`);
+    await api(daemon).post(`/agent-accounts/${gemini}/activate`);
+
+    const session = await converse(daemon, daemon.createSession({ model: Model.Sonnet }), 'go');
+    expect(session).toMatchObject({ state: 'idle', agent: Agent.Claude, account_id: gateway.id });
+    expect(await activeId(daemon)).toBe(gemini);
   });
 });
 

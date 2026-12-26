@@ -4,10 +4,6 @@ import { eq } from 'drizzle-orm';
 import { WsHub } from '../common/ws-hub';
 import { drafts, sessions } from '../db/schema';
 import { STORE, type Store } from '../db/store';
-import { maskJsonText } from '../secrets/secret-values';
-
-/** A draft with a stored secret in it stays in the window that wrote it: another would show it masked, then save that. */
-const holdsSecret = (json: string | null) => json !== null && maskJsonText(json) !== json;
 
 @Injectable()
 export class DraftsService {
@@ -22,7 +18,6 @@ export class DraftsService {
       .select()
       .from(drafts)
       .all()
-      .filter((row) => !holdsSecret(row.value))
       .map((row) => ({
         key: row.key,
         value: row.value === null ? null : (JSON.parse(row.value) as unknown),
@@ -31,10 +26,7 @@ export class DraftsService {
   }
 
   /** Keeps the draft and tells the other windows; false when a newer change is kept or its Session is gone. */
-  save({ key, value: written, changed_at }: Draft): boolean {
-    // One with a stored secret is kept as cleared: the secret stays out of the database, and other windows drop the
-    // copy they had.
-    const value = holdsSecret(JSON.stringify(written ?? null)) ? null : written;
+  save({ key, value, changed_at }: Draft): boolean {
     const sessionId = sessionOfDraft(key);
     const { db } = this.store;
     if (sessionId !== null && !db.select({ id: sessions.id }).from(sessions).where(eq(sessions.id, sessionId)).get())

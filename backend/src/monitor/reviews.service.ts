@@ -31,8 +31,8 @@ export class ReviewsService {
     @Inject(FixesService) private readonly fixes: FixesService,
     @Inject(MessageInterceptors) interceptors: MessageInterceptors,
   ) {
-    interceptors.register((session, text) =>
-      this.confirmFromSession(session, text) ? { message_id: crypto.randomUUID() } : null,
+    interceptors.register((session, text, queuedAt) =>
+      this.confirmFromSession(session, text, queuedAt) ? { message_id: crypto.randomUUID() } : null,
     );
   }
 
@@ -105,13 +105,16 @@ export class ReviewsService {
     return report;
   }
 
-  /** Behavior 20: `go` and its kin, sent in a `verified` Alert's Session, confirm it as the Report recommends. */
-  private confirmFromSession(session: SessionRow, text: string): boolean {
+  /**
+   * Behavior 20: `go` and its kin, sent in a `verified` Alert's Session, confirm it as the Report recommends. One queued
+   * before that Report was ready was not an answer to it.
+   */
+  private confirmFromSession(session: SessionRow, text: string, queuedAt: string | null): boolean {
     if (session.alertId === null || !CONFIRM_WORDS.includes(text.trim().toLowerCase())) return false;
     const alert = this.store.db.select().from(alerts).where(eq(alerts.id, session.alertId)).get();
     if (alert?.status !== AlertStatus.Verified) return false;
-    const kind = this.latestReady(alert.id).kind;
-    if (kind === null) return false;
+    const { kind, finishedAt } = this.latestReady(alert.id);
+    if (kind === null || (queuedAt !== null && finishedAt !== null && queuedAt < finishedAt)) return false;
     try {
       this.review(alert.id, { decision: ReviewDecision.Confirmed, kind });
     } catch (error) {

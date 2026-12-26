@@ -49,8 +49,7 @@ export function taskNotificationOf(
 }
 
 /** The last `TOOL_OUTPUT_LIMIT` characters of `text`, where a command's latest lines and its errors are. */
-export const outputTail = (text: string) =>
-  text.length <= TOOL_OUTPUT_LIMIT ? text : text.slice(text.length - TOOL_OUTPUT_LIMIT);
+export const outputTail = (text: string) => text.slice(-TOOL_OUTPUT_LIMIT);
 
 const AGENT_STATES: Record<string, WorkflowPart['agents'][number]['state']> = {
   queued: 'queued',
@@ -166,7 +165,8 @@ export async function withBackgroundOutput(
           if (part.kind !== 'background') return part;
           const file = await fileOf(part.task_id);
           const read = file === null ? null : await readFrom(file, 0);
-          return read === null ? part : { ...part, output: outputTail(read.text) };
+          if (read === null) return part;
+          return { ...part, output: outputTail(read.text) };
         }),
       );
       return { ...message, parts };
@@ -177,7 +177,12 @@ export async function withBackgroundOutput(
 /** What the tracker needs of a run: its parts, and a way to say one changed. */
 type TaskRun = { parts: Part[] };
 
-type Tail = { file: string; offset: number; timer: NodeJS.Timeout | null; reading: Promise<void> };
+type Tail = {
+  file: string;
+  offset: number;
+  timer: NodeJS.Timeout | null;
+  reading: Promise<void>;
+};
 
 /**
  * The live side of Claude Code's background work in a run: a shell the agent left running shows what it prints as it

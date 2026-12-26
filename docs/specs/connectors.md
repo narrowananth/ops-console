@@ -74,7 +74,7 @@ and only their shared lifecycle is here.
 19. A server another connected Connector rides stays, with its sign-in. A purge that fails answers `upstream_failed`;
     the Connector reads `off` with its settings kept.
 20. The pane offers Delete… whenever there is something to delete: not off, a sign-in waits, a secret is held, the
-    server is listed as removed, or `customized` (config differs from defaults, read before masking). The row offers
+    server is listed as removed, or `customized` (config differs from defaults). The row offers
     Delete… beside its action when the Connector is off, failed or needs auth, never when connected; it opens the pane
     with the confirm showing.
 
@@ -83,7 +83,9 @@ and only their shared lifecycle is here.
 21. An http or sse server signed in with OAuth, with no pinned client and not refused, gets the Daemon sign-in: the
     console registers its own client with the server, the browser sign-in opens, and the tokens go to the Keychain. The
     console then registers the Hosted bridge in its place in every Claude account and the Claude Code home, so every
-    account and CLIProxy use the one sign-in. The row still shows the hosted server's transport and URL.
+    account and CLIProxy use the one sign-in. The row still shows the hosted server's transport and URL. Only the
+    operator writes a Secret reference: a registration, token or refresh answer that holds one is refused, and what was
+    stored before it stays.
 22. A server that turns the console's client away is kept refused in the `hosted_sign_ins` setting until the operator
     removes it, and the same Connect goes on with Claude Code's sign-in. New Relic and Vercel are refused by name; Slack
     pins its client and never tries.
@@ -113,7 +115,7 @@ and only their shared lifecycle is here.
     `github` and `atlassian` (`backend/src/agent/mcp-scope.ts`). A Trigger skill cannot add more.
 30. A call to Figma, Notion, Shortcut, Render, Terraform, Vercel, Cloudflare, Stripe, Jenkins, AWS, Azure DevOps,
     Outlook or Teams writes an Action Log row before it runs with the tool and its main inputs, capped at 120
-    characters and redacted. The same vendor's server under another name (a claude.ai connector, a plugin, a hand-added
+    characters. The same vendor's server under another name (a claude.ai connector, a plugin, a hand-added
     name, in any case) is logged the same way (`backend/src/agent/tool-classes.ts`). Per-server rules are in the
     Connectors section below.
 31. A service that refuses a call sends its own message to the agent as a tool error. The Connector's status does not
@@ -204,7 +206,8 @@ and only their shared lifecycle is here.
     Keychain as `RENDER_AUTH` or `TERRAFORM_AUTH`, `Bearer <key>`, and the server registers as `npx -y mcp-remote
     <hosted url> --header Authorization:${…}`, so the key reaches only that process. Reconnect with the field empty
     keeps the held key; Connect with none held, or while off, is `validation_failed`. Terraform reaches HCP Terraform
-    (US) only.
+    (US) only. A key, a Jenkins API token or an Azure DevOps token may be a Secret reference: the Keychain keeps the
+    reference, also through a Reconnect, and the launcher reads the secret when the server starts.
 
 #### Jenkins
 

@@ -8,6 +8,7 @@ import {
   type GitActionRequest,
   type GitActionResult,
   gitActionSteps,
+  plainToApprove,
   quickGitAction,
   type Repo,
   type Session,
@@ -16,6 +17,7 @@ import {
 } from '@ops-console/shared';
 import { type ReactNode, useEffect, useRef, useState } from 'react';
 import { z } from 'zod';
+import { dropWhileAsking } from '../appearance/theme-css';
 import { Button, Spinner } from '../components/ui/button';
 import { ConfirmDialog } from '../components/ui/confirm-dialog';
 import { Elapsed } from '../components/ui/elapsed';
@@ -481,7 +483,7 @@ function ProgressCard({
 
 /**
  * Shows the `pre-push` hook a push would run, with its files' text, and approves that exact text for the Repo. A hook
- * that changes after this asks again.
+ * that changes after this asks again; a script the hook starts does not.
  */
 export function PushHookDialog({
   sessionId,
@@ -505,6 +507,7 @@ export function PushHookDialog({
   useEffect(() => {
     const box = dialog.current;
     if (!box || box.open) return;
+    dropWhileAsking();
     box.showModal();
     return () => box.close();
   }, []);
@@ -517,6 +520,7 @@ export function PushHookDialog({
     // biome-ignore lint/a11y/useKeyWithClickEvents: Escape closes a modal dialog natively; the click is the backdrop
     <dialog
       ref={dialog}
+      data-asking
       aria-labelledby="push-hook-title"
       onCancel={(event) => {
         event.preventDefault();
@@ -533,7 +537,8 @@ export function PushHookDialog({
         </h2>
         <p className="m-0 text-sm text-neutral-700">
           This push runs the Repo's own pre-push hook on this machine, as you. Read it first. The approval holds for
-          this exact text: once the hook changes, the console asks again.
+          this exact text: once the hook changes, the console asks again. Scripts and programs the hook starts are not
+          part of the approval: they run as they are at each push, and the console does not ask when they change.
         </p>
         {hooks.isPending && (
           <p className="m-0 flex items-center gap-2 text-xs text-neutral-700">
@@ -550,7 +555,7 @@ export function PushHookDialog({
           <div key={file.path} className="flex flex-col gap-1">
             <span className="font-mono text-xs font-semibold">{file.path}</span>
             <pre className="m-0 max-h-60 overflow-auto rounded-lg border border-line bg-surface/50 px-3 py-2 font-mono text-[11px] leading-4 whitespace-pre-wrap">
-              {file.text}
+              {plainToApprove(file.text)}
             </pre>
           </div>
         ))}

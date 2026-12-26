@@ -5,8 +5,16 @@
       "Bash(pnpm test*)",
       "Bash(pnpm lint*)",
       "Bash(pnpm typecheck*)",
-      "Bash(pnpm --filter * check*)",
-      "Bash(pnpm --filter * test*)",
+      "Bash(pnpm --filter @ops-console/backend test)",
+      "Bash(pnpm --filter @ops-console/backend typecheck)",
+      "Bash(pnpm --filter @ops-console/frontend test)",
+      "Bash(pnpm --filter @ops-console/frontend typecheck)",
+      "Bash(pnpm --filter @ops-console/cli test)",
+      "Bash(pnpm --filter @ops-console/cli typecheck)",
+      "Bash(pnpm --filter @ops-console/desktop test)",
+      "Bash(pnpm --filter @ops-console/desktop typecheck)",
+      "Bash(pnpm --filter @ops-console/shared test)",
+      "Bash(pnpm --filter @ops-console/shared typecheck)",
       "Bash(docker compose ps*)",
       "Bash(docker compose logs*)",
       "Bash(gh pr view*)",
@@ -26,7 +34,12 @@
       "Bash(gh pr merge*)",
       "Bash(git push --force*)",
       "Bash(git push -f*)",
-      "Read(~/.ops-console/secrets/**)"
+      "Read(~/Library/Application Support/ops-console/runtime.json)",
+      "Read(./**/.env)",
+      "Read(./**/.env.*)",
+      "Read(./**/*.pem)",
+      "Read(./**/*.key)",
+      "Read(./**/credentials*)"
     ]
   }
 }

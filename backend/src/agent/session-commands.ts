@@ -4,6 +4,7 @@ import {
   agentOf,
   ErrorCode,
   harnessOf,
+  InteractionMode,
   isClearCommand,
   isCompactCommand,
   MAX_GOAL_OBJECTIVE,
@@ -23,6 +24,8 @@ const NO_GOALS = "This Session's agent has no goals: /goal works with Claude Cod
 const NO_COMPACT = "This Session's agent cannot compact its conversation.";
 const CLAUDE_KEEPS_GOAL =
   'Claude Code cannot pause or resume a goal: Stop ends the turn and keeps the goal for your next message, and /goal clear removes it.';
+const GOAL_LEAVES_PLAN =
+  'This Session is in plan mode, and Codex works toward a goal outside plan mode. Leave plan mode, then send /goal again.';
 
 /**
  * The console's conversation commands (docs/specs/composer-and-conversation.md), t3code's: `/goal`, `/compact` and `/clear`.
@@ -56,6 +59,13 @@ export class SessionCommands {
     if (supports.goals === 'none') throw refuse(NO_GOALS);
     if (supports.goals === 'native' && (goal.type === 'pause' || goal.type === 'resume'))
       throw refuse(CLAUDE_KEEPS_GOAL);
+    // Codex starts a goal's turns itself, and the goal names no plan mode for them.
+    if (
+      supports.goals === 'controls' &&
+      session.interactionMode === InteractionMode.Plan &&
+      (goal.type === 'set' || goal.type === 'resume')
+    )
+      throw refuse(GOAL_LEAVES_PLAN);
     if (supports.goals === 'controls' && goal.type === 'set' && goal.objective.length > MAX_GOAL_OBJECTIVE) {
       throw refuse(
         `The goal is ${goal.objective.length} characters; Codex takes at most ${MAX_GOAL_OBJECTIVE}. Shorten it and send /goal again. The current goal was not changed.`,
@@ -64,7 +74,7 @@ export class SessionCommands {
   }
 
   /** Runs the command with no run going; null for a message the agent takes as it is. */
-  async run(session: SessionRow, text: string): Promise<Intercepted | null> {
+  async run(session: SessionRow, text: string, typed?: string): Promise<Intercepted | null> {
     const handled = { message_id: crypto.randomUUID() };
     if (isClearCommand(text)) {
       await this.runtime.clear(session.id);
@@ -76,10 +86,11 @@ export class SessionCommands {
     this.check(session, text);
     // Claude Code runs both as prompts of its own.
     if (this.supports(session).goals !== 'controls') return null;
-    if (compact) return this.runtime.send(session.id, text, undefined, { nativeCommand: { kind: 'compact' } });
+    if (compact) return this.runtime.send(session.id, text, undefined, { typed, nativeCommand: { kind: 'compact' } });
     if (goal === null) return null;
     if (goal.type === 'set' || goal.type === 'resume') {
       return this.runtime.send(session.id, text, undefined, {
+        typed,
         nativeCommand: { kind: 'goal', objective: goal.type === 'set' ? goal.objective : null },
       });
     }

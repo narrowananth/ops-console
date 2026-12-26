@@ -9,7 +9,6 @@ import {
   type WsEvent,
 } from '@ops-console/shared';
 import { and, eq, inArray } from 'drizzle-orm';
-import { redact } from '../action-log/redact';
 import {
   DelegatedState,
   type DelegatedStatus,
@@ -34,8 +33,8 @@ export const allowsNoMore = (target: AccessMode, sender: AccessMode): boolean =>
   ACCESS_ORDER.indexOf(target) <= ACCESS_ORDER.indexOf(sender);
 
 /**
- * The reply a run ended with: its text after the last tool call, or its last text when it ended on a tool call. Masked
- * and cut to `RESULT_LIMIT`.
+ * The reply a run ended with: its text after the last tool call, or its last text when it ended on a tool call. Cut to
+ * `RESULT_LIMIT`.
  */
 export function resultOf(parts: Part[]): string | null {
   let after = parts.length;
@@ -50,10 +49,7 @@ export function resultOf(parts: Part[]): string | null {
   const last = [...parts].reverse().find((part): part is Extract<Part, { kind: 'text' }> => part.kind === 'text');
   const text = tail || last?.text.trim() || '';
   if (text === '') return null;
-  const masked = redact(text);
-  return masked.length > RESULT_LIMIT
-    ? `${masked.slice(0, RESULT_LIMIT)}\n[cut: the rest is on the Session's page]`
-    : masked;
+  return text.length > RESULT_LIMIT ? `${text.slice(0, RESULT_LIMIT)}\n[cut: the rest is on the Session's page]` : text;
 }
 
 /** The Agent question as the starting Session's agent reads it in a message. */
@@ -193,8 +189,7 @@ export class SessionDelegationService implements SessionDelegation, OnModuleDest
   /** A Spawned Session's run ended: its result is kept, and reaches the starting Session unless a wait takes it. */
   private ended(child: SessionRow, run: Run): void {
     if (child.spawnedBySessionId === null) return;
-    const result =
-      resultOf(run.parts) ?? (run.failure ? `The run failed: ${redact(run.failure)}` : 'It ended with no reply.');
+    const result = resultOf(run.parts) ?? (run.failure ? `The run failed: ${run.failure}` : 'It ended with no reply.');
     const at = new Date().toISOString();
     this.sessions.write(child.id, { spawnResult: result, spawnResultAt: at, spawnDeliveredAt: null });
     const parentId = child.spawnedBySessionId;

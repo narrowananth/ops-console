@@ -26,7 +26,10 @@ const serverConfigSchema = z.discriminatedUnion('transport', [
 ]);
 export type McpServerConfig = z.infer<typeof serverConfigSchema>;
 
-/** What `claude mcp add` takes. Secrets never go on its command line: Claude Code would keep them in its config. */
+/**
+ * What `claude mcp add` takes. No secret goes on its command line, where `ps` shows it to every user of the machine:
+ * `mcpAdd` leaves the headers out, and the caller writes them with `writeHeaders`.
+ */
 export type McpServerToAdd = (
   | { name: string; transport: 'stdio'; command: string; args: string[] }
   | {
@@ -138,7 +141,6 @@ export class ClaudeCli {
         : [
             '--transport',
             server.transport,
-            ...Object.entries(server.headers).flatMap(([key, value]) => ['--header', `${key}: ${value}`]),
             ...(server.oauth
               ? ['--client-id', server.oauth.client_id, '--callback-port', String(server.oauth.callback_port)]
               : []),

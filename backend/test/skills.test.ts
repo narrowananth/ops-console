@@ -1,9 +1,9 @@
 import { existsSync } from 'node:fs';
-import { readFile, writeFile } from 'node:fs/promises';
+import { readFile, rm, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { AccessMode, PrAction, SKILL_LIMITS } from '@ops-console/shared';
 import { eq } from 'drizzle-orm';
-import { afterEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, describe, expect, it } from 'vitest';
 import { AgentRuntime } from '../src/agent/runtime';
 import { sessions } from '../src/db/schema';
 import { STORE, type Store } from '../src/db/store';
@@ -208,24 +208,16 @@ describe('Skills in a run', () => {
 
   it('fails the run with the reason when the Skills cannot be handed over, and never runs without them (Behavior 15)', async () => {
     const { daemon } = await start();
-    // A file where the temp folder should be makes the run's folder impossible to make.
-    const blocker = path.join(daemon.dataDir, 'not-a-folder');
-    await writeFile(blocker, 'in the way');
-    // The temp folder is TMPDIR on macOS and Linux, and TEMP or TMP on Windows.
-    vi.stubEnv('TMPDIR', blocker);
-    vi.stubEnv('TEMP', blocker);
-    vi.stubEnv('TMP', blocker);
-    try {
-      const session = daemon.createSession();
-      const summary = await daemon.app.get(AgentRuntime).runFor(session, 'go', null, {
-        skills: [{ id: 'x', name: 'needed', description: 'd', instructions: 'i' }],
-      }).finished;
-      expect(summary).toMatchObject({ ok: false });
-      expect(summary.failure).toMatch(/^could not hand the Skills to the run: /);
-      expect(daemon.sdk.ran).toEqual([]);
-    } finally {
-      vi.unstubAllEnvs();
-    }
+    // A file where the runs' Skill folders go makes the run's folder impossible to make.
+    await rm(path.join(daemon.dataDir, 'skill-runs'), { recursive: true, force: true });
+    await writeFile(path.join(daemon.dataDir, 'skill-runs'), 'in the way');
+    const session = daemon.createSession();
+    const summary = await daemon.app.get(AgentRuntime).runFor(session, 'go', null, {
+      skills: [{ id: 'x', name: 'needed', description: 'd', instructions: 'i' }],
+    }).finished;
+    expect(summary).toMatchObject({ ok: false });
+    expect(summary.failure).toMatch(/^could not hand the Skills to the run: /);
+    expect(daemon.sdk.ran).toEqual([]);
   });
 
   it('removes the folder of a run the operator stops (Behavior 16)', async () => {

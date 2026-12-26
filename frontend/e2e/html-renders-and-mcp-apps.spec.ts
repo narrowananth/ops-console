@@ -1,5 +1,5 @@
 import { readFileSync } from 'node:fs';
-import { injectHtmlRenderBootstrap } from '@ops-console/shared';
+import { AGENT_PAGE_PATH, injectHtmlRenderBootstrap } from '@ops-console/shared';
 import { expect, type Page, test } from '@playwright/test';
 import { fakeSession } from './fixtures';
 import { DAEMON_FILE } from './global-setup';
@@ -8,7 +8,7 @@ const daemon: { url: string; token: string } = JSON.parse(readFileSync(DAEMON_FI
 const T0 = '2026-12-21T10:00:00.000Z';
 
 const PAGE = injectHtmlRenderBootstrap(
-  '<!doctype html><html><head><title>Chart</title></head><body><h1 id="title">Weekly chart</h1><div style="height:300px"></div></body></html>',
+  '<!doctype html><html><head><title>Chart</title></head><body><h1 id="title">Weekly chart</h1><a href="/pricing">Pricing</a><div style="height:300px"></div></body></html>',
 );
 
 /**
@@ -37,7 +37,7 @@ addEventListener("message", function (event) {
 function show(m) { document.getElementById("answer").textContent = m.error ? "error " + m.error.message : "ok " + JSON.stringify(m.result); }
 document.getElementById("save").onclick = function () { ask("tools/call", { name: "save", arguments: { card: 7 } }).then(show); };
 document.getElementById("show").onclick = function () { ask("tools/call", { name: "show", arguments: {} }).then(show); };
-document.getElementById("send").onclick = function () { ask("ui/message", { role: "user", content: [{ type: "text", text: "Card 7 is done" }] }).then(show); };
+document.getElementById("send").onclick = function () { ask("ui/message", { role: "user", content: [{ type: "text", text: this.dataset.text || "Card 7 is done" }] }).then(show); };
 document.getElementById("leave").onclick = function () { location.href = "data:text/html,<p>elsewhere</p>"; };
 document.getElementById("full").onclick = function () { ask("ui/request-display-mode", { mode: "fullscreen" }).then(show); };
 ask("ui/initialize", { appCapabilities: { availableDisplayModes: ["inline", "fullscreen"] } }).then(function (m) {
@@ -49,7 +49,11 @@ ask("ui/initialize", { appCapabilities: { availableDisplayModes: ["inline", "ful
 
 type Seen = { calls: { name: string; arguments: unknown }[]; queued: string[] };
 
-async function openSession(page: Page, parts: object[], opts: { renderMissing?: boolean } = {}): Promise<Seen> {
+async function openSession(
+  page: Page,
+  parts: object[],
+  opts: { renderMissing?: boolean; html?: string } = {},
+): Promise<Seen> {
   const seen: Seen = { calls: [], queued: [] };
   await page.route('**/api/repos', (route) =>
     route.fulfill({
@@ -99,7 +103,7 @@ async function openSession(page: Page, parts: object[], opts: { renderMissing?: 
         }),
   );
   await page.route('**/api/sessions/s1/html-renders/r-1/document', (route) =>
-    route.fulfill({ contentType: 'text/html', body: PAGE }),
+    route.fulfill({ contentType: 'text/html', body: opts.html ?? PAGE }),
   );
   await page.route('**/api/sessions/s1/mcp-apps', (route) =>
     route.fulfill({
@@ -171,6 +175,17 @@ test('a published page draws in a sandboxed frame where its call sits, and opens
   await expect(dialog).toHaveCount(0);
 });
 
+test('a published page that loads itself again draws again', async ({ page }) => {
+  await openSession(page, [{ kind: 'html_render', call_id: 'r-1', title: 'Weekly chart' }], {
+    html: `<!doctype html><button onclick="this.textContent = 'Used'">Fresh</button><a onclick="location.reload()">Reset</a>`,
+  });
+  const frame = page.frameLocator('iframe[title="Weekly chart"]');
+  await frame.getByRole('button', { name: 'Fresh' }).click();
+  await expect(frame.getByRole('button', { name: 'Used' })).toBeVisible();
+  await frame.getByText('Reset').click();
+  await expect(frame.getByRole('button', { name: 'Fresh' })).toBeVisible();
+});
+
 test('a call whose page never came shows nothing', async ({ page }) => {
   await openSession(
     page,
@@ -232,6 +247,38 @@ test('an app’s message to the Session asks first, then queues', async ({ page 
   expect(seen.queued).toEqual(['Card 7 is done']);
 });
 
+test('an app’s message that is a command or a confirm word says so before it is sent', async ({ page }) => {
+  const seen = await openSession(page, [{ kind: 'mcp_app', call_id: 'a-1', server: 'demo', tool: 'show' }]);
+  await expect(app(page).locator('#input')).toHaveText('{"board":7}');
+  const ask = page.getByRole('alertdialog', { name: 'Send this message from demo?' });
+  const send = async (text: string) => {
+    await app(page)
+      .locator('#send')
+      .evaluate((button, said) => {
+        button.dataset.text = said;
+      }, text);
+    await app(page).locator('#send').click();
+    await expect(ask).toContainText(text);
+  };
+  for (const [text, command] of [
+    [' /clear ', '/clear'],
+    ['/compact', '/compact'],
+    ['/goal ship the board', '/goal'],
+    ['/btw what changed?', '/btw'],
+  ] as const) {
+    await send(text);
+    await expect(ask).toContainText(`The console reads this as its command ${command}.`);
+    await ask.getByRole('button', { name: 'Deny' }).click();
+  }
+  await send('Do it');
+  await expect(ask).toContainText('In an Alert Session this confirms the Alert and starts its Fix.');
+  await ask.getByRole('button', { name: 'Deny' }).click();
+  await send('Do it once the board is saved');
+  await expect(ask).not.toContainText('In an Alert Session');
+  await ask.getByRole('button', { name: 'Deny' }).click();
+  expect(seen.queued).toEqual([]);
+});
+
 test('an app that leaves its page is stopped', async ({ page }) => {
   await openSession(page, [{ kind: 'mcp_app', call_id: 'a-1', server: 'demo', tool: 'show' }]);
   await expect(app(page).locator('#input')).toHaveText('{"board":7}');
@@ -256,4 +303,87 @@ test('a full-screen MCP App covers the whole window at Medium, the default displ
   const view = page.viewportSize();
   expect(Math.round(box?.width ?? 0)).toBe(view?.width);
   expect(Math.round(box?.height ?? 0)).toBe(view?.height);
+});
+
+test('a relative link in an agent’s page leads nowhere', async ({ page }) => {
+  await openSession(page, [{ kind: 'html_render', call_id: 'r-1', title: 'Weekly chart' }]);
+  const chart = page.frameLocator('iframe[title="Weekly chart"]');
+  await chart.getByRole('link', { name: 'Pricing' }).click();
+  await page.waitForTimeout(500);
+  await expect(chart.locator('#title')).toHaveText('Weekly chart');
+  await expect(page.getByRole('complementary', { name: 'Browser' })).toBeHidden();
+  expect(page.context().pages()).toHaveLength(1);
+});
+
+test('the page that frames an agent’s HTML writes none on the console’s own origin', async ({ page }) => {
+  // As a development server answers it: with no policy that sandboxes it.
+  await page.route('**/agent-page.html', async (route) => {
+    const { 'content-security-policy': _, ...headers } = (await route.fetch()).headers();
+    await route.fulfill({ response: await route.fetch(), headers });
+  });
+  await openSession(page, []);
+  const ran = await page.evaluate(async (path) => {
+    const written = async (sandbox: string | null) => {
+      const frame = document.createElement('iframe');
+      if (sandbox !== null) frame.setAttribute('sandbox', sandbox);
+      frame.src = path;
+      document.body.append(frame);
+      const said: string[] = [];
+      addEventListener('message', (event) => event.source === frame.contentWindow && said.push(event.data));
+      await new Promise((resolve) => frame.addEventListener('load', resolve, { once: true }));
+      frame.contentWindow?.postMessage('<script>parent.postMessage("ran on " + origin, "*")</script>', '*');
+      await new Promise((resolve) => setTimeout(resolve, 500));
+      return said.filter((one) => String(one).startsWith('ran'));
+    };
+    return { sandboxed: await written('allow-scripts'), plain: await written(null) };
+  }, AGENT_PAGE_PATH);
+  expect(ran).toEqual({ sandboxed: ['ran on null'], plain: [] });
+});
+
+test('the console page runs only the script it was built with, and an agent’s page, an app and a theme’s CSS still work', async ({
+  page,
+}) => {
+  const refused: string[] = [];
+  page.on('console', (message) => {
+    if (/Content Security Policy/i.test(message.text())) refused.push(message.text());
+  });
+  await page.addInitScript(() => {
+    const css = 'html { outline: 3px solid rgb(1, 2, 3); }';
+    const theme = { version: 1, name: 'Night shift', appearance: 'light', colors: { canvas: '#faf9f7' }, css };
+    localStorage.setItem('ops-console-custom-themes', JSON.stringify([theme]));
+    localStorage.setItem('ops-console-theme-picks', JSON.stringify({ light: 'night-shift', dark: 'night-shift' }));
+  });
+  await openSession(page, [
+    { kind: 'html_render', call_id: 'r-1', title: 'Weekly chart' },
+    { kind: 'mcp_app', call_id: 'a-1', server: 'demo', tool: 'show' },
+  ]);
+  await expect(page.frameLocator('iframe[title="Weekly chart"]').locator('#title')).toHaveText('Weekly chart');
+  await expect(app(page).locator('#result')).toHaveText('result [{"type":"text","text":"board 7"}]');
+  expect(await page.evaluate(() => getComputedStyle(document.documentElement).outlineColor)).toBe('rgb(1, 2, 3)');
+  expect(refused).toEqual([]);
+
+  await page.route('https://example.com/other.js', (route) =>
+    route.fulfill({ contentType: 'text/javascript', body: "ran.push('another host')" }),
+  );
+  const ran = await page.evaluate(async () => {
+    const seen: string[] = [];
+    Object.assign(window, { ran: seen });
+    const picture = document.createElement('div');
+    picture.innerHTML = `<img src="data:," onerror="ran.push('a handler')">`;
+    const inline = document.createElement('script');
+    inline.textContent = "ran.push('inline')";
+    const other = document.createElement('script');
+    other.src = 'https://example.com/other.js';
+    const settled = [picture.querySelector('img'), other].map(
+      (node) =>
+        new Promise((resolve) => {
+          node?.addEventListener('load', resolve);
+          node?.addEventListener('error', resolve);
+        }),
+    );
+    document.body.append(picture, inline, other);
+    await Promise.all(settled);
+    return seen;
+  });
+  expect(ran).toEqual([]);
 });

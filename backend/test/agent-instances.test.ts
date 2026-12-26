@@ -3,7 +3,7 @@ import { readFile, rm, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { AccessMode, Agent, Model } from '@ops-console/shared';
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { AccountsService } from '../src/accounts/accounts.service';
 import { type AgentDaemon, api, converse, signIn, startAgentDaemon, until } from './agent-fixtures';
 import { FakeKeychain } from './fakes/keychain';
@@ -14,22 +14,8 @@ const FAKE_CURSOR = path.join(path.dirname(fileURLToPath(import.meta.url)), 'fak
 const running: AgentDaemon[] = [];
 afterEach(async () => {
   for (const daemon of running.splice(0)) await daemon.stop();
+  vi.unstubAllEnvs();
 });
-
-/** The login Keychain's stand-in that reports each value it holds, as the real one does for the masking of secrets. */
-class WatchedKeychain extends FakeKeychain {
-  private readonly watchers = new Set<(key: string, value: string) => void>();
-
-  override async set(key: string, value: string): Promise<void> {
-    await super.set(key, value);
-    for (const watcher of this.watchers) watcher(key, value);
-  }
-
-  watchValues(listener: (key: string, value: string) => void): void {
-    this.watchers.add(listener);
-    for (const [key, value] of this.values) listener(key, value);
-  }
-}
 
 type Settings = {
   program: string | null;
@@ -65,6 +51,9 @@ async function cursorProgram(): Promise<string> {
 }
 
 async function startCursor() {
+  // A run copies the operator's Cursor settings from here, so never from the real folder.
+  vi.stubEnv('XDG_CONFIG_HOME', await tempDir());
+  vi.stubEnv('CURSOR_CONFIG_DIR', '');
   const daemon = await startAgentDaemon({
     cursor: { command: process.execPath, args: [FAKE_CURSOR] },
     signIns: { [Agent.Cursor]: { command: process.execPath, arg: FAKE_CURSOR } },
@@ -257,6 +246,7 @@ describe('the Environment reaches the processes the console starts for the accou
       value: 'http://proxy.example.com:3128',
       secret: false,
     });
+    await api(daemon).put(`/agent-accounts/${id}/variables/NO_PROXY`, { value: 'git.example.com', secret: false });
     await api(daemon).put(`/agent-accounts/${id}/variables/COMPANY_TOKEN`, { value: 'tok-run-1', secret: true });
     daemon.sdk.script({ text: 'Done.' });
     await converse(daemon, daemon.createSession({ access_mode: AccessMode.Full }), 'hi');
@@ -266,24 +256,24 @@ describe('the Environment reaches the processes the console starts for the accou
       HTTPS_PROXY: 'http://proxy.example.com:3128',
       COMPANY_TOKEN: 'tok-run-1',
       CLAUDE_CONFIG_DIR: daemon.home,
+      // The relay and CLIProxy are on this machine, so a run reaches them past the proxy.
+      NO_PROXY: 'localhost,127.0.0.1,::1,git.example.com',
+      no_proxy: 'localhost,127.0.0.1,::1,git.example.com',
     });
   });
 
-  it('masks a secret value the agent prints', async () => {
-    const daemon = await startAgentDaemon({ keychain: new WatchedKeychain() });
+  it('reaches this machine past a proxy that only the settings of Claude Code name', async () => {
+    const daemon = await startAgentDaemon();
     running.push(daemon);
-    const id = await claudeId(daemon);
-    await api(daemon).put(`/agent-accounts/${id}/variables/COMPANY_TOKEN`, {
-      value: 'tok-printed-secret-77',
-      secret: true,
-    });
-    daemon.sdk.script({ text: 'The token is tok-printed-secret-77.' });
-    const session = daemon.createSession({ access_mode: AccessMode.Full });
-    await converse(daemon, session, 'print it');
+    await writeFile(
+      path.join(daemon.home, 'settings.json'),
+      JSON.stringify({ env: { HTTPS_PROXY: 'http://proxy.example.com:3128' } }),
+    );
+    daemon.sdk.script({ text: 'Done.' });
+    await converse(daemon, daemon.createSession({ access_mode: AccessMode.Full }), 'hi');
 
-    const shown = JSON.stringify((await api(daemon).get(`/sessions/${session}/messages`)).body);
-    expect(shown).toContain('The token is [redacted]');
-    expect(shown).not.toContain('tok-printed-secret-77');
+    const exempt = 'localhost,127.0.0.1,::1';
+    expect(daemon.sdk.calls.at(-1)?.options.env).toMatchObject({ NO_PROXY: exempt, no_proxy: exempt });
   });
 
   it("runs Cursor's sign-in and runs from the account's Program with its Environment", async () => {

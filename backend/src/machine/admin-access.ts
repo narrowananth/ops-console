@@ -40,6 +40,8 @@ export type AdminHost = {
   windowsCli: string;
   /** Whether this process runs elevated (Windows). */
   elevated(): Promise<boolean>;
+  /** The folders only root writes where a system keeps `sudo`, looked at before PATH. */
+  systemBins: string[];
   /** How long a stored password's check holds; a minute unless a test says. */
   recheckMs: number;
 };
@@ -52,6 +54,8 @@ export function machineAdminHost(): AdminHost {
     nodePath: process.execPath,
     keychainService: process.env.OPS_CONSOLE_KEYCHAIN_SERVICE || undefined,
     recheckMs: RECHECK_MS,
+    // The second is NixOS's, which has no `/usr/bin/sudo`.
+    systemBins: ['/usr/bin', '/run/wrappers/bin'],
     windowsCli: path.win32.join(machinePaths('win32', os.homedir()).install, 'current', 'bin', 'ops-console.cmd'),
     elevated: async () =>
       (
@@ -65,18 +69,17 @@ export function machineAdminHost(): AdminHost {
 /** `value` as one word of a POSIX shell, whatever it holds. */
 const quoted = (value: string) => `'${value.replaceAll("'", `'\\''`)}'`;
 
-/** The system's `sudo`, never the console's own wrapper. */
-function realSudo(): string {
+/** The system's `sudo`: one in `systemBins`, else the first on PATH that is not the console's own wrapper. */
+function realSudo(systemBins: string[]): string {
   const wrapper = adminBin();
-  const searchPath = (process.env.PATH ?? '')
-    .split(path.delimiter)
+  const searchPath = [...systemBins, ...(process.env.PATH ?? '').split(path.delimiter)]
     .filter((entry) => entry !== '' && entry !== wrapper)
     .join(path.delimiter);
   return findOnPath('sudo', process.platform, { PATH: searchPath }) ?? '/usr/bin/sudo';
 }
 
 /** Whether sudo takes `password`: `sudo -S -k -v` with the password on stdin, never in an argument. */
-export function sudoAccepts(password: string, sudo: string = realSudo()): Promise<boolean> {
+export function sudoAccepts(password: string, sudo: string): Promise<boolean> {
   return new Promise((resolve) => {
     const child = spawn(sudo, ['-S', '-k', '-v', '-p', ''], {
       env: { ...process.env, LC_ALL: 'C' },
@@ -92,7 +95,7 @@ export function sudoAccepts(password: string, sudo: string = realSudo()): Promis
 }
 
 /** Whether sudo runs with no password at all, as a `NOPASSWD` rule or a passwordless account allows: `sudo -n true`. */
-export function sudoNeedsNoPassword(sudo: string = realSudo()): Promise<boolean> {
+function sudoNeedsNoPassword(sudo: string): Promise<boolean> {
   return new Promise((resolve) => {
     const child = spawn(sudo, ['-n', 'true'], {
       env: { ...process.env, LC_ALL: 'C' },
@@ -198,7 +201,8 @@ export class AdminAccessService implements OnModuleInit, OnModuleDestroy {
       return access('off');
     }
     const password = await this.keychain.get(ADMIN_PASSWORD_KEY);
-    const working = password === null ? await sudoNeedsNoPassword() : await sudoAccepts(password);
+    const sudo = realSudo(this.host.systemBins);
+    const working = password === null ? await sudoNeedsNoPassword(sudo) : await sudoAccepts(password, sudo);
     // With passwordless sudo the wrapper needs no password: its helper finds none and sudo never asks for one.
     await this.wrap(working);
     if (working) return access('on');
@@ -219,9 +223,9 @@ export class AdminAccessService implements OnModuleInit, OnModuleDestroy {
   }
 
   /**
-   * Turns it on or off and keeps the choice. Linux and macOS: off deletes the stored password; on with a password
-   * checks it with sudo and stores it. Windows: the installed command raises UAC, re-registers the task and restarts the
-   * daemon, unless `recordOnly` says the CLI did that already.
+   * Turns it on or off and keeps the choice. Linux and macOS: off deletes the stored password first, and it stays on
+   * when that fails; on with a password checks it with sudo and stores it. Windows: the installed command raises UAC,
+   * re-registers the task and restarts the daemon, unless `recordOnly` says the CLI did that already.
    */
   async turn(on: boolean, password: string | undefined, recordOnly = false): Promise<AdminAccess> {
     if (!this.sudo && !recordOnly) {
@@ -235,11 +239,11 @@ export class AdminAccessService implements OnModuleInit, OnModuleDestroy {
         );
       }
     }
+    if (this.sudo && !on) await this.keychain.delete(ADMIN_PASSWORD_KEY);
     this.settings.update({ [ADMIN_SETTING]: on ? 'on' : 'off' });
     this.current = null;
-    if (this.sudo && !on) await this.keychain.delete(ADMIN_PASSWORD_KEY);
     if (this.sudo && on && password !== undefined) {
-      if (!(await sudoAccepts(password))) {
+      if (!(await sudoAccepts(password, realSudo(this.host.systemBins)))) {
         throw new ApiError(409, ErrorCode.InvalidState, 'sudo did not accept that password');
       }
       await this.keychain.set(ADMIN_PASSWORD_KEY, password);
@@ -269,7 +273,7 @@ export class AdminAccessService implements OnModuleInit, OnModuleDestroy {
       await rm(this.binDir, { recursive: true, force: true });
       return;
     }
-    const sudo = realSudo();
+    const sudo = realSudo(this.host.systemBins);
     const askpass = path.join(this.binDir, 'askpass');
     const service = this.host.keychainService;
     await mkdir(this.binDir, { recursive: true, mode: 0o700 });

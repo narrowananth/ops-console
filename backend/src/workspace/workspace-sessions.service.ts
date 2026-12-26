@@ -33,6 +33,7 @@ import { GIT, Git, GitFailed } from '../repos/git';
 import { ProjectFileService } from '../repos/project-file.service';
 import { SettingsService } from '../settings/settings.service';
 import { FOLDER_OPENER, type FolderOpener, type OpenAt } from './folder-opener';
+import { landing } from './session-diffs.service';
 import { WorktreeSetups } from './worktree-setups';
 
 export type RepoRow = typeof repos.$inferSelect;
@@ -67,7 +68,7 @@ export class WorkspaceSessionsService {
     @Inject(DATA_DIR) private readonly dataDir: string,
     @Inject(FOLDER_OPENER) private readonly opener: FolderOpener,
     @Inject(ReachableConnections) connections: ReachableConnections,
-    @Inject(SessionKinds) kinds: SessionKinds,
+    @Inject(SessionKinds) private readonly kinds: SessionKinds,
     @Inject(SettingsService) private readonly settings: SettingsService,
     @Optional() @Inject(ProjectFileService) private readonly projectFile?: ProjectFileService,
     @Optional() @Inject(WorktreeSetups) private readonly setups?: WorktreeSetups,
@@ -77,7 +78,7 @@ export class WorkspaceSessionsService {
       openedRepoFolder: (session, repoId, repoPath) => this.openedRepoFolder(session, repoId, repoPath),
       acceptsMessages: true,
       connectionsNote: () => connections.note(),
-      create: (body) => this.create(parseInput(createRepoSessionSchema, body, 'body')),
+      create: (body, prNumber) => this.create(parseInput(createRepoSessionSchema, body, 'body'), prNumber),
       prepare: async (session) => {
         await this.ensure(session);
         await this.syncOpenedRepos(session);
@@ -176,7 +177,8 @@ export class WorkspaceSessionsService {
     for (const row of rows) this.gitChanged(row.id);
   }
 
-  async create(input: CreateRepoSession): Promise<Session> {
+  /** `prNumber` marks a Session a pull request's Fix button makes, and a fork of one: it works on that pull request's code. */
+  async create(input: CreateRepoSession, prNumber?: number): Promise<Session> {
     const folder = this.folder(input.repo_id);
     const repoRow = this.repoRow(input.repo_id);
     const mode = input.workspace_mode ?? WorkspaceMode.Worktree;
@@ -206,13 +208,15 @@ export class WorkspaceSessionsService {
       }
     }
     if (mode === WorkspaceMode.Folder) await this.checkOutInFolder(folder, input.branch);
+    const repoAccess = this.settings.locked('session_defaults.access_mode') ? null : repoRow?.defaultAccessMode;
     const row = this.sessions.create({
       kind: SessionKind.Repo,
       repoId: input.repo_id,
       branch: input.branch,
+      prNumber,
       model: input.model,
       effort: input.effort,
-      access_mode: input.access_mode ?? repoRow?.defaultAccessMode ?? undefined,
+      access_mode: input.access_mode ?? repoAccess ?? undefined,
       workspaceMode: mode,
     });
     if (mode === WorkspaceMode.Folder) return this.sessions.view(row);
@@ -494,7 +498,9 @@ export class WorkspaceSessionsService {
         },
       );
       await this.fillSubmodules(session.id, dir);
-      await this.copyIgnored(session.id, repo.path, dir, plan.file?.worktreeCopy ?? []);
+      // On a pull request's code the branch's author chose the files, so none is copied.
+      const copies = this.kinds.owner(session).prNumber === null ? (plan.file?.worktreeCopy ?? []) : [];
+      await this.copyIgnored(session.id, repo.path, dir, copies);
       this.announceMade(session, row, dir);
       return dir;
     }
@@ -529,7 +535,8 @@ export class WorkspaceSessionsService {
 
   /**
    * Copies the Project file's `worktreeCopy` files, such as `.env`, from the Repo folder into a new worktree, each a file
-   * inside both folders. A missing one, or one the worktree already has, is skipped; the Action Log row lists the copies.
+   * inside both folders with its links followed. One that is missing, that the worktree already has, or that a link leads
+   * out of either folder is skipped; the Action Log row lists the files asked for.
    */
   private async copyIgnored(sessionId: string, from: string, to: string, files: string[]): Promise<void> {
     const inside = files.filter((file) => {
@@ -538,9 +545,10 @@ export class WorkspaceSessionsService {
     });
     if (inside.length === 0) return;
     await this.logged(sessionId, to, `copy ${inside.join(', ')} from the Repo folder`, async () => {
+      const [fromRoot, toRoot] = await Promise.all([realpath(from), realpath(to)]);
       for (const file of inside) {
-        const source = path.join(from, file);
-        const target = path.join(to, file);
+        const [source, target] = await Promise.all([landing(path.join(from, file)), landing(path.join(to, file))]);
+        if (!source?.startsWith(fromRoot + path.sep) || !target?.startsWith(toRoot + path.sep)) continue;
         if (
           !(await stat(source).then(
             (info) => info.isFile(),

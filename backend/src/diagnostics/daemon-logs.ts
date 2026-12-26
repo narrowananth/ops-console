@@ -1,8 +1,8 @@
 import { KEPT_LOG_LINES, LOG_LEVEL_RANK, type LogLevel, type LogLine } from '@ops-console/shared';
 
 /**
- * The daemon's latest log lines, in memory, from this start. Lines arrive masked: the logger masks before it writes.
- * Listeners (the OTLP log export) get each line as it is kept.
+ * The daemon's latest log lines, in memory, from this start. Listeners (the OTLP log export) get each line as it is
+ * kept.
  */
 export class DaemonLogs {
   private readonly lines: LogLine[] = [];

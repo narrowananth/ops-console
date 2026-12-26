@@ -4,6 +4,7 @@ import { cp, mkdir, mkdtemp, readFile, symlink, writeFile } from 'node:fs/promis
 import { createServer } from 'node:net';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { consolePaths } from '@ops-console/shared';
 
 export const REPO = path.resolve(import.meta.dirname, '../..');
@@ -74,10 +75,13 @@ export type Machine = {
   opened(): Promise<string[]>;
 };
 
+/** The page a browser was given, by the file address that ends its command line. */
+export const openedPage = (line: string) => fileURLToPath(line.slice(line.lastIndexOf('file:')));
+
 /**
- * A fresh HOME with fake launchctl, systemctl, open, xdg-open, sysctl, sw_vers, ldd and uname first on PATH. The
- * folders are the host's: the CLI under test picks its service manager from the OS it runs on. uname says Darwin
- * unless a test says otherwise, so install.sh takes the macOS path on any host.
+ * A fresh HOME with fake launchctl, systemctl, open, xdg-open, osascript, xdg-mime, sysctl, sw_vers, ldd and uname first
+ * on PATH. The folders are the host's: the CLI under test picks its service manager from the OS it runs on. uname says
+ * Darwin unless a test says otherwise, so install.sh takes the macOS path on any host.
  */
 export async function machine(release: string, port: number): Promise<Machine> {
   const home = await tempDir('home-');
@@ -110,6 +114,26 @@ export async function machine(release: string, port: number): Promise<Machine> {
     async opened() {
       return (await readFile(openRecord, 'utf8').catch(() => '')).trim().split('\n').filter(Boolean);
     },
+  };
+}
+
+/**
+ * This process's environment with a fresh HOME, the fakes first on PATH and none of its OPS_CONSOLE_* values. A CLI
+ * given this process's own environment writes the operator's service file and has the real launchd or systemd restart
+ * the installed console, whatever data folder it was pointed at.
+ */
+export async function isolatedEnv(): Promise<NodeJS.ProcessEnv> {
+  const home = await tempDir('home-');
+  const kept = Object.entries(process.env).filter(([name]) => !name.startsWith('OPS_CONSOLE_'));
+  return {
+    ...Object.fromEntries(kept),
+    HOME: home,
+    PATH: [FAKES, process.env.PATH].join(path.delimiter),
+    FAKE_LAUNCHCTL_STATE: path.join(home, '.fake-launchctl'),
+    FAKE_SYSTEMCTL_STATE: path.join(home, '.fake-systemctl'),
+    FAKE_OPEN_RECORD: path.join(home, '.fake-open'),
+    OPS_CONSOLE_DESKTOP_APP: '',
+    OPS_CONSOLE_START_TIMEOUT_MS: '5000',
   };
 }
 

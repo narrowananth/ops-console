@@ -1,9 +1,19 @@
 import { spawn } from 'node:child_process';
-import { readFile, stat } from 'node:fs/promises';
+import { chmod, mkdir, readFile, stat, writeFile } from 'node:fs/promises';
 import { createServer } from 'node:net';
 import path from 'node:path';
 import { afterEach, beforeAll, describe, expect, it } from 'vitest';
-import { cleanup, freePort, install, type Machine, machine, makeRelease, opsConsole } from './helpers';
+import {
+  cleanup,
+  freePort,
+  install,
+  type Machine,
+  machine,
+  makeRelease,
+  openedPage,
+  opsConsole,
+  tempDir,
+} from './helpers';
 
 let release: string;
 let nextRelease: string;
@@ -66,7 +76,29 @@ describe.runIf(onMac)('ops-console start', () => {
     expect(again.stdout).toMatch(/already running/);
   });
 
-  it('prints the last log lines and fails when the port is taken', async () => {
+  it('waits on when one check of the new daemon fails', async () => {
+    const m = await installed();
+    const bin = await tempDir('bin-');
+    const asked = path.join(bin, 'asked');
+    await writeFile(
+      path.join(bin, 'ps'),
+      // The daemon asks for its own start time first; the command's first question is the one that fails.
+      `#!/bin/sh
+case "$(/bin/ps -o args= -p $PPID)" in *cli/ops-console.js*) ;; *) exec /bin/ps "$@" ;; esac
+[ -e '${asked}' ] && exec /bin/ps "$@"
+touch '${asked}'
+exit 1
+`,
+    );
+    await chmod(path.join(bin, 'ps'), 0o755);
+    m.env.PATH = `${bin}:${m.env.PATH}`;
+
+    const result = await opsConsole(m, 'start');
+    expect([result.code, result.stderr]).toEqual([0, '']);
+    expect((await stat(asked)).isFile()).toBe(true);
+  });
+
+  it('prints the log and fails when the port is taken', async () => {
     const m = await installed();
     const blocker = createServer();
     await new Promise<void>((resolve) => blocker.listen(Number(m.env.OPS_CONSOLE_PORT), '127.0.0.1', resolve));
@@ -77,6 +109,32 @@ describe.runIf(onMac)('ops-console start', () => {
     blocker.close();
     expect(result.code).not.toBe(0);
     expect(result.stderr).toContain(`port ${m.env.OPS_CONSOLE_PORT} is already in use`);
+  });
+
+  it('prints why a daemon that writes a long error did not start, and nothing an earlier one wrote', async () => {
+    const m = await installed();
+    await mkdir(path.dirname(m.logFile), { recursive: true });
+    await writeFile(m.logFile, 'an earlier start\n');
+    await writeFile(
+      path.join(m.installDir, 'current/app/main.js'),
+      `for (let line = 1; line <= 200; line++) console.error(line === 28 ? 'the reason' : \`line \${line}\`);\n`,
+    );
+    m.env.OPS_CONSOLE_START_TIMEOUT_MS = '2000';
+
+    const result = await opsConsole(m, 'start');
+
+    expect(result.code).toBe(1);
+    const [said, ...log] = result.stderr.trimEnd().split('\n');
+    expect(said).toBe(`The daemon did not answer within 2 seconds. What it wrote to ${m.logFile}:`);
+    expect(log).toHaveLength(61);
+    expect([log[0], log[27], log[39], log[40], log[41], log[60]]).toEqual([
+      'line 1',
+      'the reason',
+      'line 40',
+      '…',
+      'line 181',
+      'line 200',
+    ]);
   });
 });
 
@@ -189,7 +247,7 @@ describe.runIf(onMac)('ops-console service', () => {
 });
 
 describe.runIf(onMac)('ops-console open', () => {
-  it('opens the console URL with the session token in its fragment, never printing it', async () => {
+  it('opens the console through a private page, the session token on no command line and never printed', async () => {
     const m = await installed();
     await opsConsole(m, 'start');
     const { token } = JSON.parse(await readFile(path.join(m.dataDir, 'runtime.json'), 'utf8'));
@@ -197,8 +255,15 @@ describe.runIf(onMac)('ops-console open', () => {
     const result = await opsConsole(m, 'open');
 
     expect(result.code).toBe(0);
-    expect(await m.opened()).toEqual([`http://127.0.0.1:${m.env.OPS_CONSOLE_PORT}/#token=${token}`]);
-    expect(result.stdout).not.toContain(token);
+    const [opened = ''] = await m.opened();
+    expect(opened).toMatch(/^-a \/Applications\/Safari\.app file:\/\/\S+\.html$/);
+    expect(opened + result.stdout + result.stderr).not.toContain(token);
+    const page = openedPage(opened);
+    expect((await stat(page)).mode & 0o777).toBe(0o600);
+    expect((await stat(path.dirname(page))).mode & 0o777).toBe(0o700);
+    expect(await readFile(page, 'utf8')).toContain(
+      `location.replace("http://127.0.0.1:${m.env.OPS_CONSOLE_PORT}/#token=${token}&page=%2F")`,
+    );
   });
 
   it('opens it signed in in the browser app named, for a second browser', async () => {
@@ -209,9 +274,30 @@ describe.runIf(onMac)('ops-console open', () => {
     const result = await opsConsole(m, 'open', 'Firefox');
 
     expect(result.code).toBe(0);
-    expect(await m.opened()).toEqual([`-a Firefox http://127.0.0.1:${m.env.OPS_CONSOLE_PORT}/#token=${token}`]);
+    const [opened = ''] = await m.opened();
+    expect(opened).toMatch(/^-a Firefox file:\/\/\S+\.html$/);
+    expect(await readFile(openedPage(opened), 'utf8')).toContain(token);
     expect(result.stdout).toContain('in Firefox');
-    expect(result.stdout).not.toContain(token);
+    expect(opened + result.stdout).not.toContain(token);
+  });
+
+  it('prints the link when no browser opens, or none is known to read the page', async () => {
+    const m = await installed();
+    await opsConsole(m, 'start');
+    const { token } = JSON.parse(await readFile(path.join(m.dataDir, 'runtime.json'), 'utf8'));
+    const link = `http://127.0.0.1:${m.env.OPS_CONSOLE_PORT}/#token=${token}`;
+
+    m.env.FAKE_OPEN_EXIT = '1';
+    const failed = await opsConsole(m, 'open');
+    expect(failed.code).toBe(1);
+    expect(failed.stderr).toContain(link);
+
+    // The default browser opens no HTML files.
+    m.env.FAKE_MAC_BROWSER = '';
+    const unknown = await opsConsole(m, 'open');
+    expect(unknown.code).toBe(0);
+    expect(unknown.stdout).toContain(link);
+    expect(await m.opened()).toHaveLength(1);
   });
 
   it('tells the operator to start the daemon when it is stopped', async () => {

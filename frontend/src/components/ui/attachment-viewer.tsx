@@ -2,6 +2,7 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import { ResultView } from '../../devtools/result-tables';
 import { apiBlob } from '../../lib/api';
 import { copyLabel, useCopy } from '../../lib/clipboard';
+import { imageAddress } from '../../lib/image-address';
 import { useMediaUrl } from '../../lib/media-ticket';
 import { Button } from './button';
 import { CodeBlock } from './code-block';
@@ -11,7 +12,16 @@ import { FontView } from './viewer/font-view';
 import { HtmlView } from './viewer/html-view';
 import { asOpsResult, parseJson } from './viewer/json';
 import { JsonTree } from './viewer/json-tree';
-import { DRAWN, NOTEBOOK_LIMIT, PARSED, RENDER_LIMIT, streamedKind, TEXT_SHOWN, viewKind } from './viewer/kinds';
+import {
+  DRAWN,
+  NOTEBOOK_LIMIT,
+  PARSED,
+  RENDER_LIMIT,
+  streamedKind,
+  TEXT_SHOWN,
+  type ViewKind,
+  viewKind,
+} from './viewer/kinds';
 import { MarkdownView } from './viewer/markdown-view';
 import { NotebookView } from './viewer/notebook-view';
 import { OfficeView } from './viewer/office-view';
@@ -78,6 +88,9 @@ function useResume(renew: () => void, fail: () => void): MediaHooks {
   };
 }
 
+/** The kinds an element shows from an address. */
+const ADDRESSED = new Set<ViewKind>(['image', 'svg', 'pdf', 'video', 'audio']);
+
 /** What the daemon or the page holds for a Viewed, as bytes. */
 const initialBlob = (viewed: Viewed) =>
   'file' in viewed ? viewed.file : 'text' in viewed ? new Blob([viewed.text], { type: 'text/plain' }) : null;
@@ -136,6 +149,7 @@ export function AttachmentViewer({
   const [error, setError] = useState<string | null>(null);
   const [text, setText] = useState<string | null>(null);
   const [url, setUrl] = useState<string | null>(null);
+  const [download, setDownload] = useState<string | null>(null);
   const [view, setView] = useState<'rendered' | 'source'>('rendered');
   const [copied, copy] = useCopy();
   // A daemon video or audio file streams from its address with a Media ticket, seeking as it plays, never loaded whole.
@@ -171,7 +185,9 @@ export function AttachmentViewer({
     );
   }, [address, streamed]);
   const kind = streamed ?? (blob ? viewKind(blob.type, viewed.name) : null);
-  const shown = streamed ? media.url : url;
+  const saveAs = streamed ? media.url : download;
+  // An image, SVG, PDF, video or audio file shows from an address of its own type; the other kinds draw from the file.
+  const shown = streamed || !kind || !ADDRESSED.has(kind) ? saveAs : url;
   const failed = error ?? media.error;
   // A drawn type is read whole up to 2 MB; a larger file, and any other text, shows only its first 256 KB as source.
   const limit = kind === 'notebook' ? NOTEBOOK_LIMIT : DRAWN.has(kind ?? 'other') ? RENDER_LIMIT : TEXT_SHOWN;
@@ -179,17 +195,25 @@ export function AttachmentViewer({
   const readable = kind === 'text' || (kind !== null && DRAWN.has(kind));
   useEffect(() => {
     if (!blob) return;
-    // The daemon never serves HTML or SVG as a page (its type is bytes); the viewer types them to show them, in a frame
-    // or an `<img>` that runs no script.
-    const made = URL.createObjectURL(
-      kind === 'html'
-        ? new Blob([blob], { type: 'text/html' })
-        : kind === 'svg'
-          ? new Blob([blob], { type: 'image/svg+xml' })
-          : blob,
-    );
-    setUrl(made);
+    // Download's address is typed as bytes, so opened by itself it saves the file and never shows it as a page.
+    const made = URL.createObjectURL(new Blob([blob], { type: 'application/octet-stream' }));
+    setDownload(made);
     return () => URL.revokeObjectURL(made);
+  }, [blob]);
+  useEffect(() => {
+    if (!blob || !kind || !ADDRESSED.has(kind)) return;
+    let current = true;
+    let made: string | null = null;
+    // The daemon never serves SVG as a page (its type is bytes), so the Viewer types it for the `<img>`.
+    void imageAddress(kind === 'svg' ? new Blob([blob], { type: 'image/svg+xml' }) : blob).then((address) => {
+      made = address;
+      if (current) setUrl(address);
+      else URL.revokeObjectURL(address);
+    });
+    return () => {
+      current = false;
+      if (made) URL.revokeObjectURL(made);
+    };
   }, [blob, kind]);
   useEffect(() => {
     if (!blob || !readable) return;
@@ -253,9 +277,9 @@ export function AttachmentViewer({
             Annotate
           </button>
         )}
-        {shown && (
+        {saveAs && (
           <a
-            href={shown}
+            href={saveAs}
             download={viewed.name}
             className="rounded-md px-2 py-1 text-xs text-neutral-700 no-underline hover:bg-neutral-200 hover:text-text"
           >

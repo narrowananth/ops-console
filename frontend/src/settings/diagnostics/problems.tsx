@@ -430,7 +430,7 @@ function Actions({ text, onHide }: { text: string; onHide: () => void }) {
         title="Starts a Triage Session with these details and this install's facts"
         onClick={() =>
           triage.mutate(
-            { description: text.slice(0, TRIAGE_MAX) },
+            { problem: text.slice(0, TRIAGE_MAX) },
             { onSuccess: (started) => navigate(sessionPath(started.session_id)) },
           )
         }

@@ -68,7 +68,7 @@ export function RepoCard({ repo }: { repo: Repo }) {
           {tidyPath(repo.path)}
         </div>
         {confirming ? (
-          <div className="flex flex-col gap-2.5 text-xs">
+          <div data-asking className="flex flex-col gap-2.5 text-xs">
             <span>
               {repo.session_count > 0
                 ? `Remove from the list? It has ${repo.session_count} ${repo.session_count === 1 ? 'Session' : 'Sessions'}. Kept ones come back when you import this folder again.`

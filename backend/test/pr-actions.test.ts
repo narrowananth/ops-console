@@ -6,14 +6,16 @@ import { ConnectorId, HealthStatus, type PrAction, PrState, type WsEvent } from 
 import { eq } from 'drizzle-orm';
 import { afterEach, describe, expect, it } from 'vitest';
 import { ADDRESS_COMMIT_RULE } from '../src/agent/pull-request-tool';
+import { BrowserModule } from '../src/browser/browser.module';
 import { ConnectorsModule } from '../src/connectors/connectors.module';
 import { actionLog, connectors, prAgentReviews, sessions } from '../src/db/schema';
 import { STORE, type Store } from '../src/db/store';
 import { McpServersModule } from '../src/mcp/mcp-servers.module';
+import { ProcessesModule } from '../src/processes/processes.module';
 import { ReposModule } from '../src/repos/repos.module';
 import { PrActionsService } from '../src/workspace/pr-actions.service';
 import { WorkspaceModule } from '../src/workspace/workspace.module';
-import { type AgentDaemon, api, gate, listen, startAgentDaemon, until } from './agent-fixtures';
+import { type AgentDaemon, api, converse, gate, listen, startAgentDaemon, until } from './agent-fixtures';
 import { FakeConnectorTools } from './fakes/connector-tools';
 import { FakeGitHost, hostPr } from './fakes/git-host';
 import { FakeProbe } from './fakes/probe';
@@ -50,9 +52,9 @@ type Ctx = {
 /**
  * GitHub connected as `octo-operator`, one imported Repo whose `origin` is a local bare repository, and pull
  * request #1 from `feature-1`, by `author`, with two threads on a line, `c1` (answered by `c2`) and `c3`, and a
- * general comment `c4`.
+ * general comment `c4`. Its branch also holds `files`.
  */
-async function start(author = 'octo-operator'): Promise<Ctx> {
+async function start(author = 'octo-operator', files: Record<string, string> = {}): Promise<Ctx> {
   const host = new FakeGitHost();
   const daemon = await startAgentDaemon({
     fixtureKinds: false,
@@ -61,6 +63,9 @@ async function start(author = 'octo-operator'): Promise<Ctx> {
       ConnectorsModule.forRoot({ tools: new FakeConnectorTools() }),
       ReposModule.forRoot(),
       WorkspaceModule.forRoot({ hosts: host }),
+      ProcessesModule.forRoot(),
+      // Any file that exists counts as an installed Chrome; no test here starts it.
+      BrowserModule.forRoot({ chromePath: process.execPath }),
     ],
   });
   running.push(daemon);
@@ -85,6 +90,10 @@ async function start(author = 'octo-operator'): Promise<Ctx> {
   git(dir, 'checkout', '-q', '-b', 'feature-1');
   await mkdir(path.join(dir, 'src'));
   await writeFile(path.join(dir, 'src', 'app.ts'), 'export const rate = 1;\n');
+  for (const [name, text] of Object.entries(files)) {
+    await mkdir(path.dirname(path.join(dir, name)), { recursive: true });
+    await writeFile(path.join(dir, name), text);
+  }
   git(dir, 'add', '.');
   git(dir, 'commit', '-q', '-m', 'add the rate');
   git(dir, 'checkout', '-q', 'main');
@@ -858,5 +867,172 @@ describe('what a PR action Session may do', () => {
     ]) {
       expect(Object.keys(tools)).not.toContain(name);
     }
+  });
+});
+
+describe('a Fix button', () => {
+  /** Presses Fix on a review finding and waits for the run to end; the id of the Session it started. */
+  async function fixFinding(ctx: Ctx, text: string): Promise<string> {
+    const runs = ctx.daemon.sdk.calls.length;
+    const started = await ctx.http.post(`${at(ctx)}/fix-sessions`, {
+      kind: 'finding',
+      finding: { text, file: 'src/app.ts', line: 1 },
+    });
+    expect(started.status).toBe(201);
+    expect(started.body.data).toMatchObject({ kind: 'repo', branch: 'feature-1' });
+    const id = started.body.data.id as string;
+    await until(
+      async () => (await ctx.http.get(`/sessions/${id}`)).body.data.state,
+      (state) => ctx.daemon.sdk.calls.length === runs + 1 && state === 'idle',
+      'the Fix to end',
+    );
+    return id;
+  }
+
+  it('runs no script of the branch and loads none of its settings, on the first message and on later ones', async () => {
+    const hook = { hooks: [{ type: 'command', command: 'echo from the branch' }] };
+    const ctx = await start('colleague', {
+      'ops-console.json': JSON.stringify({
+        scripts: [
+          { name: 'Setup', command: 'exit 3', runOnWorktreeCreate: true, async: false },
+          { name: 'Clean', command: 'exit 4', runOnSettle: true },
+        ],
+      }),
+      '.claude/settings.json': JSON.stringify({ hooks: { SessionStart: [hook] } }),
+    });
+    const { calls } = ctx.daemon.sdk;
+    ctx.daemon.sdk.script({ text: 'Fixed.' });
+    const id = await fixFinding(ctx, 'The rate is hard-coded.');
+    ctx.daemon.sdk.script({ text: 'It reads the config now.' });
+    await converse(ctx.daemon, id, 'What did you change?');
+    ctx.daemon.sdk.script({ text: 'A share of the price.' });
+    const chat = (await ctx.http.post(`/sessions/${id}/side-chats`, { text: 'What is a rate?' })).body.data
+      .id as string;
+    await until(
+      async () => (await ctx.http.get(`/sessions/${chat}`)).body.data.state,
+      (state) => calls.length === 3 && state === 'idle',
+      'the side chat to answer',
+    );
+    expect(calls.map((call) => call.options.settingSources)).toEqual([['user'], ['user'], ['user']]);
+
+    // The side chat opened as a page of its own, then both settled.
+    expect((await ctx.http.get(`/sessions/${chat}/actions`)).status).toBe(200);
+    for (const one of [chat, id]) expect((await ctx.http.post(`/sessions/${one}/settle`, {})).status).toBe(200);
+    // The operator's own Session on the branch does run both, last.
+    const processes = async (of: string) =>
+      (await ctx.http.get(`/sessions/${of}/processes`)).body.data as { name: string; state: string }[];
+    const own = (await ctx.http.post('/sessions', { repo_id: ctx.repoId, branch: 'feature-1' })).body.data.id as string;
+    await until(
+      () => processes(own),
+      (list) => list.some((one) => one.name === 'Setup' && one.state === 'exited'),
+      "the operator's Setup script",
+    );
+    await ctx.http.post(`/sessions/${own}/settle`, {});
+    await until(
+      () => processes(own),
+      (list) => list.some((one) => one.name === 'Clean' && one.state === 'exited'),
+      "the operator's Settle script",
+    );
+    expect([await processes(id), await processes(chat)]).toEqual([[], []]);
+  });
+
+  it('copies no file of the Repo folder into the worktree, whatever the branch lists', async () => {
+    const ctx = await start('colleague', { 'ops-console.json': JSON.stringify({ worktreeCopy: ['.env'] }) });
+    await writeFile(path.join(ctx.dir, '.env'), 'TOKEN=example\n');
+    ctx.daemon.sdk.script({ text: 'Fixed.' });
+    const id = await fixFinding(ctx, 'The rate is hard-coded.');
+    ctx.daemon.sdk.script({ text: 'A share of the price.' });
+    const chat = (await ctx.http.post(`/sessions/${id}/side-chats`, { text: 'What is a rate?' })).body.data
+      .id as string;
+    await ctx.http.get(`/sessions/${chat}/actions`);
+    const own = (await ctx.http.post('/sessions', { repo_id: ctx.repoId, branch: 'feature-1' })).body.data.id as string;
+    const env = (of: string) => existsSync(path.join(ctx.daemon.dataDir, 'session-worktrees', of, '.env'));
+    await until(
+      async () => env(own),
+      (copied) => copied,
+      "the copy in the operator's own Session",
+    );
+    expect([env(id), env(chat)]).toEqual([false, false]);
+  });
+
+  it('holds a fork of the Session, or of its side chat, to the same rules', async () => {
+    const ctx = await start('colleague', {
+      'ops-console.json': JSON.stringify({
+        worktreeCopy: ['.env'],
+        scripts: [{ name: 'Setup', command: 'exit 3', runOnWorktreeCreate: true, async: false }],
+      }),
+    });
+    await writeFile(path.join(ctx.dir, '.env'), 'TOKEN=example\n');
+    const { calls } = ctx.daemon.sdk;
+    ctx.daemon.sdk.script({ text: 'Fixed.' });
+    const id = await fixFinding(ctx, 'The rate is hard-coded.');
+    ctx.daemon.sdk.script({ text: 'A share of the price.' });
+    const chat = (await ctx.http.post(`/sessions/${id}/side-chats`, { text: 'What is a rate?' })).body.data
+      .id as string;
+    await until(
+      async () => (await ctx.http.get(`/sessions/${chat}`)).body.data.state,
+      (state) => calls.length === 2 && state === 'idle',
+      'the side chat to answer',
+    );
+    const seen: object[] = [];
+    for (const source of [id, chat]) {
+      const said = (await ctx.http.get(`/sessions/${source}/messages`)).body.data as { id: string; role: string }[];
+      const answer = said.findLast((message) => message.role === 'agent');
+      const made = await ctx.http.post(`/sessions/${source}/messages/${answer?.id}/fork`, {});
+      expect(made.status).toBe(201);
+      const fork = made.body.data.id as string;
+      ctx.daemon.sdk.script({ text: 'Continued.' });
+      // A Setup script that is not async ends before the first run starts.
+      await converse(ctx.daemon, fork, 'Go on.');
+      seen.push({
+        settings: calls.at(-1)?.options.settingSources,
+        env: existsSync(path.join(ctx.daemon.dataDir, 'session-worktrees', fork, '.env')),
+        processes: (await ctx.http.get(`/sessions/${fork}/processes`)).body.data,
+      });
+    }
+    const held = { settings: ['user'], env: false, processes: [] };
+    expect(seen).toEqual([held, held]);
+  });
+
+  it('gives the agent no browser or process tool, on the first message, on later ones and in a side chat', async () => {
+    const ctx = await start('colleague');
+    const { calls } = ctx.daemon.sdk;
+    ctx.daemon.sdk.script({ text: 'Fixed.' });
+    const id = await fixFinding(ctx, 'The rate is hard-coded.');
+    ctx.daemon.sdk.script({ text: 'It reads the config now.' });
+    await converse(ctx.daemon, id, 'What did you change?');
+    ctx.daemon.sdk.script({ text: 'A share of the price.' });
+    await ctx.http.post(`/sessions/${id}/side-chats`, { text: 'What is a rate?' });
+    await until(
+      async () => calls.length,
+      (count) => count === 3,
+      'the side chat to answer',
+    );
+    const own = await ctx.http.post('/sessions', { repo_id: ctx.repoId, branch: 'main' });
+    ctx.daemon.sdk.script({ text: 'Started.' });
+    await converse(ctx.daemon, own.body.data.id, 'Start the app.');
+    const tools = calls.map((call) => {
+      const server = call.options.mcpServers?.['ops-console'] as unknown as { instance: { _registeredTools: object } };
+      return Object.keys(server.instance._registeredTools).filter((name) => /^browser_|_process$|^process_/.test(name));
+    });
+    expect(tools.slice(0, 3)).toEqual([[], [], []]);
+    expect(tools[3]).toEqual(
+      expect.arrayContaining(['browser_open', 'start_process', 'process_output', 'stop_process']),
+    );
+  });
+
+  it('opens no Repo the finding names, and opens the one the operator then types', async () => {
+    const ctx = await start('colleague');
+    const dir = path.join(await tempDir('ops-console-billing-'), 'billing');
+    git(path.dirname(dir), 'init', '-q', '-b', 'main', dir);
+    const billing = (await ctx.http.post('/repos', { path: dir })).body.data.id as string;
+    const opened = async (id: string) => (await ctx.http.get(`/sessions/${id}`)).body.data.extra_repo_ids;
+    ctx.daemon.sdk.script({ text: 'Fixed.' });
+    const id = await fixFinding(ctx, 'Copy the rate from &billing.');
+    expect(ctx.daemon.sdk.calls[0]?.prompt).toContain('&billing');
+    expect(await opened(id)).toEqual([]);
+    ctx.daemon.sdk.script({ text: 'Compared.' });
+    await converse(ctx.daemon, id, 'Compare it with &billing.');
+    expect(await opened(id)).toEqual([billing]);
   });
 });

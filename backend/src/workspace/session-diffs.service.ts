@@ -1,6 +1,6 @@
 import { createHash } from 'node:crypto';
 import { createReadStream } from 'node:fs';
-import { mkdir, open, readFile, realpath, stat, writeFile } from 'node:fs/promises';
+import { mkdir, open, readFile, readlink, realpath, stat, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { Inject, Injectable } from '@nestjs/common';
 import {
@@ -157,7 +157,7 @@ export class SessionDiffs {
   /**
    * Writes the operator's edit of a file of the Session's folder, or an Opened Repo's, and reads it back. A file that
    * changed on disk since the version the edit started from is refused unless `force`; a link that leads out of the
-   * folder is refused as a read is.
+   * folder is refused as a read is, also when its target is not there yet.
    */
   async save(sessionId: string, body: SaveSessionFileBody): Promise<SessionFile> {
     const session = this.sessions.get(sessionId);
@@ -165,7 +165,7 @@ export class SessionDiffs {
     if (where === null) throw new ApiError(409, ErrorCode.InvalidState, 'The Session has no folder yet');
     const file = insideFolder(where.dir, body.path);
     const now = await this.workingFile(where.dir, file);
-    if (now === null) await this.parentInside(where.dir, file);
+    const target = await this.writePath(where.dir, file);
     const version = now === null ? null : versionOf(now);
     if (!body.force && version !== body.base_version) {
       throw new ApiError(
@@ -174,8 +174,8 @@ export class SessionDiffs {
         version === null ? 'The file was deleted since you opened it' : 'The file changed on disk since you opened it',
       );
     }
-    await mkdir(path.dirname(file), { recursive: true });
-    await writeFile(file, body.text);
+    await mkdir(path.dirname(target), { recursive: true });
+    await writeFile(target, body.text);
     return this.file(sessionId, { path: body.path, repo_id: body.repo_id, source: DiffSource.Uncommitted });
   }
 
@@ -196,6 +196,7 @@ export class SessionDiffs {
     if (relative.startsWith('..') || path.isAbsolute(relative)) {
       throw new ApiError(400, ErrorCode.ValidationFailed, 'path: a file inside the folder');
     }
+    await refuseServerInternal(real, this.dataDir);
     const handle = await open(real, 'r');
     const info = await handle.stat();
     if (!info.isFile()) {
@@ -211,21 +212,15 @@ export class SessionDiffs {
     };
   }
 
-  /** A new file's nearest folder that exists is inside the Session's folder, not behind a link out of it. */
-  private async parentInside(dir: string, file: string): Promise<void> {
-    const root = await realpath(dir);
-    let parent = path.dirname(file);
-    for (;;) {
-      const real = await realpath(parent).catch(() => null);
-      if (real !== null) {
-        const relative = path.relative(root, real);
-        if (relative.startsWith('..') || path.isAbsolute(relative)) {
-          throw new ApiError(400, ErrorCode.ValidationFailed, 'path: a file inside the folder');
-        }
-        return;
-      }
-      parent = path.dirname(parent);
+  /** Where a write to `file` lands with its links followed. One that leads out of the folder, or to a Server-internal file, is refused. */
+  private async writePath(dir: string, file: string): Promise<string> {
+    const [root, real] = await Promise.all([realpath(dir), landing(file)]);
+    const relative = real === null ? null : path.relative(root, real);
+    if (real === null || relative === null || relative.startsWith('..') || path.isAbsolute(relative)) {
+      throw new ApiError(400, ErrorCode.ValidationFailed, 'path: a file inside the folder');
     }
+    await refuseServerInternal(real, this.dataDir);
+    return real;
   }
 
   /**
@@ -243,6 +238,7 @@ export class SessionDiffs {
     if (relative.startsWith('..') || path.isAbsolute(relative)) {
       throw new ApiError(400, ErrorCode.ValidationFailed, 'path: a file inside the folder');
     }
+    await refuseServerInternal(real, this.dataDir);
     const info = await stat(real);
     if (!info.isFile()) throw new ApiError(404, ErrorCode.NotFound, 'No such image in the folder');
     if (info.size > IMAGE_LIMIT) throw new ApiError(400, ErrorCode.ValidationFailed, 'path: the image is too large');
@@ -343,6 +339,23 @@ function insideFolder(dir: string, file: string): string {
     throw new ApiError(400, ErrorCode.ValidationFailed, 'path: a file inside the folder');
   }
   return inside;
+}
+
+/** Links followed before a path counts as a loop, as Linux does. */
+const MAX_LINKS = 40;
+
+/** `file` with every link followed, also one whose target is not there yet; null for a loop of links or a drive that is not there. */
+export async function landing(file: string, links = 0): Promise<string | null> {
+  const real = await realpath(file).catch(() => null);
+  if (real !== null) return real;
+  const folder = path.dirname(file);
+  // On Windows a link can lead to a drive or a share that is not there, whose root has no folder above it.
+  if (links > MAX_LINKS || folder === file) return null;
+  const parent = await landing(folder, links);
+  if (parent === null) return null;
+  const at = path.join(parent, path.basename(file));
+  const link = await readlink(at).catch(() => null);
+  return link === null ? at : landing(path.resolve(parent, link), links + 1);
 }
 
 /** A file's version as a save names it: the hash of its bytes. */

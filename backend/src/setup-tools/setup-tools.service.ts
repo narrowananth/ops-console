@@ -19,7 +19,6 @@ import { ConnectorsService } from '../connectors/connectors.service';
 import { STORE, type Store } from '../db/store';
 import { LocalDatabasesService } from '../machine/local-databases';
 import { McpServersService } from '../mcp/mcp-servers.service';
-import { rememberSecret } from '../secrets/secret-values';
 import { fetchUrl, LOCAL_KEYCHAIN, type LocalKeychain, listLocalDir, readLocalFile } from './local-sources';
 import { PLACEHOLDER } from './secret-masking';
 
@@ -94,12 +93,13 @@ async function checked<T>(
 /**
  * The Setup tools of a Session's chat, in the daemon. Secrets the tools read or the operator types are kept here in
  * memory, per Session, and the agent gets `{{secret:<n>}}` placeholders: the value is swapped back in only inside a
- * call the console runs (a test, a save, a header), and the Keychain gets it when a Connection is saved or changed.
+ * call the console runs (a test, a save, a header), and the Keychain gets it when a Connection is saved or changed. A
+ * check's detail that repeats one of them reads the placeholder too.
  */
 @Injectable()
 export class SetupToolsService implements SetupTools {
-  /** Placeholder `{{secret:<n>}}` is `secrets.get(session)[n - 1]`. Daemon memory only. */
-  private readonly secrets = new Map<string, string[]>();
+  /** Each Session's secrets with the number of their placeholder `{{secret:<n>}}`, from 1 in order. Daemon memory only. */
+  private readonly secrets = new Map<string, Map<string, number>>();
   private readonly requests = new Map<string, Pending>();
 
   constructor(
@@ -206,6 +206,32 @@ export class SetupToolsService implements SetupTools {
   }
 
   async run(sessionId: string, call: SetupCall, signal: AbortSignal | undefined): Promise<unknown> {
+    return this.withPlaceholders(sessionId, await this.perform(sessionId, call, signal));
+  }
+
+  /**
+   * A database server may repeat a typed password in what a check answers, as typed or as its URL encodes it: the
+   * agent reads its placeholder there.
+   */
+  private withPlaceholders(sessionId: string, answer: unknown): unknown {
+    // A shorter value is in ordinary words too.
+    const held = new Map(
+      [...(this.secrets.get(sessionId) ?? [])]
+        .filter(([value]) => value.length >= 6)
+        .flatMap(([value, n]) => [[encodeURIComponent(value), n] as const, [value, n] as const]),
+    );
+    // The longest goes first, as one secret may hold another.
+    const values = [...held.keys()].sort((a, b) => b.length - a.length);
+    if (values.length === 0) return answer;
+    const repeated = new RegExp(values.map((value) => value.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')).join('|'), 'g');
+    return JSON.parse(JSON.stringify(answer), (key, value) =>
+      typeof value === 'string' && /(?:^|_)detail$/.test(key)
+        ? value.replace(repeated, (secret) => `{{secret:${held.get(secret)}}}`)
+        : value,
+    );
+  }
+
+  private async perform(sessionId: string, call: SetupCall, signal: AbortSignal | undefined): Promise<unknown> {
     const keep = (value: string) => this.keep(sessionId, value);
     switch (call.tool) {
       case 'request_secret':
@@ -393,7 +419,7 @@ export class SetupToolsService implements SetupTools {
   }
 
   private substitute(sessionId: string, value: string): string {
-    const list = this.secrets.get(sessionId) ?? [];
+    const list = [...(this.secrets.get(sessionId)?.keys() ?? [])];
     return value.replace(PLACEHOLDER, (_all, n: string) => {
       const secret = list[Number(n) - 1];
       if (secret === undefined) throw validationFailed(`unknown placeholder {{secret:${n}}}: ask with request_secret`);
@@ -402,12 +428,10 @@ export class SetupToolsService implements SetupTools {
   }
 
   private keep(sessionId: string, value: string): number {
-    rememberSecret(value);
-    const list = this.secrets.get(sessionId) ?? [];
-    this.secrets.set(sessionId, list);
-    const known = list.indexOf(value);
-    if (known !== -1) return known + 1;
-    list.push(value);
-    return list.length;
+    const known = this.secrets.get(sessionId) ?? new Map<string, number>();
+    this.secrets.set(sessionId, known);
+    const number = known.get(value) ?? known.size + 1;
+    known.set(value, number);
+    return number;
   }
 }

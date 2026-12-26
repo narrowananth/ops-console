@@ -1,7 +1,10 @@
 #!/usr/bin/env node
 // A stand-in for Cursor's CLI, `cursor-agent`, for the Cursor tests. Its state lives in the account's folder (its
 // HOME), under `.fake-cursor`: `auth.json` once signed in, `script.json` for what `acp` plays, `log.jsonl` for what it
-// was sent. `login` prints a page and signs in when `.fake-cursor/approve` appears; `acp` speaks ACP over stdio.
+// was sent. `login` prints a page and signs in when `.fake-cursor/approve` appears; `acp` speaks ACP over stdio and keeps
+// each session in the config folder it is given, as Cursor's does. With none it keeps nothing: Cursor would use the
+// operator's own, which no test writes to.
+import { randomUUID } from 'node:crypto';
 import { appendFileSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { createInterface } from 'node:readline';
@@ -12,6 +15,7 @@ const log = (entry) => appendFileSync(path.join(state, 'log.jsonl'), `${JSON.str
 const command = process.argv[2];
 log({
   command,
+  cwd: process.cwd(),
   store: process.env.AGENT_CLI_CREDENTIAL_STORE ?? null,
   gitConfig: process.env.GIT_CONFIG_GLOBAL ?? null,
   probe: process.env.ACCOUNT_PROBE ?? null,
@@ -59,6 +63,15 @@ function acp() {
   const historyFile = path.join(state, 'history.json');
   const history = () => (existsSync(historyFile) ? JSON.parse(readFileSync(historyFile, 'utf8')) : []);
   const remember = (text) => writeFileSync(historyFile, JSON.stringify([...history(), text]));
+  const opened = () => {
+    const sessionId = randomUUID();
+    if (process.env.CURSOR_CONFIG_DIR) {
+      const folder = path.join(process.env.CURSOR_CONFIG_DIR, 'acp-sessions', sessionId);
+      mkdirSync(folder, { recursive: true });
+      writeFileSync(path.join(folder, 'store.db'), 'the conversation');
+    }
+    return { sessionId };
+  };
   const ask = (method, params) =>
     new Promise((resolve) => {
       const id = nextId++;
@@ -81,12 +94,20 @@ function acp() {
           kind: step.tool.kind,
           rawInput: step.tool.rawInput ?? {},
         };
-        update(params.sessionId, { sessionUpdate: 'tool_call', status: 'pending', ...call });
+        // `late` holds the input back from the first message, and `parts` are the inputs before the last one, as
+        // Cursor sends them while it still writes the call.
+        const [first, ...later] = [...(step.tool.late ? [{}] : (step.tool.parts ?? [])), call.rawInput];
+        update(params.sessionId, { sessionUpdate: 'tool_call', status: 'pending', ...call, rawInput: first });
+        for (const rawInput of later) {
+          update(params.sessionId, { sessionUpdate: 'tool_call_update', ...call, rawInput });
+        }
         let allowed = true;
         if (step.tool.ask) {
+          // As Cursor's CLI asks: the call's title, kind and content. Its input came in the updates before.
+          const { rawInput: _, ...named } = call;
           const answer = await ask('session/request_permission', {
             sessionId: params.sessionId,
-            toolCall: call,
+            toolCall: { ...named, status: 'pending', content: step.tool.content },
             options: [
               { optionId: 'yes', name: 'Allow', kind: 'allow_once' },
               { optionId: 'no', name: 'Reject', kind: 'reject_once' },
@@ -120,7 +141,7 @@ function acp() {
     if (!existsSync(path.join(state, 'auth.json')) && id !== undefined) {
       return send({ id, error: { code: -32000, message: 'Authentication required: not logged in' } });
     }
-    if (method === 'session/new') return send({ id, result: { sessionId: `cursor-session-${Date.now()}` } });
+    if (method === 'session/new') return send({ id, result: opened() });
     if (method === 'session/load') {
       if (script.unloadable) return send({ id, error: { code: -32002, message: 'session not found' } });
       // As ACP asks: the whole conversation replays as updates before the answer.

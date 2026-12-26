@@ -37,6 +37,32 @@ export type HtmlRender = z.infer<typeof htmlRenderSchema>;
 export const clampHtmlRenderHeight = (height: number): number =>
   Math.min(HTML_RENDER_MAX_HEIGHT, Math.max(HTML_RENDER_MIN_HEIGHT, Math.round(height)));
 
+/** The page the daemon serves for the frame of an HTML render or an MCP App, under a policy of its own. */
+export const AGENT_PAGE_PATH = '/agent-page.html';
+/** What that page tells the console once it can take the HTML. */
+export const AGENT_PAGE_READY = 'oc-agent-page';
+
+/**
+ * The one script an HTML page runs in the Viewer. A pinch inside the frame goes to the frame's page and never to the
+ * console, so this forwards it as numbers, and the console zooms. `'*'` because an opaque frame cannot name the
+ * console's origin; the message holds two numbers. The policy of the console page admits it by its hash, since the frame
+ * is held to that policy too.
+ */
+export const HTML_VIEWER_FORWARDER = `(function () {
+  var send = function (message) { parent.postMessage(message, '*'); };
+  addEventListener('wheel', function (event) {
+    if (!event.ctrlKey) return;
+    event.preventDefault();
+    send({ type: 'oc-zoom', kind: 'wheel', deltaY: event.deltaY, deltaMode: event.deltaMode });
+  }, { passive: false });
+  ['gesturestart', 'gesturechange', 'gestureend'].forEach(function (kind) {
+    addEventListener(kind, function (event) {
+      event.preventDefault();
+      send({ type: 'oc-zoom', kind: kind, scale: event.scale });
+    }, { passive: false });
+  });
+})();`;
+
 const fitHtmlRenderHeight = (contentHeight: number): number =>
   Math.min(HTML_RENDER_MAX_FIT_HEIGHT, Math.max(HTML_RENDER_MIN_HEIGHT, Math.ceil(contentHeight)));
 
@@ -379,7 +405,7 @@ if(m){try{applyTheme(JSON.parse(decodeURIComponent(m[1])));}catch(e){}}
 var contain=new RegExp("[#&]"+CONTAIN+"(?:&|$)").test(location.hash);
 window.addEventListener("message",function(e){var d=e.data;if(e.source!==window.parent||!d||d.jsonrpc!=="2.0")return;if(d.method===${JSON.stringify(HOST_CONTEXT_CHANGED_METHOD)}&&d.params&&d.params.styles)applyTheme({appearance:d.params.theme,variables:d.params.styles.variables});if(d.method===${JSON.stringify(SHORTCUTS_METHOD)}&&d.params&&Array.isArray(d.params.shortcuts)&&Array.isArray(d.params.blocked)){shortcuts=d.params.shortcuts;blocked=d.params.blocked;}});
 var linkId=0;
-document.addEventListener("click",function(e){if(!e.isTrusted)return;var path=e.composedPath();var link=null;for(var i=0;i<path.length;i++){if(path[i].matches&&path[i].matches("a[href]")){link=path[i];break;}}if(!link)return;var url;try{url=new URL(link.getAttribute("href"),document.baseURI);}catch(x){return;}if(!/^https?:$/.test(url.protocol)||url.href.split("#")[0]===location.href.split("#")[0])return;if(!inFrame){link.setAttribute("target","_blank");link.setAttribute("rel","noopener");return;}e.preventDefault();post({jsonrpc:"2.0",id:"oc-link-"+(++linkId),method:${JSON.stringify(OPEN_LINK_METHOD)},params:{url:url.href,metaKey:e.metaKey,ctrlKey:e.ctrlKey}});},true);
+document.addEventListener("click",function(e){if(!e.isTrusted||e.defaultPrevented)return;var path=e.composedPath();var link=null;for(var i=0;i<path.length;i++){if(path[i].matches&&path[i].matches("a[href]")){link=path[i];break;}}if(!link)return;var url;try{url=new URL(link.getAttribute("href"),document.baseURI);}catch(x){return;}if(!/^https?:$/.test(url.protocol)||url.href.split("#")[0]===location.href.split("#")[0])return;if(!inFrame){link.setAttribute("target","_blank");link.setAttribute("rel","noopener");return;}e.preventDefault();post({jsonrpc:"2.0",id:"oc-link-"+(++linkId),method:${JSON.stringify(OPEN_LINK_METHOD)},params:{url:url.href,metaKey:e.metaKey,ctrlKey:e.ctrlKey}});},true);
 document.addEventListener("click",function(e){var c=e.composedPath()[0];c=c&&c.closest?c.closest("label,a[href],button,input,select,textarea"):null;if(e.isTrusted&&c&&c.tagName==="LABEL"&&c.control&&document.activeElement!==c.control)c.control.focus({preventScroll:true});},true);
 if(!inFrame)return;
 if(contain){Element.prototype.scrollIntoView=function(v){var o=v!==null&&typeof v==="object"?v:{block:v==null||v?"start":"end"};var px=function(s){return parseFloat(s)||0;};var st=getComputedStyle(this);if(st.position==="fixed")return;var b=this.getBoundingClientRect();var top=b.top-px(st.scrollMarginTop),bottom=b.bottom+px(st.scrollMarginBottom),left=b.left-px(st.scrollMarginLeft),right=b.right+px(st.scrollMarginRight);var x=0,y=0;function delta(s,en,lo,hi,a){if(a==="start")return s-lo;if(a==="end")return en-hi;if(a==="center")return(s+en-lo-hi)/2;if(s<lo&&en>hi)return 0;var big=en-s>hi-lo;if(s<lo)return big?en-hi:s-lo;if(en>hi)return big?s-lo:en-hi;return 0;}function scroll(c,css,ot,ol,sc){var dy=delta(top-y,bottom-y,ot+px(css.scrollPaddingTop),ot+c.clientHeight-px(css.scrollPaddingBottom),o.block||"start");var dx=delta(left-x,right-x,ol+px(css.scrollPaddingLeft),ol+c.clientWidth-px(css.scrollPaddingRight),o.inline||"nearest");var ddy=Math.max(-c.scrollTop,Math.min(c.scrollHeight-c.clientHeight-c.scrollTop,dy));var ddx=Math.max(-c.scrollLeft,Math.min(c.scrollWidth-c.clientWidth-c.scrollLeft,dx));if(ddx||ddy)sc.scrollBy({left:ddx,top:ddy,behavior:o.behavior||"auto"});x+=ddx;y+=ddy;}var vp=document.scrollingElement||document.documentElement;var n=this;while((n=n.parentElement||(n.getRootNode()&&n.getRootNode().host))){if(n===vp||n===document.documentElement)continue;var css=getComputedStyle(n);if(/auto|scroll|hidden/.test(css.overflowX+css.overflowY)){var r=n.getBoundingClientRect();scroll(n,css,r.top+n.clientTop,r.left+n.clientLeft,n);}if(css.position==="fixed")return;}scroll(vp,getComputedStyle(vp),0,0,window);};}
@@ -456,6 +482,19 @@ export function injectHtmlRenderBootstrap(html: string): string {
 
 const IPV4 = /^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})$/;
 
+/** The eight numbers of an IPv6 address: an IPv4 ending makes two of them, and a zone (`fe80::1%en0`) is dropped. */
+function ipv6Groups(address: string): number[] {
+  const [left = [], right = []] = address
+    .replace(/%.*$/, '')
+    .replace(/(\d+)\.(\d+)\.(\d+)\.(\d+)$/, (_all, a, b, c, d) =>
+      [Number(a) * 256 + Number(b), Number(c) * 256 + Number(d)].map((group) => group.toString(16)).join(':'),
+    )
+    .split('::')
+    .map((part) => (part === '' ? [] : part.split(':')));
+  const zeros = Array<string>(Math.max(0, 8 - left.length - right.length)).fill('0');
+  return [...left, ...zeros, ...right].map((group) => Number.parseInt(group, 16));
+}
+
 /**
  * A host a page may not reach: loopback, a private or link-local network, `.local`, `.localhost` and `.internal` names,
  * and IPv6 local ranges. Used where the console can see an address before a request: the preview's Chrome and the page
@@ -481,9 +520,14 @@ export function isPrivateHost(host: string): boolean {
     );
   }
   if (name.includes(':')) {
-    const mapped = /^::ffff:(\d+\.\d+\.\d+\.\d+)$/.exec(name)?.[1];
-    if (mapped) return isPrivateHost(mapped);
-    return name === '::' || name === '::1' || /^f[cd]/.test(name) || /^fe[89ab]/.test(name);
+    const groups = ipv6Groups(name);
+    const [first = 0, , , , , , high = 0, low = 0] = groups;
+    // `::ffff:a.b.c.d`, `::a.b.c.d` and `64:ff9b::a.b.c.d` lead to the IPv4 address; `::` and `::1` read as 0.0.0.x.
+    if (/^(0,0,0,0,0,(0|65535)|100,65435,0,0,0,0)$/.test(groups.slice(0, 6).join())) {
+      return isPrivateHost([high >> 8, high & 255, low >> 8, low & 255].join('.'));
+    }
+    // fc00::/7, then link-local fe80::/10 and the older site-local fec0::/10.
+    return (first & 0xfe00) === 0xfc00 || (first & 0xff80) === 0xfe80;
   }
   return false;
 }

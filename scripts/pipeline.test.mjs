@@ -1,12 +1,15 @@
 import assert from 'node:assert/strict';
 import { execFileSync, spawnSync } from 'node:child_process';
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { createRequire } from 'node:module';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { afterEach, beforeEach, describe, it } from 'node:test';
 import { fileURLToPath } from 'node:url';
 import { onlySite } from './changed-parts.mjs';
+import { pinnedInstall, unpinned } from './pinned-packages.mjs';
 import { nextSite } from './site-branch.mjs';
+import { addWindowsRuntime } from './windows-runtime.mjs';
 
 let dir;
 let count;
@@ -54,6 +57,164 @@ describe('the commit the site is built from', () => {
   it('stays where it is when it shows everything already', () => {
     const start = commit('site/index.html');
     assert.equal(next(start, start), null);
+  });
+});
+
+describe('the packages in the release archive', () => {
+  const lockfile = `
+lockfileVersion: '9.0'
+importers:
+  backend:
+    dependencies:
+      left: { specifier: ^1.0.0, version: 1.2.0(peer@3.0.0) }
+      other: { specifier: ^5.0.0, version: 5.0.0 }
+packages:
+  left@1.2.0: { resolution: { integrity: sha512-left } }
+  '@scope/tool@2.0.0-mac': { resolution: { integrity: sha512-tool } }
+  peer@3.0.0: { resolution: { integrity: sha512-peer } }
+  other@5.0.0: { resolution: { integrity: sha512-other } }
+snapshots:
+  left@1.2.0(peer@3.0.0):
+    dependencies: { peer: 3.0.0 }
+    optionalDependencies: { '@scope/tool-mac': '@scope/tool@2.0.0-mac' }
+  '@scope/tool@2.0.0-mac': {}
+  peer@3.0.0: {}
+  other@5.0.0: {}
+`;
+  const files = pinnedInstall(lockfile, 'allowBuilds: { left: true }', ['left']);
+  /** Lays down a package as an install does: `name` at `version`, in `folder`. */
+  function place(folder, name, version) {
+    mkdirSync(path.join(dir, folder), { recursive: true });
+    writeFileSync(path.join(dir, folder, 'package.json'), JSON.stringify({ name, version }));
+  }
+
+  it('come from the lockfile at the exact version, with what they need and nothing else', () => {
+    assert.deepEqual(JSON.parse(files['package.json']).dependencies, { left: '1.2.0' });
+    for (const hash of ['sha512-left', 'sha512-tool', 'sha512-peer']) assert.ok(files['pnpm-lock.yaml'].includes(hash));
+    assert.ok(!files['pnpm-lock.yaml'].includes('sha512-other'));
+  });
+
+  it('are refused when one is at a version the lockfile does not name', async () => {
+    place('node_modules/left', 'left', '1.2.0');
+    place('node_modules/@scope/tool-mac', '@scope/tool', '2.0.0-mac');
+    place('node_modules/left/node_modules/peer', 'peer', '3.0.0');
+    assert.deepEqual(await unpinned(files['pnpm-lock.yaml'], dir), []);
+    place('node_modules/left/node_modules/peer', 'peer', '3.0.1');
+    assert.deepEqual(await unpinned(files['pnpm-lock.yaml'], dir), ['peer@3.0.1']);
+  });
+});
+
+describe("Microsoft's C++ runtime in the Windows archive", () => {
+  /** Writes a Windows binary of the least that names its processor and the DLLs it imports. */
+  function binary(file, machine, imports) {
+    const bytes = Buffer.alloc(0x600);
+    const [pe, sections, table, raw] = [0x40, 0x148, 0x1000, 0x200];
+    bytes.write('MZ', 0);
+    bytes.writeUInt32LE(pe, 0x3c);
+    bytes.write('PE', pe);
+    bytes.writeUInt16LE({ x64: 0x8664, arm64: 0xaa64 }[machine], pe + 4);
+    bytes.writeUInt16LE(1, pe + 6);
+    bytes.writeUInt16LE(240, pe + 20);
+    bytes.writeUInt16LE(0x20b, pe + 24);
+    bytes.writeUInt32LE(table, pe + 24 + 112 + 8);
+    bytes.writeUInt32LE(table, sections + 12);
+    bytes.writeUInt32LE(0x400, sections + 16);
+    bytes.writeUInt32LE(raw, sections + 20);
+    for (const [index, name] of imports.entries()) {
+      const at = 0x100 + index * 0x40;
+      bytes.writeUInt32LE(table + at, raw + index * 20 + 12);
+      bytes.write(name, raw + at);
+    }
+    mkdirSync(path.dirname(path.join(dir, file)), { recursive: true });
+    writeFileSync(path.join(dir, file), bytes);
+  }
+  const add = () => addWindowsRuntime(path.join(dir, 'stage'), path.join(dir, 'system'));
+
+  it('lies beside each module that needs it, with what the runtime itself needs', async () => {
+    binary('stage/keyring/keyring.node', 'arm64', ['KERNEL32.dll', 'VCRUNTIME140.dll']);
+    binary('stage/pty/pty.node', 'arm64', ['KERNEL32.dll']);
+    // This one brought its own.
+    binary('stage/voice/voice.dll', 'arm64', ['VCRUNTIME140.dll']);
+    binary('stage/voice/vcruntime140.dll', 'arm64', []);
+    writeFileSync(path.join(dir, 'stage/readme.exe'), 'no Windows binary');
+    binary('system/VCRUNTIME140.dll', 'arm64', ['VCRUNTIME140_1.dll', 'api-ms-win-crt-heap-l1-1-0.dll']);
+    binary('system/VCRUNTIME140_1.dll', 'arm64', []);
+    await add();
+    assert.deepEqual(readdirSync(path.join(dir, 'stage/keyring')).sort(), [
+      'VCRUNTIME140.dll',
+      'VCRUNTIME140_1.dll',
+      'keyring.node',
+    ]);
+    assert.deepEqual(readdirSync(path.join(dir, 'stage/pty')), ['pty.node']);
+    assert.equal(readdirSync(path.join(dir, 'stage/voice')).length, 2);
+  });
+
+  it('stops the build when this machine has none for that processor', async () => {
+    binary('stage/keyring.node', 'arm64', ['VCRUNTIME140.dll']);
+    await assert.rejects(add(), /keyring\.node needs VCRUNTIME140\.dll for arm64; .* is missing/);
+    binary('system/VCRUNTIME140.dll', 'x64', []);
+    await assert.rejects(add(), /is x64/);
+  });
+});
+
+describe('a release job on the self-hosted Mac', { skip: process.platform === 'win32' }, () => {
+  /** Runs `scripts/job-home.sh` as run `id`, with a `security` that does nothing; gives what it set for later steps. */
+  function jobHome(command, id) {
+    const at = (name) => path.join(dir, name);
+    for (const folder of ['bin', 'temp', 'runner']) mkdirSync(at(folder), { recursive: true });
+    writeFileSync(at('bin/security'), '#!/bin/sh\n', { mode: 0o755 });
+    writeFileSync(at('env'), '');
+    const run = spawnSync('sh', [fileURLToPath(new URL('./job-home.sh', import.meta.url)), command], {
+      encoding: 'utf8',
+      env: {
+        PATH: `${at('bin')}:/usr/bin:/bin`,
+        HOME: at('runner'),
+        RUNNER_TEMP: at('temp'),
+        GITHUB_ENV: at('env'),
+        GITHUB_RUN_ID: id,
+        GITHUB_RUN_ATTEMPT: '1',
+      },
+    });
+    assert.equal(run.status, 0, run.stderr);
+    return Object.fromEntries(
+      readFileSync(at('env'), 'utf8')
+        .split('\n')
+        .filter(Boolean)
+        .map((line) => [line.slice(0, line.indexOf('=')), line.slice(line.indexOf('=') + 1)]),
+    );
+  }
+
+  it('starts in an empty home folder of its own and leaves nothing for the next', () => {
+    const first = jobHome('make', '1');
+    assert.equal(path.dirname(first.HOME), path.join(dir, 'temp'));
+    writeFileSync(path.join(first.HOME, 'planted'), '');
+    // The first job never got to its last step.
+    const second = jobHome('make', '2');
+    assert.equal(existsSync(path.join(second.HOME, 'planted')), false);
+    assert.notEqual(second.JOB_KEYCHAIN, first.JOB_KEYCHAIN);
+    for (const folder of [path.dirname(second.JOB_KEYCHAIN), second.APP_BUILDER_TMP_DIR]) {
+      assert.ok(folder.startsWith(second.HOME) && existsSync(folder));
+    }
+    writeFileSync(path.join(dir, 'runner', 'kept'), '');
+    jobHome('remove', '2');
+    assert.deepEqual(readdirSync(path.join(dir, 'temp')), []);
+    // Without a home folder of the job's own there is nothing to remove, and the runner's stays.
+    jobHome('remove', '2');
+    assert.ok(existsSync(path.join(dir, 'runner', 'kept')));
+  });
+
+  it('takes that folder before it installs anything, and gives it up whatever happens', () => {
+    const { load } = createRequire(new URL('../backend/package.json', import.meta.url))('js-yaml');
+    const { jobs } = load(readFileSync(new URL('../.github/workflows/release.yml', import.meta.url), 'utf8'));
+    const onMac = Object.values(jobs).filter((job) => JSON.stringify(job).includes('vars.MAC_RUNNER'));
+    assert.equal(onMac.length, 2);
+    const selfHosted = "matrix.os == 'darwin' && runner.environment == 'self-hosted'";
+    for (const { steps } of onMac) {
+      assert.match(steps[0].uses, /^actions\/checkout@/);
+      assert.deepEqual([steps[1].if, steps[1].run], [selfHosted, 'sh scripts/job-home.sh make']);
+      const last = steps.at(-1);
+      assert.deepEqual([last.if, last.run], [`always() && ${selfHosted}`, 'sh scripts/job-home.sh remove']);
+    }
   });
 });
 

@@ -21,6 +21,7 @@ import {
 } from '@ops-console/shared';
 import request from 'supertest';
 import { afterEach, describe, expect, it } from 'vitest';
+import { DaemonLogger } from '../src/common/logger';
 import { WsHub } from '../src/common/ws-hub';
 import { OtlpExporter } from '../src/diagnostics/otlp-exporter';
 import { ResourceMonitor } from '../src/diagnostics/resource-monitor';
@@ -86,7 +87,7 @@ async function receiver(status = 200): Promise<{ url: string; received: Received
 }
 
 describe('daemon log', () => {
-  it('tails the lines it writes, from a cursor, at a level and above, with known secrets masked', async () => {
+  it('tails the lines it writes, from a cursor, at a level and above', async () => {
     const daemon = await start();
     const first = logsPageSchema.parse((await get(daemon, '/diagnostics/logs')).body);
     const cursor = Number(first.meta.next_cursor);
@@ -112,6 +113,15 @@ describe('daemon log', () => {
     expect(after.meta.started_at).toBe(first.meta.started_at);
 
     expect((await get(daemon, '/diagnostics/logs?level=loud')).status).toBe(400);
+  });
+
+  it('writes a control character as its code, and keeps the lines of a stack', () => {
+    const written: string[] = [];
+    const logger = new DaemonLogger((line) => written.push(line));
+    logger.error('branch \u001b]0;pwned\u0007\u009b2J\rgone\n    at run (a.ts:1)', 'git\u001b[2J');
+    expect(written[0]).toMatch(
+      / ERROR \[git\\u001b\[2J\] branch \\u001b\]0;pwned\\u0007\\u009b2J\\u000dgone\n {4}at run \(a\.ts:1\)$/,
+    );
   });
 
   it('leaves out lines below the level the operator set, and logs pushed events while asked to', async () => {
@@ -459,17 +469,16 @@ describe('OTLP export', () => {
   it('takes the URL and headers from the environment, shows header names only, and counts a rejected send', async () => {
     const collector = await receiver(503);
     const daemon = await start({
-      OPS_CONSOLE_OTLP_LOGS_URL: `${collector.url}/v1/logs?token=hidden-value`,
+      OPS_CONSOLE_OTLP_LOGS_URL: `${collector.url}/v1/logs?team=orders`,
       OPS_CONSOLE_OTLP_HEADERS: 'x-api-key=secret-header-value',
     });
     const state = await get(daemon, '/diagnostics/otlp');
     expect(JSON.stringify(state.body)).not.toContain('secret-header-value');
-    expect(JSON.stringify(state.body)).not.toContain('hidden-value');
     expect(state.body.data.logs).toMatchObject({
       source: 'environment',
       variable: 'OPS_CONSOLE_OTLP_LOGS_URL',
       header_names: ['x-api-key'],
-      url: `${collector.url}/v1/logs?token=REDACTED`,
+      url: `${collector.url}/v1/logs?team=orders`,
     });
 
     new Logger('diagnostics-test').warn('a line for the collector');

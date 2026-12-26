@@ -3,6 +3,7 @@ import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { homedir, tmpdir } from 'node:os';
 import path from 'node:path';
 import { PassThrough, type Readable, type Writable } from 'node:stream';
+import { isSecretReference } from '@ops-console/shared';
 import { z } from 'zod';
 import { machinePaths, spawnProgram } from '../common/platform';
 import { HANDOVER_FLAG, waitForHandover } from '../keychain/handover';
@@ -111,14 +112,6 @@ function helperOf(launcher: string, command: string, args: string[]): { helper: 
 /** A helper's name as `ops-console <helper>` takes it, or null for a word that names none. */
 export const helperNamed = (word: string): Helper | null => HELPERS.find((name) => name === word) ?? null;
 
-/** The command a `cmd /c` registration runs; any other command as it is. */
-export function withoutCmd(command: string, args: string[]): { command: string; args: string[] } {
-  const [flag, inner, ...rest] = args;
-  return /^cmd(\.exe)?$/i.test(command) && flag?.toLowerCase() === '/c' && inner !== undefined
-    ? { command: inner, args: rest }
-    : { command, args };
-}
-
 /**
  * A stored env key `@file:<name>` holds a file, not an env var: a server that only reads a key from a file path, as
  * Firebase's does, gets it written to a private folder (mode 700, the file 600) while it runs, then removed.
@@ -127,6 +120,52 @@ export const FILE_PREFIX = '@file:';
 
 /** Stands for that folder in the server's args and env values. */
 export const FILES_DIR = '{{files}}';
+
+/**
+ * A stored env key `@secret` holds a Secret reference whose secret the server reads inside a longer value: an address, a
+ * config file or an `Authorization` header. The secret goes in at the marks below when the server starts, and the
+ * server never gets this entry.
+ */
+export const SECRET_ENTRY = '@secret';
+/** Stands for that secret, as it is. */
+const SECRET_PLAIN = '{{secret}}';
+/** Stands for that secret, encoded for a URL. */
+export const SECRET_IN_URL = '{{secret_url}}';
+/** Stands for that secret as a JSON string. */
+export const SECRET_IN_JSON = '{{secret_json}}';
+/** Stands for the base64 of `user:secret`; the mark carries the user, encoded for a URL. */
+const secretInBasic = (user: string): string => `{{secret_basic:${encodeURIComponent(user)}}}`;
+const SECRET_MARK = /\{\{secret(?:_(url|json|basic):?([^{}]*))?\}\}/g;
+
+const base64 = (text: string): string => Buffer.from(text).toString('base64');
+
+/** The entry the marks are filled from, for a secret that is a Secret reference. */
+export const byReference = (secret: string | null): Record<string, string> =>
+  secret !== null && isSecretReference(secret) ? { [SECRET_ENTRY]: secret } : {};
+
+/** The env var `name` holding `Bearer <secret>`. */
+export const bearerEnv = (name: string, secret: string): Record<string, string> => ({
+  [name]: `Bearer ${isSecretReference(secret) ? SECRET_PLAIN : secret}`,
+  ...byReference(secret),
+});
+
+/** The env var `name` holding `prefix` and the base64 of `user:secret`, as HTTP Basic takes them. */
+export const basicEnv = (name: string, user: string, secret: string, prefix = 'Basic '): Record<string, string> => ({
+  [name]: `${prefix}${isSecretReference(secret) ? secretInBasic(user) : base64(`${user}:${secret}`)}`,
+  ...byReference(secret),
+});
+
+/** The env a server is started with: each mark filled in from the `@secret` entry, and the entry gone. */
+function withSecret({ [SECRET_ENTRY]: secret, ...env }: Record<string, string>): Record<string, string> {
+  if (secret === undefined) return env;
+  const fill = (_mark: string, form: string | undefined, user: string) => {
+    if (form === 'url') return encodeURIComponent(secret);
+    if (form === 'json') return JSON.stringify(secret);
+    if (form === 'basic') return base64(`${decodeURIComponent(user)}:${secret}`);
+    return secret;
+  };
+  return Object.fromEntries(Object.entries(env).map(([key, value]) => [key, value.replace(SECRET_MARK, fill)]));
+}
 
 /** The data folder, where the daemon keeps `runtime.json`. */
 function dataDir(): string {
@@ -148,12 +187,13 @@ export function packagesBase(): string {
 /** The file that exists while a start moves the Keychain items to its app. */
 const handoverFlag = (): string => path.join(dataDir(), HANDOVER_FLAG);
 
-/** The env vars and args with the files written out and `FILES_DIR` filled in; `cleanup` removes the folder. */
+/** The env vars and args with the secret, the files and `FILES_DIR` filled in; `cleanup` removes the files' folder. */
 export async function materialize(
-  env: Record<string, string>,
+  stored: Record<string, string>,
   args: string[],
   base: string = tmpdir(),
 ): Promise<{ env: Record<string, string>; args: string[]; cleanup: () => Promise<void> }> {
+  const env = withSecret(stored);
   const files = Object.entries(env).filter(([key]) => key.startsWith(FILE_PREFIX));
   if (files.length === 0) return { env, args, cleanup: async () => {} };
   await mkdir(base, { recursive: true, mode: 0o700 });
@@ -207,12 +247,13 @@ export function unwrapLauncher(
  * `ops-console mcp-exec <name> -- <command> [args]`: starts the command with the server's env vars from the
  * Keychain, so secrets reach that process and nothing else. They are handed only to the command the console registered
  * for the server, word for word; any other command gets nothing and the launcher exits 2. The environment loses
- * `NODE_OPTIONS`, `NODE_PATH` and `DYLD_*`, which would run code of the caller's choosing beside the secrets. Prints nothing: stdout belongs to the MCP protocol.
+ * `NODE_OPTIONS`, `NODE_PATH` and `DYLD_*`, which would run code of the caller's choosing beside the secrets. Prints
+ * nothing: stdout belongs to the MCP protocol.
  * While a start moves the Keychain items it waits for that, since an item the old app still holds would ask for the
- * password and one in between would read as missing. An `npx -y <package>@latest` command runs the package from its
- * installed version (`npm-packages.ts`). A server that dies within seconds for a missing module has that install
- * removed and is started once more. A server not on the Start with every Session list whose tools are kept starts on
- * demand (`on-demand.ts`). Resolves with the exit code.
+ * password and one in between would read as missing. An `npx -y <package>@latest` command, or one with an exact version,
+ * runs the package from its installed version (`npm-packages.ts`). A server that dies within seconds for a missing
+ * module has that install removed and is started once more. A server not on the Start with every Session list whose
+ * tools are kept starts on demand (`on-demand.ts`). Resolves with the exit code.
  */
 export async function runMcpExec(
   argv: string[],
@@ -248,12 +289,22 @@ export async function runMcpExec(
   const startNow =
     process.env[START_NOW_ENV] === '1' || (await readStartList(onDemand.places.startList)).includes(name);
   const kept = startNow ? null : await readKept(onDemand.places.toolsDir, name, argvId);
-  const first = await packages.prepare(command, ready.args);
+  const first = await packages.prepare(command, ready.args).catch(sayRefused);
+  if (!first) {
+    await ready.cleanup();
+    return 1;
+  }
   const server = () => startPiped(first, env, packages, command, ready.args);
   const code = kept ? await serveOnDemand(agent, kept, server, watch, name) : await passThrough(agent, server(), watch);
   await watch.written();
   await ready.cleanup();
   return code;
+}
+
+/** Says why the server's package cannot start on stderr, which an agent keeps with the server's failure. */
+function sayRefused(error: Error): null {
+  process.stderr.write(`mcp-exec: ${error.message}\n`);
+  return null;
 }
 
 /**
@@ -277,7 +328,11 @@ function startPiped(
   let child: ChildProcessWithoutNullStreams | null = null;
   const run = (prepared: Prepared) => {
     const began = Date.now();
-    const one = spawnProgram(prepared.command, prepared.args, { stdio: ['pipe', 'pipe', 'pipe'], env });
+    const one = spawnProgram(prepared.command, prepared.args, {
+      stdio: ['pipe', 'pipe', 'pipe'],
+      env: { ...env, ...prepared.env },
+      cwd: prepared.cwd,
+    });
     child = one;
     let stderr = '';
     one.stdin.on('error', () => {});
@@ -313,7 +368,8 @@ function startPiped(
     let result = await run(first);
     if (result.code !== 0 && !answered && !stopped && result.ms < QUICK_FAIL_MS && isModuleMissing(result.stderr)) {
       await discardBroken(first, result.stderr);
-      result = await run(await packages.prepare(command, args));
+      const again = await packages.prepare(command, args).catch(sayRefused);
+      if (again) result = await run(again);
     }
     for (const signal of ['SIGINT', 'SIGTERM'] as const) process.off(signal, forward);
     stdout.end();

@@ -53,6 +53,9 @@ export abstract class FakeMcpHost {
   authorizeError: string | null = null;
   /** A refresh is answered with this status, as a token service that is down. */
   tokenFailure: number | null = null;
+  /** Fields the registration's and the token service's answers carry in place of the fake's own. */
+  registrationFields: Record<string, unknown> = {};
+  tokenFields: Record<string, unknown> = {};
   /** The authorization page the metadata names, when not the fake's own. */
   authorizationEndpoint: string | null = null;
   /** The server answers every MCP request, with a token or without one, as a server that needs no sign-in. */
@@ -261,6 +264,7 @@ export abstract class FakeMcpHost {
       grant_types: ['authorization_code', 'refresh_token'],
       response_types: ['code'],
       token_endpoint_auth_method: 'none',
+      ...this.registrationFields,
     });
   }
 
@@ -309,6 +313,7 @@ export abstract class FakeMcpHost {
         token_type: 'Bearer',
         refresh_token: refresh,
         expires_in: 3600,
+        ...this.tokenFields,
       });
       return;
     }
@@ -329,7 +334,13 @@ export abstract class FakeMcpHost {
       next = `refresh-${randomBytes(6).toString('hex')}`;
       this.refreshTokens.add(next);
     }
-    reply(response, 200, { access_token: access, token_type: 'Bearer', refresh_token: next, expires_in: 3600 });
+    reply(response, 200, {
+      access_token: access,
+      token_type: 'Bearer',
+      refresh_token: next,
+      expires_in: 3600,
+      ...this.tokenFields,
+    });
   }
 }
 

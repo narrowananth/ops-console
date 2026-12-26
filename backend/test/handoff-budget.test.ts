@@ -1,6 +1,5 @@
 import { AccessMode, Model } from '@ops-console/shared';
 import { afterEach, describe, expect, it } from 'vitest';
-import { rememberSecret } from '../src/secrets/secret-values';
 import { type AgentDaemon, api, converse, startAgentDaemon } from './agent-fixtures';
 
 type Handler = (input: object, extra: object) => Promise<{ content: { text: string }[] }>;
@@ -59,14 +58,12 @@ describe('a message larger than the model can take', () => {
 });
 
 describe('read_session', () => {
-  it("reads the operator chat's own Session in process, a page or an item at a time, masked", async () => {
+  it("reads the operator chat's own Session in process, a page or an item at a time", async () => {
     const daemon = await start();
-    // A secret the console holds, as a Keychain item it read.
-    rememberSecret('sk-supersecret-4471');
     const id = daemon.createSession({ model: Model.Opus, access_mode: AccessMode.Full });
     daemon.sdk.script({ text: 'First answer.' });
     daemon.sdk.script({ text: 'Second answer.' });
-    await converse(daemon, id, 'the password is sk-supersecret-4471');
+    await converse(daemon, id, 'read the spec');
     await converse(daemon, id, 'carry on');
 
     const read = readSession(daemon);
@@ -77,8 +74,7 @@ describe('read_session', () => {
       ['agent', 'text'],
       ['operator', 'message'],
     ]);
-    expect(page.items[0].text).not.toContain('sk-supersecret-4471');
-    expect(page.items[0].text).toContain('[redacted]');
+    expect(page.items[0].text).toContain('read the spec');
     expect(page.next).toBe(page.items[2].id);
     const rest = JSON.parse((await read({ after: page.next }, {})).content[0]?.text ?? '{}');
     expect(rest).toMatchObject({ items: [{ text: 'Second answer.' }], next: null });

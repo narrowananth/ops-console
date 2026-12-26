@@ -45,7 +45,8 @@ does are daemon settings and hold in every browser. A Repo can set some daemon s
 8. The settings a Repo can set are fixed in `shared/src/repo-settings.ts` (8 of them, among them its default model,
    effort and Access mode, its auto-settle rules, Carry on runs after a restart and `browser.agent_access`). The value in
    force for a Repo is its override, else the daemon's stored value, else the default. A stored override that no longer
-   parses counts as inheriting.
+   parses counts as inheriting. So does one of a setting the Managed policy locks: a Repo cannot set it (409
+   `setting_locked`), and a value saved before the lock can only be cleared.
 9. The Settings for picker sits in the header of each tab whose rows hold a Repo setting: General, Accounts and
    Sessions. It lists Every Repo (the console's own value), then each Repo A to Z with "Sets N of its own" or "Inherits
    every setting". The pick is kept in the address as `?repo=<id>`, so it holds across those tabs and in a copied link. A
@@ -54,7 +55,8 @@ does are daemon settings and hold in every browser. A Repo can set some daemon s
     <Repo>, which makes the Repo inherit every setting. Restore defaults is hidden.
 11. Each such row shows the value in force for the Repo, marked Overridden (with Reset, which makes it inherit again) or
     Inherited. Changing a row saves the Repo's own value and marks it Overridden. Hovering the mark lists where the value
-    comes from, nearest first.
+    comes from, nearest first. A row whose setting is locked shows the Managed by note and its control is disabled; Reset
+    still works.
 12. On Every Repo, a row some Repos set themselves says how many ("2 Repos set their own"), naming them on hover. A click
     asks first, then makes each of them inherit it again.
 13. Every set and reset sends `repo_settings.updated`; every browser reads the overrides and the Repos again.
@@ -103,11 +105,15 @@ does are daemon settings and hold in every browser. A Repo can set some daemon s
     theme in this browser and puts it on. A theme keeps the id it was made with; renaming changes its label only.
     Editing a theme that is not the operator's own edits a copy.
 24. Custom CSS styles the page. `@import`, `image-set()` and any `url()` other than a `data:` address or a `#id` are left
-    out, and the editor says so.
+    out, and the editor says so. All of it is off while the page asks the operator something, so it cannot hide or
+    change the words: an Approval card, a secret request, a confirm dialog, the push hook dialog, a Plan card, a
+    question of the Browser's page, or a card that asks again in its own place before it deletes, disconnects, stops or
+    updates. The theme's colours and fonts stay on. When the theme's text and the surface behind it have a contrast
+    under 2.5:1, or a surface lets the theme's background image through, the console's own colours show for that time.
 25. A card offers Use, Edit, Duplicate, Export and Remove; Select ticks several Custom themes to remove at once.
 26. Import takes a pasted theme file or picked files: the console's own theme JSON or a VS Code colour theme, which is
     converted with a button hover colour that keeps 4.5:1 contrast. A name already here offers Update or Keep both
-    ("<name> 2").
+    ("<name> 2"). A theme with Custom CSS is named as such, and Import asks once more.
 27. Community themes searches Open VSX, sorted by best match, most downloaded, best rated or newest. Import downloads the
     extension through the daemon (20 MB at most, 40 themes per extension, includes nested 8 deep), checks that its
     licence is on the console's list and matches the registry's, and converts its themes into Custom themes. An installed
@@ -122,12 +128,14 @@ does are daemon settings and hold in every browser. A Repo can set some daemon s
 29. Every browser on a theme card makes it the Environment theme (kept in `theme-defaults.json`). Each set carries a
     time: a browser applies a set it has not seen once, then keeps the operator's later choice. The Environment mode
     works the same way. Clearing it writes an empty theme with a new time, so every browser switches to the standard
-    theme once.
+    theme once. After a set by an agent, each browser that applies it shows a notice with the theme's name, whether it
+    carries Custom CSS, and Undo, which puts back what that browser had. When the agent published the theme already on
+    again, the button is Use standard theme.
 30. `ops-console theme show | set <id|file.json> [--id <id>] [--appearance light|dark|system] | clear` reads and sets
     the Environment theme. Given a file, `set` publishes it and picks it; `set --appearance` alone sets the mode.
 31. The agent in the operator's chat has `read_theme` (a guide to restyling the console, the Environment theme and the
     Published themes) and `set_theme` (pick a theme, publish one and pick it, or set the mode). Each `set_theme` call
-    writes an Action Log row.
+    writes an Action Log row. The row, and the Approval card on Cursor, say when the theme carries Custom CSS.
 
 ### Appearance: look, fonts, Session view and rows
 
@@ -329,7 +337,7 @@ does are daemon settings and hold in every browser. A Repo can set some daemon s
 Every Settings action is the operator's own. The agent's only reach here is `read_theme` and `set_theme`, which read and
 write theme files in the data folder, run in every Access mode with no Approval and log each `set_theme` to the Action
 Log. The daemon fetches from Open VSX only when the operator searches or imports there. Account secrets stay in the
-Keychain and are masked wherever they would reach the operator (ADR 0004).
+Keychain, and no API answer returns one (ADR 0004).
 
 ## Database
 
@@ -347,12 +355,13 @@ All routes sit under `/api` behind the session token.
 - `GET /settings/repo-overrides` (removed Repos left out). `PUT /repos/:id/settings/:setting_id` `{ value }`.
   `DELETE /repos/:id/settings/:setting_id`, `DELETE /repos/:id/settings`,
   `DELETE /settings/repo-overrides/:setting_id[?repo_id=…]` (repeatable): 204. 400 `validation_failed` for a bad value;
-  404 `not_found` for an unknown setting or Repo. `repo_settings.updated { repo_ids, setting_ids }`.
-- `GET /themes` → `{ defaults: { theme, theme_set_at, appearance, appearance_set_at }, themes: [...], themes_dir }`; a
-  theme's `background` is its image revision (`<size>-<mtime>`). `PUT /themes/defaults` `{ theme_id?, theme?,
-  appearance? }`, `DELETE /themes/defaults`. `PUT /themes/:id`, `DELETE /themes/:id` (takes its image, and clears the
-  Environment theme if it was this one). `GET|PUT|DELETE /themes/:id/background` (Put body is the image).
-  `GET /themes/open-vsx?query=&sort=`, `POST /themes/open-vsx/imports` `{ id }`. Errors: 400 `validation_failed`
+  404 `not_found` for an unknown setting or Repo; 409 `setting_locked` on a `PUT` of a locked setting.
+  `repo_settings.updated { repo_ids, setting_ids }`.
+- `GET /themes` → `{ defaults: { theme, theme_set_at, appearance, appearance_set_at, set_by_agent }, themes: [...],
+  themes_dir }`; a theme's `background` is its image revision (`<size>-<mtime>`). `PUT /themes/defaults`
+  `{ theme_id?, theme?, appearance? }`, `DELETE /themes/defaults`. `PUT /themes/:id`, `DELETE /themes/:id` (takes its
+  image, and clears the Environment theme if it was this one). `GET|PUT|DELETE /themes/:id/background` (Put body is the
+  image). `GET /themes/open-vsx?query=&sort=`, `POST /themes/open-vsx/imports` `{ id }`. Errors: 400 `validation_failed`
   (reserved id, no colours, too large, wrong image type), 404 `not_found` (unknown theme, no background), 502
   `upstream_failed` (Open VSX). `themes.changed {}` on any change by API, CLI or disk.
 - `GET /keybindings` → `{ rules, issues, path }`; `POST /keybindings` saves a rule (with `replace`); `POST
@@ -385,8 +394,9 @@ All routes sit under `/api` behind the session token.
 
 - `frontend/e2e/settings-infra.spec.ts`, `chat-settings.spec.ts`, `general-preferences.spec.ts`: 1 to 7, 16, 17.
 - `backend/test/repo-settings.test.ts`, `shared/src/repo-settings.test.ts`, `frontend/e2e/settings-scopes.spec.ts`: 8
-  to 12 (13's event is not pinned).
+  to 12 (13's event is not pinned). `backend/test/managed-policy.test.ts`: a locked setting in 8.
 - `backend/test/themes.test.ts`, `frontend/e2e/themes-appearance.spec.ts`, `display-size.spec.ts`: 19 to 37.
+  `frontend/e2e/theme-css-cards.spec.ts`: 24.
 - `frontend/e2e/interface-language-catalogs.spec.ts`, `interface-languages.spec.ts`: 38 to 43.
 - `backend/test/keybindings.test.ts`, `desktop/test/quit-hold.test.ts`, `frontend/e2e/keybindings.spec.ts`,
   `session-keys.spec.ts`, `composer-keys.spec.ts`: 44 to 54.

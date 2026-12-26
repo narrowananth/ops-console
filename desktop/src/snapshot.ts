@@ -1,4 +1,7 @@
 import { execFile } from 'node:child_process';
+import { mkdtemp, readFile, rm } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import path from 'node:path';
 import { SNAPSHOT_TEXT_LIMIT } from '@ops-console/shared';
 
 /** Runs a program; answers its exit code and standard output. Never rejects: a missing program answers code -1. */
@@ -91,10 +94,6 @@ export type SnapShotDeps = {
   run: RunTool;
   /** Whether `program` is on PATH (Linux). */
   has: (program: string) => boolean;
-  /** A fresh file path for the capture to land in. */
-  tempFile: () => string;
-  /** The file's bytes, or null when the tool left none (a cancelled capture). Removes the file. */
-  takeFile: (file: string) => Buffer | null;
   /** macOS: whether the app may record the screen and read other apps' windows. */
   permissions: () => { screen: boolean; accessibility: boolean };
   /** Windows: the clipboard's image as PNG, or null; and opens Snipping Tool's clip. */
@@ -145,12 +144,26 @@ async function readWindowText(deps: SnapShotDeps): Promise<string | null> {
   return null;
 }
 
+/**
+ * The image a tool writes to the path `take` gets, or null when it left none (a cancelled capture). The path is in a
+ * folder only the operator can open, gone afterwards.
+ */
+async function throughFile(take: (file: string) => Promise<unknown>): Promise<Buffer | null> {
+  const folder = await mkdtemp(path.join(tmpdir(), 'ops-console-snapshot-'));
+  try {
+    const file = path.join(folder, 'shot.png');
+    await take(file);
+    const bytes = await readFile(file).catch(() => null);
+    return bytes !== null && bytes.length > 0 ? bytes : null;
+  } finally {
+    await rm(folder, { recursive: true, force: true });
+  }
+}
+
 async function capture(deps: SnapShotDeps): Promise<Buffer | null | 'no-tool'> {
   if (deps.platform === 'win32') return clip(deps);
-  const file = deps.tempFile();
   if (deps.platform === 'darwin') {
-    await deps.run('screencapture', ['-i', '-x', '-t', 'png', file], PICK_MS);
-    return deps.takeFile(file);
+    return throughFile((file) => deps.run('screencapture', ['-i', '-x', '-t', 'png', file], PICK_MS));
   }
   const tool = linuxTool(deps.has);
   if (tool === null) return 'no-tool';
@@ -162,16 +175,14 @@ async function capture(deps: SnapShotDeps): Promise<Buffer | null | 'no-tool'> {
     const region = await deps.run('slurp', [], PICK_MS);
     const geometry = region.stdout.toString('utf8').trim();
     if (region.code !== 0 || geometry === '') return null;
-    await deps.run('grim', ['-g', geometry, file], PICK_MS);
-    return deps.takeFile(file);
+    return throughFile((file) => deps.run('grim', ['-g', geometry, file], PICK_MS));
   }
   const args: Record<Exclude<LinuxTool, 'flameshot' | 'grim'>, string[]> = {
-    'gnome-screenshot': ['-a', '-f', file],
-    spectacle: ['-r', '-b', '-n', '-o', file],
-    scrot: ['-s', '-o', file],
+    'gnome-screenshot': ['-a', '-f'],
+    spectacle: ['-r', '-b', '-n', '-o'],
+    scrot: ['-s', '-o'],
   };
-  await deps.run(tool, args[tool], PICK_MS);
-  return deps.takeFile(file);
+  return throughFile((file) => deps.run(tool, [...args[tool], file], PICK_MS));
 }
 
 /** Snipping Tool's clip: a new image on the clipboard; Escape leaves none, and the wait runs out. */

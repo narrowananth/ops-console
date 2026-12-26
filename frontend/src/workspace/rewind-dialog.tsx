@@ -1,5 +1,6 @@
 import type { SessionCheckpoints } from '@ops-console/shared';
 import { useEffect, useRef } from 'react';
+import { dropWhileAsking } from '../appearance/theme-css';
 import { Button, Spinner } from '../components/ui/button';
 
 /**
@@ -46,6 +47,7 @@ export function RewindDialog({
   useEffect(() => {
     const box = dialog.current;
     if (!box || box.open) return;
+    dropWhileAsking();
     box.showModal();
     cancel.current?.focus();
     return () => box.close();

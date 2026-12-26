@@ -1,4 +1,3 @@
-import { readFile } from 'node:fs/promises';
 import type { Readable, Writable } from 'node:stream';
 import { Server } from '@modelcontextprotocol/sdk/server/index.js';
 import { StdioServerTransport } from '@modelcontextprotocol/sdk/server/stdio.js';
@@ -10,8 +9,8 @@ import {
   ListToolsResultSchema,
   McpError,
 } from '@modelcontextprotocol/sdk/types.js';
-import { runtimeSchema } from '@ops-console/shared';
 import { z } from 'zod';
+import { provenRuntime } from '../common/daemon-proof';
 
 /** The console's own MCP server: in process for Claude Code, through this bridge for an agent without in-process tools. */
 export const CONSOLE_TOOLS_SERVER = 'ops-console';
@@ -51,12 +50,8 @@ export async function runConsoleToolsBridge(
 
   /** The daemon's answer to one request for this run's tools. */
   async function ask(route: 'tools' | 'call', body: object, signal: AbortSignal): Promise<unknown> {
-    let runtime: z.infer<typeof runtimeSchema>;
-    try {
-      runtime = runtimeSchema.parse(JSON.parse(await readFile(runtimeFile as string, 'utf8')));
-    } catch {
-      throw new McpError(ErrorCode.InternalError, 'Ops Console is not running');
-    }
+    const runtime = await provenRuntime(runtimeFile as string);
+    if (runtime === null) throw new McpError(ErrorCode.InternalError, 'Ops Console is not running');
     const answer = await fetch(`http://127.0.0.1:${runtime.port}/api/console-tools/${route}`, {
       method: 'POST',
       headers: { authorization: `Bearer ${runtime.token}`, 'content-type': 'application/json' },

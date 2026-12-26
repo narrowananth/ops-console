@@ -11,10 +11,11 @@ import { setupToolId } from '../src/agent/setup-tools';
 import { ConnectionsModule } from '../src/connections/connections.module';
 import { ConnectionsService } from '../src/connections/connections.service';
 import { ConnectorsModule } from '../src/connectors/connectors.module';
-import { repos } from '../src/db/schema';
+import { actionLog, connections, repos } from '../src/db/schema';
 import { STORE, type Store } from '../src/db/store';
 import type { LocalToolsHost } from '../src/machine/local-tools';
 import { MachineModule } from '../src/machine/machine.module';
+import { materialize } from '../src/mcp/launcher';
 import { McpServersModule } from '../src/mcp/mcp-servers.module';
 import { ReposModule } from '../src/repos/repos.module';
 import type { KeychainItem, LocalKeychain } from '../src/setup-tools/local-sources';
@@ -29,6 +30,7 @@ import { FakeKeychain } from './fakes/keychain';
 import { mac } from './fakes/mac-host';
 import { FakeMicrosoft365 } from './fakes/microsoft-365';
 import { FakeProbe } from './fakes/probe';
+import { fakeProgram } from './helpers';
 
 /** Other apps' Keychain items; tests never touch the login Keychain. */
 class FakeLocalKeychain implements LocalKeychain {
@@ -54,14 +56,15 @@ const SAVE = { ...PG, name: 'pg-orders', env: 'dev' };
 type Answer = { content: { type: string; text?: string }[]; isError?: boolean };
 type Handler = (args: Record<string, unknown>, extra: unknown) => Promise<Answer>;
 
-/** `machine` is this Mac as `find_local_databases` scans it. */
-async function start(machine?: LocalToolsHost) {
+/** `machine` is this Mac as `find_local_databases` scans it; `op` is a stand-in for 1Password's CLI. */
+async function start(machine?: LocalToolsHost, op?: string) {
   const tester = new FakeConnectionTester();
   const keychain = new FakeKeychain();
   const ms365 = await FakeMicrosoft365.start();
   const daemon = await startAgentDaemon({
     fixtureKinds: false,
     keychain,
+    op,
     modules: [
       ...(machine ? [MachineModule.forRoot({ localTools: machine })] : []),
       McpServersModule.forRoot({ probe: new FakeProbe(), launcher: '/opt/ops-console/bin/ops-console' }),
@@ -400,6 +403,33 @@ describe('a secret never reaches the agent', () => {
     expect((await ctx.http.post('/sessions/no-such/pasted-secrets', { value: 'x' })).status).toBe(404);
     expect((await ctx.http.post(`/sessions/${id}/pasted-secrets`, { value: '' })).status).toBe(400);
     seen.close();
+  });
+
+  it('checks a database with the secret a Secret reference names, and saves the reference', async () => {
+    const ctx = await start(undefined, fakeProgram(path.resolve(import.meta.dirname, 'fakes/op.mjs')));
+    const id = await ctx.session();
+    const save = await ctx.call(id, 'save_connection', { ...SAVE, secret: 'op://Dev/db/password' });
+    const answer = await save.run();
+    expect(JSON.parse(answer.content[0]?.text ?? '')).toMatchObject({ saved: true, check: { status: 'ok' } });
+    const { env } = await materialize(ctx.tester.runs[0]?.launch.env ?? {}, []);
+    expect(env.DSN).toContain('reader:s3cr3t-pass-1@db.example.com');
+    const saved = (await ctx.http.get('/connections')).body.data[0];
+    expect(ctx.keychain.values.get(`connection:${saved.id}`)).toBe('op://Dev/db/password');
+  });
+
+  it('answers a check whose error repeats a typed secret with its placeholder', async () => {
+    const ctx = await start();
+    const id = await ctx.session();
+    await ctx.http.post(`/sessions/${id}/pasted-secrets`, { value: 'pasted/pw@789' });
+    const detail = 'no login with pasted/pw@789 at postgres://ops:pasted%2Fpw%40789@db';
+    ctx.tester.next = { status: HealthStatus.Auth, latency_ms: null, detail };
+    for (const [tool, input] of [
+      ['test_connection', PG],
+      ['save_connection', SAVE],
+    ] as const) {
+      const answer = await (await ctx.call(id, tool, { ...input, secret: '{{secret:1}}' })).run();
+      expect(answer.content[0]?.text, tool).toContain('no login with {{secret:1}} at postgres://ops:{{secret:1}}@db');
+    }
   });
 
   it('masks the secrets of a file and a page it reads, and a test still gets the real one', async () => {
@@ -742,6 +772,86 @@ describe('the agent creates, changes and deletes Connections', () => {
       'events',
     ]);
   });
+
+  it('refuses a new Connection or MCP Server name with two underscores in a row', async () => {
+    const ctx = await start();
+    const id = await ctx.session(AccessMode.Full);
+    await ctx.http.post('/connections', { ...SAVE, secret: 'pw-123456' });
+    const refused: [string, Record<string, unknown>][] = [
+      ['save_connection', { ...SAVE, name: 'ops-console__orders', secret: 'pw-123456' }],
+      ['update_connection', { name: 'pg-orders', rename: 'ops-console__orders' }],
+      ['add_mcp_server', { name: 'ops-console__docs', url: 'https://mcp.example.com/mcp' }],
+    ];
+    for (const [tool, input] of refused) {
+      const answer = await (await ctx.call(id, tool, input)).run();
+      expect(answer.isError, tool).toBe(true);
+      expect(answer.content[0]?.text, tool).toContain('name');
+    }
+    const names = async (list: string) =>
+      ((await ctx.http.get(list)).body.data as { name: string }[]).map((row) => row.name);
+    expect(await names('/connections')).toEqual(['pg-orders']);
+    expect(await names('/mcp-servers')).not.toContain('ops-console__docs');
+  });
+
+  it('still renames and deletes a Connection saved earlier with two underscores in its name', async () => {
+    const ctx = await start();
+    const id = await ctx.session(AccessMode.Full);
+    await savedAs(ctx, 'ops-console__orders');
+    expect((await ctx.http.get('/connections')).body.data).toEqual([
+      expect.objectContaining({ name: 'ops-console__orders' }),
+    ]);
+    expect(
+      json(await (await ctx.call(id, 'update_connection', { name: 'ops-console__orders', rename: 'orders' })).run()),
+    ).toMatchObject({ updated: true, connection: { name: 'orders' } });
+    await ctx.daemon.app.get(ConnectionsService).settled();
+    await rename(ctx, 'ops-console__orders');
+    expect(
+      (await (await ctx.call(id, 'delete_connection', { name: 'ops-console__orders' })).run()).isError,
+    ).toBeFalsy();
+    expect((await ctx.http.get('/connections')).body.data).toEqual([]);
+  });
+});
+
+/** Gives the one saved Connection a name the API no longer takes, as an earlier version stored it. */
+async function rename(ctx: Awaited<ReturnType<typeof start>>, name: string): Promise<string> {
+  await ctx.daemon.app.get(ConnectionsService).settled();
+  ctx.daemon.app.get<Store>(STORE).write((tx) => tx.update(connections).set({ name }).run());
+  return ((await ctx.http.get('/connections')).body.data as { id: string }[])[0]?.id ?? '';
+}
+
+async function savedAs(ctx: Awaited<ReturnType<typeof start>>, name: string): Promise<string> {
+  await ctx.http.post('/connections', { ...SAVE, secret: 'pw-123456' });
+  return rename(ctx, name);
+}
+
+describe('a Connection whose name starts like the console', () => {
+  const step = {
+    tool: 'mcp__ops-console__orders__execute_sql',
+    input: { sql: 'delete from orders' },
+  };
+
+  it.each([AccessMode.Supervised, AccessMode.AcceptEdits])(
+    'asks about its tools and logs them for the Connection, in %s',
+    async (mode) => {
+      const ctx = await start();
+      const connection = await savedAs(ctx, 'ops-console__orders');
+      const id = await ctx.session(mode);
+      ctx.daemon.sdk.script(step);
+      await ctx.http.post(`/sessions/${id}/messages`, { text: 'go' });
+      const [approval] = await until(ctx.pending, (list) => list.length === 1, 'the Approval');
+      expect(ctx.daemon.sdk.ran).toEqual([]);
+      await ctx.http.post(`/approvals/${approval?.id}/decision`, { decision: 'denied' });
+      await ctx.idle(id);
+      expect(ctx.daemon.app.get<Store>(STORE).db.select().from(actionLog).all()).toEqual([
+        expect.objectContaining({
+          kind: 'query',
+          target: 'ops-console__orders',
+          connectionId: connection,
+          outcome: 'denied',
+        }),
+      ]);
+    },
+  );
 });
 
 describe('the agent saves a database it is given or finds, without asking first', () => {

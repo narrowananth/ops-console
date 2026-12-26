@@ -12,7 +12,6 @@ import type { z } from 'zod';
 import { afterCursor, toPage } from '../common/pagination';
 import { actionLog, nowIso } from '../db/schema';
 import { type Emit, STORE, type Store, type Tx } from '../db/store';
-import { redact } from './redact';
 
 type ActionLogDbRow = typeof actionLog.$inferSelect;
 
@@ -49,7 +48,7 @@ function toActionLogRow(row: ActionLogDbRow): ActionLogRow {
 export class ActionLogService {
   constructor(@Inject(STORE) private readonly store: Store) {}
 
-  /** A `pending` row, written before the call runs. The command is redacted here, before it is stored. */
+  /** A `pending` row, written before the call runs. */
   start(action: ActionToLog): string {
     return this.store.write((tx, emit) => {
       const row = tx
@@ -60,7 +59,7 @@ export class ActionLogService {
           kind: action.kind,
           sessionId: action.sessionId,
           target: action.target,
-          command: redact(action.command),
+          command: action.command,
           connectionId: action.connectionId ?? null,
         })
         .returning()

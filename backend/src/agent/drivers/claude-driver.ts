@@ -48,8 +48,9 @@ import { CliProxyService, viaCliProxy } from '../../accounts/cliproxy.service';
 import { ConsoleRelay } from '../../accounts/console-relay';
 import { ActionLogService } from '../../action-log/action-log.service';
 import { classifyCall, mcpTool } from '../../action-log/classify';
-import { redact } from '../../action-log/redact';
 import { claudeEnv } from '../../claude-cli/claude-cli';
+import { DATA_DIR } from '../../common/data-dir';
+import { pastProxy } from '../../common/outbound-http';
 import { alerts, connectors, disabledMcpServers, repos as repoRows } from '../../db/schema';
 import { STORE, type Store } from '../../db/store';
 import { KEYCHAIN, type Keychain } from '../../keychain/keychain';
@@ -72,6 +73,7 @@ import {
   abandonedStep,
   attachResult,
   blockParts,
+  commandSummary,
   contentSchema,
   EDIT_TOOLS,
   questionInputSchema,
@@ -87,7 +89,7 @@ import { claudeQuestion, QUESTION_DISMISSED } from '../questions';
 import { ReachableConnections } from '../reachable-connections';
 import { saidIn } from '../run-failure';
 import { RunStepsLog } from '../run-steps';
-import { isOperatorChat, isTriggerRun, type Run, RunRegistry } from '../runs';
+import { isOperatorChat, isTriggerRun, keepsNotes, type Run, RunRegistry } from '../runs';
 import { SessionKinds } from '../session-kinds';
 import { extraRepoIds, modelOptionsOf, type SessionRow, SessionsService } from '../sessions.service';
 import { SETUP_INSTRUCTIONS } from '../setup-tools';
@@ -155,17 +157,6 @@ const SDK_EFFORT: Record<Effort, EffortLevel> = {
   [Effort.Max]: 'max',
   [Effort.Ultrathink]: 'max',
 };
-
-const HIDDEN_TEXT_WARNING =
-  'Part of this command is hidden as a secret, and it runs as written. Deny it unless you know what the hidden part does.';
-
-/** What an Approval shows for a command. Redaction can hide a script inside a secret-looking assignment: say so. */
-function commandSummary(toolName: string, input: Record<string, unknown>): string {
-  const shown = stepText(toolName, input);
-  return toolName === 'Bash' && shown !== `$ ${String(input.command ?? '')}`
-    ? `${shown}\n${HIDDEN_TEXT_WARNING}`
-    : shown;
-}
 
 /** The servers needing a sign-in, as far as a check says within 3 seconds; one that fails or hangs holds up no run. */
 function signInsWithin(checks: SignInChecks, accountId: string, except: string[]): Promise<{ label: string }[]> {
@@ -260,6 +251,7 @@ export class ClaudeDriver implements AgentDriver, OnModuleDestroy {
     @Inject(HandoffSettings) private readonly handoff: HandoffSettings,
     @Inject(McpApps) private readonly mcpApps: McpApps,
     @Inject(ClaudeModels) private readonly claudeModels: ClaudeModels,
+    @Inject(DATA_DIR) private readonly dataDir: string,
     @Optional() @Inject(SIGN_IN_CHECKS) private readonly signInChecks?: SignInChecks,
   ) {}
 
@@ -687,9 +679,9 @@ export class ClaudeDriver implements AgentDriver, OnModuleDestroy {
     // The run's Trigger skill, or a skill message's own.
     const held = run.skills;
     // The run's skills sit in a folder of their own.
-    const skillFolder = held.length > 0 ? path.join(skillRunsDir(), crypto.randomUUID()) : null;
+    const skillFolder = held.length > 0 ? path.join(skillRunsDir(this.dataDir), crypto.randomUUID()) : null;
     // The default skills for documents and diagrams load in every run but a pull request action's, from a copy of their own.
-    const defaultsFolder = run.prAction === null ? defaultSkillsFolder(run.sessionId) : null;
+    const defaultsFolder = run.prAction === null ? defaultSkillsFolder(this.dataDir, run.sessionId) : null;
     // A Trigger run sees only the skills it is given. A Session message sees every skill in reach, and a skill message
     // adds its own.
     const trigger = isTriggerRun(run);
@@ -746,7 +738,7 @@ export class ClaudeDriver implements AgentDriver, OnModuleDestroy {
       cwd: run.workingDir,
       ...(account.program === null ? {} : { pathToClaudeCodeExecutable: account.program }),
       ...(Object.keys(launchFlags).length === 0 ? {} : { extraArgs: launchFlags }),
-      // A folder that holds pull request code never adds its own settings, hooks, servers or memory to the run.
+      // A folder that holds pull request code adds no settings, hooks, servers or CLAUDE.md of its own to the run.
       ...(run.projectSettings ? {} : { settingSources: ['user' as const] }),
       ...(scope.none ? { strictMcpConfig: true } : {}),
       // The operator's attached files sit outside the working folder; the agent reads them without asking.
@@ -767,11 +759,11 @@ export class ClaudeDriver implements AgentDriver, OnModuleDestroy {
       ...(run.interactionMode === InteractionMode.Plan
         ? { permissionMode: 'plan' as const }
         : {
-            permissionMode: PERMISSION_MODES[session.accessMode],
-            allowDangerouslySkipPermissions: session.accessMode === AccessMode.Full,
+            permissionMode: PERMISSION_MODES[run.accessMode],
+            allowDangerouslySkipPermissions: run.accessMode === AccessMode.Full,
           }),
       ...(resume === null ? {} : { resume, ...(run.resumeAt === null ? {} : { resumeSessionAt: run.resumeAt }) }),
-      env: {
+      env: pastProxy({
         ...claudeEnv(configDir),
         // The account's own Environment, under the names the console sets for the run (docs/specs/agents-and-accounts.md).
         ...(await this.accounts.envFor(account)),
@@ -791,8 +783,9 @@ export class ClaudeDriver implements AgentDriver, OnModuleDestroy {
                 }),
         ...(await this.githubEnv()),
         CLAUDE_CODE_MCP_STARTUP_WAIT_MS: scope.none ? '0' : MCP_STARTUP_WAIT_MS,
+        ...(keepsNotes(run) ? {} : { CLAUDE_CODE_DISABLE_AUTO_MEMORY: '1' }),
         ...(run.resumeTurn ? { CLAUDE_CODE_RESUME_INTERRUPTED_TURN: '1' } : {}),
-      },
+      }),
       includePartialMessages: true,
       abortController: run.abort,
       // The console's own tools: the agent asks, the daemon pushes and opens the pull request as the operator.
@@ -817,9 +810,12 @@ export class ClaudeDriver implements AgentDriver, OnModuleDestroy {
         ...(chosen.fast ? { fastMode: true } : {}),
         ...(chosen.thinking ? {} : { alwaysThinkingEnabled: false }),
         ...(chosen.ultracode ? { ultracode: true } : {}),
+        // With its notes off, Claude Code still lets the agent edit the notes folder without asking, so the folder it
+        // knows is one nothing reads.
+        ...(keepsNotes(run) ? {} : { autoMemoryDirectory: path.join(skillRunsDir(this.dataDir), 'no-notes') }),
       },
       hooks: {
-        PreToolUse: [{ hooks: [this.beforeTool(run)] }],
+        PreToolUse: [{ hooks: [this.beforeTool(run, new Set(consoleTools.toolNames))] }],
         PostToolUse: [{ hooks: [this.afterTool(run)] }],
         PostToolUseFailure: [{ hooks: [this.afterTool(run)] }],
       },
@@ -1141,10 +1137,12 @@ export class ClaudeDriver implements AgentDriver, OnModuleDestroy {
 
   /**
    * `PreToolUse` runs before every other permission step, in every mode: it opens the call's run step and writes the
-   * Action Log row for a Bash or MCP call before the call runs. It holds back nothing. The console's own tools run at
-   * once in every Access mode; any other call goes on to Claude Code's own permission step.
+   * Action Log row for a shell command, a Skill or an MCP call before the call runs. It holds back nothing. It
+   * allows the tools the console offered this run (`consoleTools`) in every Access mode; in plan mode Claude Code asks
+   * all the same about one that is not annotated read only. Any other call, a tool of a server with a name like the
+   * console's too, goes on to Claude Code's own permission step.
    */
-  private beforeTool(run: Run): HookCallback {
+  private beforeTool(run: Run, consoleTools: ReadonlySet<string>): HookCallback {
     return async (input): Promise<HookJSONOutput> => {
       if (input.hook_event_name !== 'PreToolUse') return {};
       await run.fetching;
@@ -1156,20 +1154,20 @@ export class ClaudeDriver implements AgentDriver, OnModuleDestroy {
         tool: input.tool_name,
         summary: stepText(input.tool_name, toolInput),
       });
-      const mcp = mcpTool(input.tool_name);
-      if (mcp?.server === CONSOLE_TOOLS_SERVER) {
+      if (consoleTools.has(input.tool_name)) {
         const logged = this.tools.loggedCall(run, input.tool_name, toolInput, input.tool_use_id);
         if (logged) this.logCall(run, input.tool_use_id, logged);
         return {
           hookSpecificOutput: {
             hookEventName: 'PreToolUse',
             permissionDecision: 'allow',
-            permissionDecisionReason: "The console's own tools run at once.",
+            permissionDecisionReason: 'The console offers this tool to the run.',
           },
         };
       }
-      const call = classifyCall(input.tool_name, toolInput, run.workingDir);
+      const call = classifyCall(input.tool_name, toolInput, run.workingDir, this.isConnection);
       if (!call) return {};
+      const mcp = mcpTool(input.tool_name, this.isConnection);
       const connection = mcp ? this.connections.find(mcp.server) : null;
       this.logCall(run, input.tool_use_id, {
         ...call,
@@ -1180,6 +1178,8 @@ export class ClaudeDriver implements AgentDriver, OnModuleDestroy {
       return {};
     };
   }
+
+  private readonly isConnection = (server: string): boolean => this.connections.find(server) !== null;
 
   /** The call's Action Log row, before it runs. */
   private logCall(
@@ -1201,14 +1201,14 @@ export class ClaudeDriver implements AgentDriver, OnModuleDestroy {
       } else this.steps.finish(input.tool_use_id, { ok: false, error: input.error });
       // A failed call to a Connection's server checks it again, so a bad credential shows in the Sessions that use it.
       if (input.hook_event_name === 'PostToolUseFailure') {
-        const mcp = mcpTool(input.tool_name);
+        const mcp = mcpTool(input.tool_name, this.isConnection);
         const connection = mcp ? this.connections.find(mcp.server) : null;
         if (connection) this.connections.failed(connection.id);
       }
       const row = run.toolRows.get(input.tool_use_id);
       if (!row) return {};
       if (input.hook_event_name === 'PostToolUse') this.actionLog.finish(row, ActionOutcome.Ok);
-      else this.actionLog.finish(row, ActionOutcome.Failed, redact(input.error).slice(0, 500));
+      else this.actionLog.finish(row, ActionOutcome.Failed, input.error.slice(0, 500));
       return {};
     };
   }

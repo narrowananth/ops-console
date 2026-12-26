@@ -204,6 +204,13 @@ export const isOperatorChat = (run: {
 export const isTriggerRun = (run: { purpose: RunPurpose; prAction: PrAction | null }): boolean =>
   run.purpose !== RunPurpose.Chat || run.prAction !== null;
 
+/**
+ * The run may read and save the notes its agent keeps between runs. Every run of a Repo shares them, so a run that works
+ * on text other people wrote, a Verification or a folder that holds pull request code, has none.
+ */
+export const keepsNotes = (run: { purpose: RunPurpose; projectSettings: boolean }): boolean =>
+  run.projectSettings && run.purpose !== RunPurpose.Verify;
+
 export class RunRegistry {
   private readonly runs = new Map<string, Run>();
 

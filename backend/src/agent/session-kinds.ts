@@ -22,8 +22,11 @@ export type SessionKindHandler = {
   removed?: (session: SessionRow, options: RemoveOptions) => Promise<void>;
   /** `pr_review` Sessions take no messages from the operator. */
   acceptsMessages: boolean;
-  /** `POST /sessions` for this kind. A kind without it is made by the backend only. */
-  create?: (body: unknown) => Promise<Session> | Session;
+  /**
+   * `POST /sessions` for this kind. A kind without it is made by the backend only. `prNumber` names the pull request
+   * whose code the Session works on, which no request body can.
+   */
+  create?: (body: unknown, prNumber?: number) => Promise<Session> | Session;
   /** Runs after each run ends, such as reading which branch the agent worked on. Its errors are ignored. */
   afterRun?: (session: SessionRow, run: { startedAt: string; workingDir: string }) => Promise<void>;
   /** Appended to Claude Code's system prompt on this kind's runs. */

@@ -296,6 +296,7 @@ test('a push that would run an unapproved pre-push hook shows the hook, and Appr
   const hook = page.getByRole('dialog', { name: "Approve orders-api's pre-push hook" });
   await expect(hook).toContainText('$GIT_DIR/hooks/pre-push');
   await expect(hook).toContainText('pnpm test');
+  await expect(hook).toContainText('Scripts and programs the hook starts are not part of the approval');
   await hook.getByRole('button', { name: 'Approve and push' }).click();
   await expect(hook).toHaveCount(0);
   await expect.poll(() => sent.length).toBe(2);

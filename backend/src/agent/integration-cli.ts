@@ -1,5 +1,4 @@
 import { z } from 'zod';
-import { redact } from '../action-log/redact';
 import { execProgram } from '../common/platform';
 
 const exec = execProgram;
@@ -17,7 +16,7 @@ export type IntegrationInput = z.infer<typeof integrationInputSchema>;
 
 /** What the agent's `run_integration` tool calls. */
 export interface IntegrationRunner {
-  /** Runs a command as the operator. Output is redacted and cut to a size the agent can read. */
+  /** Runs a command as the operator. Output is cut to a size the agent can read. */
   run(input: IntegrationInput): Promise<{ text: string; ok: boolean }>;
 }
 
@@ -97,6 +96,5 @@ export async function runCli(
 }
 
 function cap(text: string): string {
-  const safe = redact(text);
-  return safe.length > OUTPUT_CHARS ? `${safe.slice(0, OUTPUT_CHARS)}\n… cut at ${OUTPUT_CHARS} characters.` : safe;
+  return text.length > OUTPUT_CHARS ? `${text.slice(0, OUTPUT_CHARS)}\n… cut at ${OUTPUT_CHARS} characters.` : text;
 }

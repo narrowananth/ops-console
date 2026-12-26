@@ -12,7 +12,6 @@ import { LoginEnv } from '../processes/login-env';
 import { COMMIT_HOOKS, GIT, Git, HookFailed } from '../repos/git';
 import { hookPackagesNeeded } from '../repos/hook-packages';
 import { type OutputLine, streamProcess } from '../repos/stream-process';
-import { maskSecrets } from '../secrets/secret-values';
 
 /** A package install that takes longer is given up. */
 const INSTALL_TIMEOUT_MS = 15 * 60_000;
@@ -91,7 +90,7 @@ export class HookCommits {
   }
 
   output(run: GitRun, line: OutputLine): void {
-    this.progress(run, GitActionProgressKind.Output, { stream: line.stream, text: maskSecrets(line.text) });
+    this.progress(run, GitActionProgressKind.Output, { stream: line.stream, text: line.text });
   }
 
   progress(run: GitRun, kind: GitActionProgressKind, fields: Partial<GitActionProgress>): void {

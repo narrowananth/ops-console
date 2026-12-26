@@ -352,7 +352,8 @@ function ImportDialog({ onClose }: { onClose: (message?: string) => void }) {
   const files = useRef<HTMLInputElement>(null);
   const [text, setText] = useState('');
   const [error, setError] = useState<string | null>(null);
-  const [pending, setPending] = useState<ThemeDefinition[] | null>(null);
+  const [pending, setPending] = useState<{ themes: ThemeDefinition[]; clash: boolean; errors: string[] } | null>(null);
+  const styled = pending?.themes.filter((theme) => theme.css) ?? [];
 
   useEffect(() => {
     const box = dialog.current;
@@ -368,7 +369,8 @@ function ImportDialog({ onClose }: { onClose: (message?: string) => void }) {
       const source = themeSource(id);
       return allThemesHave(id) && (source === 'custom' || source === 'published');
     });
-    if (clashes.length > 0) return setPending(themes);
+    const clash = clashes.length > 0;
+    if (clash || themes.some((theme) => theme.css)) return setPending({ themes, clash, errors });
     finish(themes, 'update', errors);
   };
 
@@ -399,10 +401,20 @@ function ImportDialog({ onClose }: { onClose: (message?: string) => void }) {
           Import themes
         </h2>
         {pending ? (
-          <p className="m-0 text-[13px] text-neutral-700">
-            {pending.length === 1 ? 'A theme with this name is' : 'Themes with these names are'} already here. Update
-            them, or keep both?
-          </p>
+          <>
+            {styled.length > 0 && (
+              <p className="m-0 text-[13px] text-neutral-700">
+                {styled.map((theme) => theme.label).join(', ')} {styled.length === 1 ? 'carries' : 'carry'} Custom CSS,
+                which can restyle any part of the page.
+              </p>
+            )}
+            {pending.clash && (
+              <p className="m-0 text-[13px] text-neutral-700">
+                {pending.themes.length === 1 ? 'A theme with this name is' : 'Themes with these names are'} already
+                here. Update them, or keep both?
+              </p>
+            )}
+          </>
         ) : (
           <>
             <p className="m-0 text-[13px] text-neutral-700">
@@ -445,11 +457,20 @@ function ImportDialog({ onClose }: { onClose: (message?: string) => void }) {
         </Button>
         {pending ? (
           <>
-            <Button className="px-3 py-1.5 text-xs" onClick={() => finish(pending, 'keep-both')}>
-              Keep both
-            </Button>
-            <Button variant="primary" className="px-3 py-1.5 text-xs" onClick={() => finish(pending, 'update')}>
-              Update
+            {pending.clash && (
+              <Button
+                className="px-3 py-1.5 text-xs"
+                onClick={() => finish(pending.themes, 'keep-both', pending.errors)}
+              >
+                Keep both
+              </Button>
+            )}
+            <Button
+              variant="primary"
+              className="px-3 py-1.5 text-xs"
+              onClick={() => finish(pending.themes, 'update', pending.errors)}
+            >
+              {pending.clash ? 'Update' : 'Import'}
             </Button>
           </>
         ) : (

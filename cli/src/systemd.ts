@@ -72,7 +72,7 @@ async function load(): Promise<ServiceResult> {
 
 /** With no user manager: the daemon runs on its own, its pid in the data folder, until logout or `stop`. */
 async function startDetached(spec: DaemonSpec): Promise<ServiceResult> {
-  await mkdir(path.dirname(PID_FILE), { recursive: true });
+  await mkdir(path.dirname(PID_FILE), { recursive: true, mode: 0o700 });
   const out = openSync(spec.logFile, 'a');
   const child = spawn(spec.program, spec.args, {
     cwd: spec.workingDir,

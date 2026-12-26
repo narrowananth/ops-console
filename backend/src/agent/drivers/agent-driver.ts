@@ -76,6 +76,11 @@ export interface AgentDriver {
   messages?(session: SessionRow, running: boolean): Promise<Message[]>;
   /** `supports.goals` `controls`: pauses, clears or reads the Session's goal with no run going. */
   goal?(session: SessionRow, op: GoalControl): Promise<void>;
+  /**
+   * Has the agent delete these threads from its own databases too. It finds a thread by its file, so this goes before
+   * the console deletes that. It never rejects: an agent that does not answer must not keep the files on disk.
+   */
+  deleteThreads?(ids: string[]): Promise<void>;
 }
 
 /** What each agent supports, for code that only needs to know, such as a Session's view. */

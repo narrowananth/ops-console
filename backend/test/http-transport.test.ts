@@ -1,6 +1,7 @@
 import { Agent, createServer, get as httpGet, type Server } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { Controller, Get, Module } from '@nestjs/common';
+import { AGENT_PAGE_PATH } from '@ops-console/shared';
 import request from 'supertest';
 import { afterEach, describe, expect, it } from 'vitest';
 import { WebSocket } from 'ws';
@@ -81,6 +82,43 @@ describe('http transport', () => {
       .set('Origin', `http://127.0.0.1:${daemon.port}`)
       .set('Sec-Fetch-Site', 'same-origin');
     expect(own.status).toBe(200);
+  });
+
+  it('lets a tab open the home page from a file, as `ops-console open` does, and no other address', async () => {
+    const daemon = await start();
+    const from = (method: 'get' | 'post', path: string, dest: string, mode = 'navigate') =>
+      request(daemon.url)
+        [method](path)
+        .set({ 'Sec-Fetch-Site': 'cross-site', 'Sec-Fetch-Mode': mode, 'Sec-Fetch-Dest': dest });
+    expect((await from('get', '/', 'document')).body.error?.code).not.toBe('cross_site');
+    for (const refused of [
+      await from('get', '/settings', 'document'),
+      await from('get', '/api/health', 'document').set(local(daemon)),
+      await from('post', '/', 'document'),
+      await from('get', '/', 'iframe'),
+      await from('get', '/', 'empty', 'no-cors'),
+    ]) {
+      expect(refused.status).toBe(403);
+      expect(refused.body.error.code).toBe('cross_site');
+    }
+  });
+
+  it('lets an agent’s page load its own frame again, which a sandbox makes cross-site, and nothing else', async () => {
+    const daemon = await start();
+    const from = (path: string, dest: string, mode = 'navigate') =>
+      request(daemon.url)
+        .get(path)
+        .set({ 'Sec-Fetch-Site': 'cross-site', 'Sec-Fetch-Mode': mode, 'Sec-Fetch-Dest': dest });
+    expect((await from(AGENT_PAGE_PATH, 'iframe')).body.error?.code).not.toBe('cross_site');
+    for (const refused of [
+      await from(AGENT_PAGE_PATH, 'document'),
+      await from(AGENT_PAGE_PATH, 'empty', 'cors'),
+      await from('/', 'iframe'),
+      await from('/api/health', 'iframe').set(local(daemon)),
+    ]) {
+      expect(refused.status).toBe(403);
+      expect(refused.body.error.code).toBe('cross_site');
+    }
   });
 
   it('refuses a socket another site opens', async () => {

@@ -17,7 +17,8 @@ const SNIPPET = 160;
 
 /** The words a message shows: its text, steers, code, questions and plans, as the find bar reads them. */
 function textOf(message: Message): string {
-  return message.parts.map((part) => ('text' in part && typeof part.text === 'string' ? part.text : '')).join('\n');
+  const text = message.parts.map((part) => ('text' in part && typeof part.text === 'string' ? part.text : ''));
+  return text.join('\n');
 }
 
 /** The match with some text around it, on one line. */

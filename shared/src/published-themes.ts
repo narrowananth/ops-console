@@ -75,6 +75,8 @@ export const themeDefaultsSchema = z.object({
   theme_set_at: z.string().default(''),
   appearance: z.union([z.enum(ThemeDefaultAppearance), z.literal('')]).default(''),
   appearance_set_at: z.string().default(''),
+  /** The latest set came from an agent: the browser that applies it says so and offers an undo. */
+  set_by_agent: z.boolean().default(false),
 });
 export type ThemeDefaults = z.infer<typeof themeDefaultsSchema>;
 
@@ -83,6 +85,7 @@ export const EMPTY_THEME_DEFAULTS: ThemeDefaults = {
   theme_set_at: '',
   appearance: '',
   appearance_set_at: '',
+  set_by_agent: false,
 };
 
 /** `GET /themes`: the Environment theme and mode, the Published themes, and where their files live. */

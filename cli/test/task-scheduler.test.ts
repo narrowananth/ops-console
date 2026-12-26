@@ -41,7 +41,10 @@ const server = createServer((request, response) => {
 });
 server.listen(0, '127.0.0.1', () => {
   mkdirSync(data, { recursive: true });
-  writeFileSync(path.join(data, 'runtime.json'), JSON.stringify({ port: server.address().port, token: 't' }));
+  writeFileSync(path.join(data, 'daemon.lock'), process.pid + '\\n');
+  const { port } = server.address();
+  const runtime = { pid: process.pid, port, version: '1.0.0', started_at: '', token: 't' };
+  writeFileSync(path.join(data, 'runtime.json'), JSON.stringify(runtime));
   console.log('started in', process.cwd(), 'for', data);
 });
 `,

@@ -1,7 +1,15 @@
-import { mkdir, symlink, writeFile } from 'node:fs/promises';
+import { mkdir, readFile, symlink, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { describe, expect, it } from 'vitest';
-import { parseLsof, parseNetTcp, parseSs, readListeners, readProcListeners } from '../src/common/listeners';
+import {
+  parseLsof,
+  parseNetstat,
+  parseNetTcp,
+  parseProcNet,
+  parseSs,
+  readListeners,
+  readProcListeners,
+} from '../src/common/listeners';
 import { familyOf, parseCimTable, processTable } from '../src/processes/process-tree';
 import { tempDir } from './helpers';
 
@@ -145,8 +153,47 @@ describe("Linux's own socket tables, where neither ss nor lsof is installed", ()
     ]);
   });
 
+  it('names the user each listening socket belongs to, a process it cannot read included', async () => {
+    const root = await fakeProc([]);
+    const table = await readFile(path.join(root, 'net', 'tcp'), 'utf8');
+    expect(parseProcNet(table).map(({ port, uid }) => ({ port, uid }))).toEqual([
+      { port: 5173, uid: 1000 },
+      { port: 5432, uid: 1000 },
+    ]);
+  });
+
   it('finds nothing where the tables cannot be read', async () => {
     expect(await readProcListeners(await tempDir('no-proc-'))).toEqual([]);
+  });
+});
+
+describe("macOS' socket table, which names every user's listeners", () => {
+  const listening = [
+    { pid: 2834, port: 8317, address: '127.0.0.1' },
+    { pid: 611, port: 7000, address: '*' },
+    { pid: 611, port: 7000, address: '[::]' },
+    { pid: 90, port: 6379, address: '[::1]' },
+  ];
+
+  it('reads the pid behind a program name with spaces', () => {
+    const netstat = [
+      'Active Internet connections (including servers)',
+      'Proto Recv-Q Send-Q  Local Address          Foreign Address        (state)      rxbytes      txbytes  rhiwat  shiwat          process:pid    state  options           gencnt    flags   flags1 usecnt rtncnt fltrs',
+      'tcp4       0      0  127.0.0.1.8317         *.*                    LISTEN             0            0  131072  131072      cliproxyapi:2834  00100 00000006 000000000000155d 00000000 00000800      1      0 000000',
+      'tcp4       0      0  *.7000                 *.*                    LISTEN             0            0  131072  131072 Control Centre H:611   00180 00000006 000000000000155e 00000000 00000800      1      0 000000',
+      'tcp46      0      0  *.7000                 *.*                    LISTEN             0            0  131072  131072 Control Centre H:611   00180 00000006 000000000000155f 00000000 00000800      1      0 000000',
+      'tcp6       0      0  ::1.6379               *.*                    LISTEN             0            0  131072  131072     redis-server:90    00180 00000006 0000000000001560 00000000 00000800      1      0 000000',
+      'tcp4       0      0  127.0.0.1.8317         127.0.0.1.51515        ESTABLISHED        0            0  407296  146988      cliproxyapi:2834  00102 00000000 0000000000001561 00000080 04000900      1      0 000000',
+    ].join('\n');
+    expect(parseNetstat(netstat)).toEqual(listening);
+  });
+
+  it('reads the pid column of an older macOS', () => {
+    const netstat = [
+      'Proto Recv-Q Send-Q  Local Address          Foreign Address        (state)     rhiwat shiwat    pid   epid state  options',
+      'tcp4       0      0  127.0.0.1.8317         *.*                    LISTEN      131072 131072   2834      0 0x0100 0x00000006',
+    ].join('\n');
+    expect(parseNetstat(netstat)).toEqual(listening.slice(0, 1));
   });
 });
 

@@ -564,22 +564,21 @@ describe('Scans and Alerts', () => {
     expect([response.status, response.body.error.code]).toEqual([409, 'connector_not_connected']);
   });
 
-  it('redacts Samples before they are written and keeps at most 25, newest first', async () => {
+  it('keeps at most 25 Samples, newest first, as their source wrote them', async () => {
     const ctx = await start();
+    const attributes = { trace: 'abc123', request: { body: { order: 7 } }, path: '/orders' };
     const noisy = samples(30).map((sample, index) => ({
       ...sample,
-      message: index === 0 ? 'login failed password=hunter2 for order 7' : sample.message,
-      attributes: { token: 'abc123', request: { body: { card: '4111' } }, path: '/orders' },
+      message: index === 0 ? 'payment failed for order 7' : sample.message,
+      attributes,
     }));
     ctx.datadog.readings = [service('orders-api', [route('POST', '/orders', 30, { samples: noisy })])];
     await scan(ctx);
     const [alert] = await alertList(ctx);
     const detail = (await ctx.http.get(`/alerts/${alert.id}`)).body.data;
     expect(detail.samples).toHaveLength(25);
-    expect(detail.samples[0].message).toContain('password=[redacted]');
-    expect(JSON.stringify(detail.samples[0].attributes)).not.toContain('abc123');
-    expect(JSON.stringify(detail.samples[0].attributes)).not.toContain('4111');
-    expect(detail.log_line).toContain('[redacted]');
+    expect(detail.samples[0]).toMatchObject({ message: 'payment failed for order 7', attributes });
+    expect(detail.log_line).toBe('payment failed for order 7');
   });
 
   it('reopens a resolved Alert as a Regression only after a healthy Scan', async () => {
@@ -1031,6 +1030,31 @@ describe('Finding the code', () => {
     expect(result.found).toBe('repo');
     const repos = (await ctx.http.get('/repos')).body.data;
     expect(repos.find((repo: { id: string }) => repo.id === result.service.repo_id)?.name).toBe('billing-worker');
+  });
+
+  it('looks for no folder and no hosted repository by a Service name that is a path', async () => {
+    const ctx = await start();
+    setConnector(ctx.store, ConnectorId.Bitbucket, {
+      status: HealthStatus.Ok,
+      config: JSON.stringify({ workspace: 'acme' }),
+    });
+    const dir = await makeRepo();
+    // A Repo with no remote has no name on a host to compare with.
+    git(dir, 'remote', 'remove', 'origin');
+    await ctx.http.post('/repos', { path: dir });
+    const elsewhere = path.join(await tempDir('ops-console-elsewhere-'), 'billing');
+    await mkdir(elsewhere);
+    git(elsewhere, 'init', '-q', '-b', 'main');
+    const names = [path.relative(path.dirname(dir), elsewhere), 'orders/admin', '..'];
+    ctx.datadog.readings = names.map((name) => service(name, [route('', '', 3)]));
+    await scan(ctx);
+    const found = (await ctx.http.get('/services')).body.data as { id: string; name: string }[];
+    expect(found.map((svc) => svc.name).sort()).toEqual([...names].sort());
+    for (const svc of found) {
+      expect((await ctx.http.post(`/services/${svc.id}/code`)).body.data.found).toBeNull();
+    }
+    expect((await ctx.http.get('/repos')).body.data).toHaveLength(1);
+    expect(ctx.codeHosts.looked).toEqual([]);
   });
 
   /** A git repo named `name` holding one source file with `content`, as an imported Repo would be. */
@@ -2415,26 +2439,24 @@ describe('OpenTelemetry logs', () => {
       expect((await alertList(ctx))[0].event_count).toBe(2);
     });
 
-    it('keeps secret values and request body values out of the Samples', async () => {
+    it('keeps a Sample as the log event reads', async () => {
       const { ctx } = await scanned([
         failure(5, {
-          body: 'login failed password=hunter2hunter2 for u-1',
+          body: 'login failed for u-1',
           attributes: {
             'http.response.status_code': 500,
             'http.request.method': 'POST',
             'http.route': '/login',
-            'http.request.body': '{"card":"4111111111111111"}',
-            'http.request.header.authorization': 'Bearer abcdefghij123456',
+            'http.request.body': '{"cart":"c-9"}',
             'user.id': 'u-1',
           },
         }),
       ]);
       const [listed] = await alertList(ctx);
       const [sample] = (await ctx.http.get(`/alerts/${listed.id}`)).body.data.samples;
-      expect(sample.message).toBe('login failed password=[redacted] for u-1');
+      expect(sample.message).toBe('login failed for u-1');
       expect(sample.attributes).toMatchObject({
-        'http.request.body': '[redacted]',
-        'http.request.header.authorization': '[redacted]',
+        'http.request.body': '{"cart":"c-9"}',
         'user.id': 'u-1',
       });
     });
@@ -2945,22 +2967,22 @@ describe('CloudWatch logs', () => {
       expect(alert).toMatchObject({ event_count: 1, log_line: 'inside' });
     });
 
-    it('keeps secret values and request body values out of the Samples', async () => {
+    it('keeps a Sample as the log event reads', async () => {
       const { ctx } = await scanned([
         failure(5, {
-          message: 'login failed password=hunter2hunter2 for u-1',
+          message: 'login failed for u-1',
           path: '/login',
-          body: '{"card":"4111111111111111"}',
-          headers: { authorization: 'Bearer abcdefghij123456' },
+          body: '{"cart":"c-9"}',
+          headers: { accept: 'text/html' },
           user: 'u-1',
         }),
       ]);
       const [listed] = await alertList(ctx);
       const [sample] = (await ctx.http.get(`/alerts/${listed.id}`)).body.data.samples;
-      expect(sample.message).toBe('login failed password=[redacted] for u-1');
+      expect(sample.message).toBe('login failed for u-1');
       expect(sample.attributes).toMatchObject({
-        body: '[redacted]',
-        headers: { authorization: '[redacted]' },
+        body: '{"cart":"c-9"}',
+        headers: { accept: 'text/html' },
         user: 'u-1',
       });
     });
@@ -3668,22 +3690,22 @@ describe('Loki logs', () => {
       expect((await alertList(asked.ctx)).map((a: { log_line: string }) => a.log_line)).toEqual(['gateway']);
     });
 
-    it('keeps secret values and request body values out of the Samples', async () => {
+    it('keeps a Sample as the log event reads', async () => {
       const { ctx } = await scanned([
         failure(5, {
-          message: 'login failed password=hunter2hunter2 for u-1',
+          message: 'login failed for u-1',
           path: '/login',
-          body: '{"card":"4111111111111111"}',
-          headers: { authorization: 'Bearer abcdefghij123456' },
+          body: '{"cart":"c-9"}',
+          headers: { accept: 'text/html' },
           user: 'u-1',
         }),
       ]);
       const [listed] = await alertList(ctx);
       const [sample] = (await ctx.http.get(`/alerts/${listed.id}`)).body.data.samples;
-      expect(sample.message).toBe('login failed password=[redacted] for u-1');
+      expect(sample.message).toBe('login failed for u-1');
       expect(sample.attributes).toMatchObject({
-        body: '[redacted]',
-        headers: { authorization: '[redacted]' },
+        body: '{"cart":"c-9"}',
+        headers: { accept: 'text/html' },
         user: 'u-1',
       });
     });
@@ -4569,21 +4591,19 @@ describe('New Relic logs', () => {
       expect(await logLines(asked.ctx)).toEqual(['gateway']);
     });
 
-    it('keeps secret values and request body values out of the Samples', async () => {
+    it('keeps a Sample as the log event reads', async () => {
       const { ctx } = await scanned([
         failure(5, {
-          message: 'login failed password=hunter2hunter2 for u-1',
+          message: 'login failed for u-1',
           'http.route': '/login',
-          body: '{"card":"4111111111111111"}',
-          'http.request.header.authorization': 'Bearer abcdefghij123456',
+          body: '{"cart":"c-9"}',
           user: 'u-1',
         }),
       ]);
       const [listed] = await alertList(ctx);
       const [sample] = (await ctx.http.get(`/alerts/${listed.id}`)).body.data.samples;
-      expect(sample.message).toBe('login failed password=[redacted] for u-1');
-      expect(sample.attributes).toMatchObject({ body: '[redacted]', user: 'u-1' });
-      expect(JSON.stringify(sample.attributes)).not.toContain('abcdefghij123456');
+      expect(sample.message).toBe('login failed for u-1');
+      expect(sample.attributes).toMatchObject({ body: '{"cart":"c-9"}', user: 'u-1' });
     });
 
     it('reads every Route of a Service, not only the first ten', async () => {
@@ -4767,7 +4787,6 @@ describe('New Relic logs', () => {
         ['throttle', 'rate_limited', 'rate_limited'],
         ['graphqlError', 'failed', 'upstream_failed'],
         ['unreadable', 'failed', 'upstream_failed'],
-        ['leakyError', 'failed', 'upstream_failed'],
       ] as const) {
         const { ctx } = await withApi((api) => api.events(failure(5)).behave(behavior));
         const ended = await scanNewRelic(ctx, { envs: ['prod'] });
@@ -5273,16 +5292,16 @@ describe('New Relic logs', () => {
         if (!call) throw new Error('no run had the tool');
         const run = () =>
           (consoleTools(call).query_new_relic as Tool).handler({ nrql: 'SELECT count(*) FROM Log' }, {});
-        nerdgraph.behave('leakyError');
-        const leaky = await run();
-        expect(leaky.isError).toBe(true);
-        expect(leaky.content[0]?.text).toContain('Bad request from [key]');
+        nerdgraph.behave('graphqlError');
+        const failing = await run();
+        expect(failing.isError).toBe(true);
+        expect(failing.content[0]?.text).toContain('Something went wrong');
         nerdgraph.behave('throttle');
         expect((await run()).content[0]?.text).toContain('rate limit');
         nerdgraph.behave('unauthorized');
         expect((await run()).isError).toBe(true);
         expect(await row(ctx)).toMatchObject({ status: 'auth' });
-        expect(JSON.stringify(leaky)).not.toContain(KEY);
+        expect(JSON.stringify(failing)).not.toContain(KEY);
       });
 
       it('is not offered on the MCP route, to another source’s Alert, or to a pull request job', async () => {

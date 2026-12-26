@@ -495,7 +495,8 @@ export function PrivacyPane() {
           onCancel={close}
         >
           Deletes every Session with no run going, with its worktree, conversation and files. A Session with a run going
-          stays. This cannot be undone.
+          stays. This cannot be undone. Cursor keeps its commands’ output and its subagents’ conversations in the Cursor
+          account’s folder until you remove that account.
         </ConfirmDialog>
       )}
       {ask === 'all' && (
@@ -509,7 +510,9 @@ export function PrivacyPane() {
         >
           <p className="m-0">
             Stops {sessions.running > 0 ? `the ${sessions.running} runs going` : 'any run that is going'}, then deletes
-            all {sessions.total} Sessions with their worktrees, conversations and files. This cannot be undone.
+            all {sessions.total} Sessions with their worktrees, conversations and files. This cannot be undone. Cursor
+            keeps its commands’ output and its subagents’ conversations in the Cursor account’s folder until you remove
+            that account.
           </p>
           <label className="mt-3 flex flex-col gap-1 text-xs font-semibold">
             Type {CONFIRM_WORD} to confirm

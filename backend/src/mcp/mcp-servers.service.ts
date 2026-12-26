@@ -36,6 +36,7 @@ import { CLAUDE_CLI, type ClaudeCli, type McpServerToAdd, type McpTarget } from 
 import { bounded } from '../common/bounded';
 import { DATA_DIR } from '../common/data-dir';
 import { ApiError } from '../common/errors';
+import { withoutCmd } from '../common/platform';
 import { StartupQueue } from '../common/startup-queue';
 import { WsHub } from '../common/ws-hub';
 import type { ClaudeCredentials } from '../connectors/claude-credentials';
@@ -45,8 +46,7 @@ import { STORE, type Store } from '../db/store';
 import { KEYCHAIN_HANDOVER, type KeychainHandoverTracker } from '../keychain/handover-state';
 import { KEYCHAIN, type Keychain } from '../keychain/keychain';
 import { ReposService } from '../repos/repos.service';
-import { headerSecrets } from '../secrets/header-secrets';
-import { scrubValues } from '../secrets/secret-values';
+import { storedText } from '../secrets/secret-references';
 import {
   configFile,
   type RegisteredServer,
@@ -56,6 +56,7 @@ import {
   readRegistered,
   writeEntries,
   writeEntry,
+  writeHeaders,
 } from './claude-config';
 import { joinCommand, splitCommand } from './command-line';
 import { BRIDGE_ENV, bridgedServer, bridgeTarget } from './hosted-bridge';
@@ -67,9 +68,9 @@ import {
   helperNamed,
   launcherArgv,
   parseEnv,
+  SECRET_ENTRY,
   secretsKey,
   unwrapLauncher,
-  withoutCmd,
 } from './launcher';
 import { onDemandPlaces, readStartList, writeStartList } from './on-demand';
 import { PROBE, type Probe, type ProbedServer, RETRY_WAIT_MS } from './probe';
@@ -1399,6 +1400,7 @@ export class McpServersService implements OnApplicationBootstrap, OnModuleDestro
         if (old) await this.claude.mcpRemove(name, old.entry.scope, where);
         await this.claude.mcpAdd(spec, where);
         touched.push(first);
+        await this.addHeaders(first, spec, repo);
       }
       const written = first && !repo ? await readEntry(first.configDir, local, spec.scope, name) : null;
       const results = await Promise.allSettled(
@@ -1408,6 +1410,7 @@ export class McpServersService implements OnApplicationBootstrap, OnModuleDestro
             const where = await this.target(account);
             if (old) await this.claude.mcpRemove(name, old.entry.scope, where);
             await this.claude.mcpAdd(spec, where);
+            await this.addHeaders(account, spec, null);
           } else {
             try {
               if (old && old.entry.scope !== spec.scope)
@@ -1438,6 +1441,15 @@ export class McpServersService implements OnApplicationBootstrap, OnModuleDestro
     } finally {
       this.invalidate();
     }
+  }
+
+  /** Writes a new registration's headers into its config, as `claude mcp add` gets none on its command line. */
+  private async addHeaders(account: Account, spec: McpServerToAdd, repo: { path: string } | null): Promise<void> {
+    if (spec.transport === 'stdio' || Object.keys(spec.headers).length === 0) return;
+    const at = repo
+      ? { repoPath: repo.path }
+      : { configDir: account.configDir, localDir: await this.localDir(), scope: spec.scope };
+    await writeHeaders(at, spec.name, spec.headers);
   }
 
   /** The folders read for a server's state: every Claude account's, and with the Console relay on the shared home first. */
@@ -1523,24 +1535,21 @@ export class McpServersService implements OnApplicationBootstrap, OnModuleDestro
     this.envs.set(name, {});
   }
 
-  /** The env vars the console holds for a server: a Connector reads its sign-in back from them. */
-  envOf(name: string): Promise<Record<string, string>> {
-    return this.storedEnv(name);
+  /** The env vars the console holds for a server, with the secrets: a Connector uses its sign-in from them. */
+  async envOf(name: string): Promise<Record<string, string>> {
+    return parseEnv((await this.keychain.get(secretsKey(name))) ?? '');
   }
 
-  /** Read once from the Keychain, then from memory: every write to `mcp:<name>` goes through this service. */
-  private async storedEnv(name: string): Promise<Record<string, string>> {
+  /**
+   * The env vars as stored, Secret references and all, so an edit saves them as they were. Read once from the Keychain,
+   * then from memory: every write to `mcp:<name>` goes through this service.
+   */
+  async storedEnv(name: string): Promise<Record<string, string>> {
     const kept = this.envs.get(name);
     if (kept) return kept;
-    const env = await this.readEnv(name);
+    const env = parseEnv((await storedText(this.keychain, secretsKey(name))) ?? '');
     this.envs.set(name, env);
     return env;
-  }
-
-  private async readEnv(name: string): Promise<Record<string, string>> {
-    const stored = await this.keychain.get(secretsKey(name));
-    if (stored === null) return {};
-    return parseEnv(stored);
   }
 
   /** The list `mcp-exec` reads to start a server at once rather than at a Session's first call to it. */
@@ -1627,17 +1636,22 @@ export class McpServersService implements OnApplicationBootstrap, OnModuleDestro
     );
   }
 
-  /** Removes a Connection's server from every account and the Keychain; no row is kept. */
+  /**
+   * Removes a Connection's server from every account and the Keychain; no row is kept. Rejects when an account keeps
+   * its entry. The Keychain items go then too, so that entry starts with no secret and `fill` copies it nowhere.
+   */
   async unregisterConnectionServer(name: string): Promise<void> {
     await this.inTurn(async () => {
       // Each account has its own config file, so the removals cannot clash.
-      await Promise.all(
+      const results = await Promise.allSettled(
         (await this.registrations(name)).map(async ({ account, entry }) =>
           this.claude.mcpRemove(name, entry.scope, await this.target(account)),
         ),
       );
       await this.dropEnv(name);
       this.invalidate();
+      const failed = results.find((result) => result.status === 'rejected');
+      if (failed) throw failed.reason;
     });
   }
 
@@ -1782,7 +1796,7 @@ export class McpServersService implements OnApplicationBootstrap, OnModuleDestro
       if (generation !== this.generation) return result;
       const before = this.probes.get(key);
       this.probes.set(key, result);
-      await this.announce(before, result, names);
+      this.announce(before, result, names);
       return result;
     })().finally(() => {
       if (this.probing.get(key) === run) this.probing.delete(key);
@@ -1792,17 +1806,13 @@ export class McpServersService implements OnApplicationBootstrap, OnModuleDestro
   }
 
   /** `connection.checked` for each server whose reading moved, so an open list reads again. */
-  private async announce(before: Probed | undefined, after: Probed, names: string[]): Promise<void> {
+  private announce(before: Probed | undefined, after: Probed, names: string[]): void {
     const read = (probed: Probed | undefined, name: string) => {
       const server = probed?.servers?.get(name);
       return probed === undefined ? 'unread' : `${probed.servers === null}|${server?.status}|${server?.tools.length}`;
     };
     const moved = names.filter((name) => read(before, name) !== read(after, name));
     if (moved.length === 0) return;
-    // The keys are read from the Keychain, not the in-memory copy: after a restart that copy is empty until first used.
-    const secrets = new Map(
-      await Promise.all(moved.map(async (name) => [name, envSecrets(await this.storedEnv(name))] as const)),
-    );
     this.store.write((_tx, emit) => {
       for (const name of moved) {
         const server = after.servers?.get(name);
@@ -1815,7 +1825,7 @@ export class McpServersService implements OnApplicationBootstrap, OnModuleDestro
               : server?.status === 'needs-auth'
                 ? HealthStatus.Auth
                 : HealthStatus.Fail,
-          detail: server?.error ? scrubValues(server.error, secrets.get(name) ?? []) : null,
+          detail: server?.error || null,
           latency_ms: null,
         });
       }
@@ -1901,7 +1911,7 @@ export class McpServersService implements OnApplicationBootstrap, OnModuleDestro
         : entry.transport === McpTransport.Stdio
           ? joinCommand([own.command, ...own.args])
           : (entry.url ?? '');
-      const envKeys = unwrapped && !bridged ? Object.keys(await this.storedEnv(name)).sort() : [];
+      const envKeys = unwrapped && !bridged ? shownEnvKeys(await this.storedEnv(name)) : [];
       const states =
         projectItem?.states ??
         views.flatMap((view) => {
@@ -1920,7 +1930,6 @@ export class McpServersService implements OnApplicationBootstrap, OnModuleDestro
         states[0] ?? { status: HealthStatus.Fail, detail: 'no signed-in Claude account', tools: [] as string[] };
       const enabled = !disabled.has(name);
       const onDemand = unwrapped !== null && !bridged && entry.transport === McpTransport.Stdio;
-      const secrets = [...Object.values(entry.headers), ...envSecrets(unwrapped ? await this.storedEnv(name) : {})];
       const hasHeaders = Object.keys(entry.headers).length > 0;
       const signIn: McpSignIn | null = bridged
         ? {
@@ -1947,13 +1956,13 @@ export class McpServersService implements OnApplicationBootstrap, OnModuleDestro
         scope: projectItem ? McpScope.Project : entry.scope,
         repo_id: projectItem?.repoId ?? null,
         transport,
-        target: scrubValues(target, secrets),
+        target,
         config_file: projectItem
           ? projectItem.file
           : configFile((owner as NonNullable<typeof owner>).account.configDir),
         auth: hasHeaders ? McpAuth.Headers : transport === McpTransport.Stdio ? McpAuth.None : McpAuth.Oauth,
         status: enabled ? reading.status : HealthStatus.Off,
-        status_detail: enabled && reading.detail !== null ? scrubValues(reading.detail, secrets) : null,
+        status_detail: enabled ? reading.detail : null,
         tools: enabled && reading.status === HealthStatus.Ok ? reading.tools : [],
         tool_count: enabled && reading.status === HealthStatus.Ok ? reading.tools.length : 0,
         env_keys: envKeys,
@@ -2087,11 +2096,11 @@ function nonBlank(values: Record<string, string>): Record<string, string> {
   return Object.fromEntries(Object.entries(values).filter(([, value]) => value !== ''));
 }
 
-/** The env var values to scrub, and the parts of a credential value a server may echo by itself. */
-function envSecrets(env: Record<string, string>): string[] {
-  const values = Object.values(env);
-  return [...values, ...values.flatMap(headerSecrets)];
-}
+/** The names of the env vars a server is started with. */
+const shownEnvKeys = (env: Record<string, string>): string[] =>
+  Object.keys(env)
+    .filter((key) => key !== SECRET_ENTRY)
+    .sort();
 
 /** An address without its closing slash, so `https://host/mcp` and `https://host/mcp/` read as one. */
 function trimSlash(address: string): string {

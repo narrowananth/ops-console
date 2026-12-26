@@ -49,7 +49,3 @@ export async function jenkinsHealth(url: string, signal?: AbortSignal): Promise<
   if (status === 503) return 'Jenkins is shutting down; try again';
   return `Jenkins answered HTTP ${status} at /mcp-health`;
 }
-
-/** The `Authorization` value the server is started with: HTTP Basic, the username and the API token. */
-export const jenkinsHeader = (username: string, token: string): string =>
-  `Basic ${Buffer.from(`${username}:${token}`).toString('base64')}`;

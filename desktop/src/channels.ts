@@ -34,6 +34,8 @@ export const RESTART_DAEMON_CHANNEL = 'ops-console:restart-daemon';
 export const NOTIFICATION_BADGE_CHANNEL = 'ops-console:notification-badge';
 /** The page's theme, `light` or `dark`: the window buttons on its bar take its colours. */
 export const WINDOW_BAR_THEME_CHANNEL = 'ops-console:window-bar-theme';
+/** The page asks whether the main window is in full screen; the app answers on it, and again each time that changes. */
+export const FULL_SCREEN_CHANNEL = 'ops-console:full-screen';
 /** The OS's preferred interface languages and its regional locale (sync): the page's System default language and times. */
 export const SYSTEM_LOCALES_CHANNEL = 'ops-console:system-locales';
 /** Settings › General › SnapShot: its state, the switch, a take (Take without text), System Settings (invoke). */

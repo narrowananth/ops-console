@@ -1,4 +1,5 @@
-import { readFile, writeFile } from 'node:fs/promises';
+import { existsSync } from 'node:fs';
+import { mkdir, readFile, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import {
@@ -8,6 +9,7 @@ import {
   InteractionMode,
   Model,
   type QuestionRequest,
+  RunPurpose,
   type WsEvent,
 } from '@ops-console/shared';
 import { eq } from 'drizzle-orm';
@@ -17,7 +19,7 @@ import { CLIPROXY_KEY } from '../src/accounts/cliproxy.service';
 import { AgentSignIns } from '../src/accounts/sign-in/agent-sign-ins';
 import { AgentRuntime } from '../src/agent/runtime';
 import { SessionsService } from '../src/agent/sessions.service';
-import { runUsage } from '../src/db/schema';
+import { actionLog, clearedConversations, runUsage, sessions } from '../src/db/schema';
 import { STORE, type Store } from '../src/db/store';
 import { KEYCHAIN, type Keychain } from '../src/keychain/keychain';
 import { type AgentDaemon, api, converse, listen, startAgentDaemon, until } from './agent-fixtures';
@@ -210,6 +212,14 @@ describe('a Codex Session runs on the Codex app-server', () => {
     expect(turns.map((one) => one.params?.collaborationMode)).toEqual([
       { mode: 'plan', settings: { model: Model.GptAstra, reasoning_effort: turns[0]?.params?.effort } },
       { mode: 'default', settings: { model: Model.GptAstra, reasoning_effort: turns[1]?.params?.effort } },
+    ]);
+    // In plan mode Codex asks before every edit and command; the approved turn is back on the Session's Access mode.
+    const full = { sandbox: 'danger-full-access' };
+    expect((await codex.sent('thread/start')).map((one) => one.params)).toEqual([
+      expect.objectContaining({ ...full, approvalPolicy: 'untrusted' }),
+    ]);
+    expect((await codex.sent('thread/resume')).map((one) => one.params)).toEqual([
+      expect.objectContaining({ ...full, approvalPolicy: 'never' }),
     ]);
   });
 
@@ -632,7 +642,9 @@ describe("Codex models come from the account's catalog", () => {
 describe("a Codex account's own Program, Launch arguments and Custom endpoint", () => {
   const starts = async (codex: { log: () => Promise<Logged[]> }) =>
     (await codex.log()).flatMap((one) =>
-      'start' in one ? [one.start as { args: string[]; relayKey: string | null }] : [],
+      'start' in one
+        ? [one.start as { args: string[]; relayKey: string | null; noProxy: [string | null, string | null] }]
+        : [],
     );
 
   it("starts the account's Program, with its Launch arguments after app-server", async () => {
@@ -656,6 +668,18 @@ describe("a Codex account's own Program, Launch arguments and Custom endpoint", 
     expect(last?.args.slice(-3)).toEqual(['app-server', '--listen', 'stdio://']);
   });
 
+  it("reaches the relay past the account's proxy, whose own exempt hosts stay", async () => {
+    const { daemon, accountId, codex } = await start();
+    const variable = (name: string, value: string) =>
+      api(daemon).put(`/agent-accounts/${accountId}/variables/${name}`, { value, secret: false });
+    await variable('ALL_PROXY', 'http://proxy.example.com:3128');
+    await variable('NO_PROXY', 'git.example.com');
+    await codex.script([[{ text: 'Direct.' }]]);
+    await converse(daemon, daemon.createSession({ model: Model.GptAstra, access_mode: AccessMode.Full }), 'hi');
+    const exempt = 'localhost,127.0.0.1,::1,git.example.com';
+    expect((await starts(codex)).at(-1)?.noProxy).toEqual([exempt, exempt]);
+  });
+
   it('sends a run on a Custom endpoint through the Console relay, which listens with or without Anthropic upstream', async () => {
     const on = await start();
     await api(on.daemon).put(`/agent-accounts/${on.accountId}/endpoint`, {
@@ -672,6 +696,283 @@ describe("a Codex account's own Program, Launch arguments and Custom endpoint", 
     expect(started?.args.join(' ')).not.toContain('sk-endpoint');
     // No ChatGPT sign-in goes to an endpoint run.
     expect(await on.codex.sent('account/login/start')).toHaveLength(0);
+  });
+});
+
+describe('an Approval on Codex', () => {
+  type Shown = { id: string; kind: string; summary: string; command: string | null };
+  /** Sends a message to a new Session in `mode` and returns it with the Approval its run waits on. */
+  async function asked(on: Awaited<ReturnType<typeof start>>, mode: AccessMode, plan = false) {
+    const id = on.daemon.createSession({ model: Model.GptAstra, access_mode: mode });
+    if (plan) await api(on.daemon).patch(`/sessions/${id}`, { interaction_mode: InteractionMode.Plan });
+    await api(on.daemon).post(`/sessions/${id}/messages`, { text: 'go' });
+    const [approval] = await until(
+      async (): Promise<Shown[]> => (await api(on.daemon).get('/approvals?status=pending')).body.data,
+      (list) => list.length === 1,
+      'the Approval',
+    );
+    return { id, approval: approval as Shown };
+  }
+  /** Decides it, and waits for the run to end. */
+  async function decide(daemon: AgentDaemon, id: string, approval: Shown, decision: 'approved' | 'denied') {
+    await api(daemon).post(`/approvals/${approval.id}/decision`, { decision });
+    await until(
+      () => session(daemon, id).state,
+      (state) => state === 'idle',
+      'the run to end',
+    );
+  }
+  const rowsOf = async (daemon: AgentDaemon, id: string) =>
+    (await api(daemon).get(`/action-log?session_id=${id}`)).body.data as { command: string; outcome: string }[];
+
+  it('shows the command as it runs, and its reason', async () => {
+    const on = await start();
+    const command = 'API_TOKEN="$(cat token.txt)" deploy --key 7';
+    await on.codex.script([
+      [{ command, approval: true, reason: 'Deploys the build.' }],
+      [{ command: 'pnpm test', approval: true }],
+    ]);
+    const deploy = await asked(on, AccessMode.Supervised);
+    expect(deploy.approval.summary).toBe(`$ ${command}\nDeploys the build.`);
+    await decide(on.daemon, deploy.id, deploy.approval, 'denied');
+
+    const plain = await asked(on, AccessMode.Supervised);
+    expect(plain.approval.summary).toBe('$ pnpm test');
+    await decide(on.daemon, plain.id, plain.approval, 'approved');
+  });
+
+  it('lists the network and every path a request for more access names', async () => {
+    const on = await start();
+    const permissions = {
+      network: { enabled: true },
+      fileSystem: { read: ['/dummy/shared'], write: ['/dummy/outside-the-worktree'] },
+    };
+    await on.codex.script([[{ permissions, reason: 'Needs a package.' }]]);
+    const { id, approval } = await asked(on, AccessMode.Supervised);
+    expect(approval.summary.split('\n')).toEqual([
+      'Allow Codex more access until its turn ends: Needs a package.',
+      'Use the network',
+      'Read /dummy/shared',
+      'Write /dummy/outside-the-worktree',
+    ]);
+    await decide(on.daemon, id, approval, 'denied');
+  });
+
+  it('shows the access, host or folder a request names, and says when it is input for a running command', async () => {
+    const on = await start();
+    const access = { network: { enabled: true }, fileSystem: { read: null, write: ['/dummy/outside-the-worktree'] } };
+    await on.codex.script([
+      [{ command: 'pnpm install', approval: true, access, reason: 'Needs a package.' }],
+      [{ command: 'pnpm fetch', approval: true, access: { network: { enabled: true } } }],
+      [{ command: 'pnpm install', approval: true, host: { host: 'registry.example.com', protocol: 'https' } }],
+      [{ command: 'yes', approval: true, input: true }],
+      [{ fileChange: { path: 'src/a.ts', diff: '+one' }, approval: true, grantRoot: '/dummy/outside-the-worktree' }],
+    ]);
+    for (const summary of [
+      '$ pnpm install\nUse the network\nWrite /dummy/outside-the-worktree\nNeeds a package.',
+      '$ pnpm fetch\nUse the network',
+      'Reach registry.example.com (https)',
+      'Send input to a command that is already running\n$ yes',
+      'Edit src/a.ts\nWrite anything under /dummy/outside-the-worktree from now on',
+    ]) {
+      const { id, approval } = await asked(on, AccessMode.Supervised);
+      expect(approval.summary).toBe(summary);
+      await decide(on.daemon, id, approval, 'denied');
+    }
+  });
+
+  it('names the folder a command runs in when it is not the Session’s own', async () => {
+    const on = await start();
+    await on.codex.script([
+      [{ command: 'rm -rf *', approval: true, cwd: '/dummy/outside-the-worktree', reason: 'Clears the build.' }],
+    ]);
+    const { id, approval } = await asked(on, AccessMode.Supervised);
+    expect(approval.summary).toBe('$ rm -rf *\nIn /dummy/outside-the-worktree\nClears the build.');
+    await decide(on.daemon, id, approval, 'denied');
+  });
+
+  it('asks about each command of one script, and goes on when all are approved', async () => {
+    const on = await start();
+    const script = { command: 'pnpm build && pnpm test', parts: ['pnpm build', 'pnpm test'], approval: true };
+    await on.codex.script([[script, { text: 'Tested.' }]]);
+    const first = await asked(on, AccessMode.Supervised);
+    expect(first.approval.summary).toBe('$ pnpm build');
+    await api(on.daemon).post(`/approvals/${first.approval.id}/decision`, { decision: 'approved' });
+    const [second] = await until(
+      async (): Promise<Shown[]> => (await api(on.daemon).get('/approvals?status=pending')).body.data,
+      (list) => list.length === 1,
+      'the second Approval',
+    );
+    expect(second?.summary).toBe('$ pnpm test');
+    await decide(on.daemon, first.id, second as Shown, 'approved');
+    expect(await rowsOf(on.daemon, first.id)).toEqual([expect.objectContaining({ outcome: 'ok' })]);
+  });
+
+  it('names the tool an MCP call asks to run', async () => {
+    const on = await start();
+    await on.codex.script([[{ mcp: { server: 'orders', tool: 'execute_sql', arguments: {} }, approval: true }]]);
+    const { id, approval } = await asked(on, AccessMode.Supervised);
+    expect(approval.summary).toContain('run tool "execute_sql"');
+    await decide(on.daemon, id, approval, 'denied');
+  });
+
+  it('keeps the end of a failed command’s output and the start of an MCP tool call’s error in the Action Log', async () => {
+    const on = await start();
+    const output = `${'x'.repeat(20)}${'b'.repeat(500)}`;
+    const server = 'a'.repeat(520);
+    await on.codex.script([
+      [{ command: 'deploy', output, exitCode: 1 }, { mcp: { server, tool: 'run', arguments: {} } }],
+    ]);
+    const id = on.daemon.createSession({ model: Model.GptAstra });
+    await converse(on.daemon, id, 'go');
+    // Sorted by their text: two rows of one millisecond have no order of their own.
+    const rows = on.daemon.app.get<Store>(STORE).db.select().from(actionLog).all();
+    expect(rows.map((row) => row.errorMessage).sort()).toEqual([
+      expect.stringMatching(/^exit 1: b{492}$/),
+      expect.stringMatching(/^no MCP server a{486}$/),
+    ]);
+  });
+
+  it('marks the Action Log row of a declined MCP tool call denied', async () => {
+    const on = await start();
+    await on.codex.script([
+      [{ mcp: { server: 'orders', tool: 'execute_sql', arguments: { sql: 'select 1' } }, approval: true }],
+    ]);
+    const { id, approval } = await asked(on, AccessMode.Supervised);
+    expect(approval.command).toContain('select 1');
+    await decide(on.daemon, id, approval, 'denied');
+    expect(await rowsOf(on.daemon, id)).toEqual([expect.objectContaining({ outcome: 'denied' })]);
+  });
+
+  it('asks for a file change in Auto-accept edits only while the Session is in plan mode', async () => {
+    const on = await start();
+    const change = { fileChange: { path: 'src/a.ts', diff: '+one' }, approval: true };
+    await on.codex.script([[change], [change]]);
+    const planned = await asked(on, AccessMode.AcceptEdits, true);
+    expect(planned.approval).toMatchObject({ kind: 'edit', summary: expect.stringContaining('src/a.ts') });
+    await decide(on.daemon, planned.id, planned.approval, 'denied');
+
+    const usual = on.daemon.createSession({ model: Model.GptAstra, access_mode: AccessMode.AcceptEdits });
+    await converse(on.daemon, usual, 'edit it');
+    expect((await api(on.daemon).get('/approvals')).body.data).toHaveLength(1);
+    const answers = (await on.codex.log()).flatMap((one) =>
+      one.result && 'decision' in one.result ? [one.result.decision] : [],
+    );
+    expect(answers).toEqual(['decline', 'accept']);
+  });
+});
+
+describe('a Codex run on pull request code', () => {
+  it('trusts nothing in its folder and reads no project document, unlike a chat', async () => {
+    const { daemon, codex } = await start();
+    await codex.script([[{ text: 'Hello.' }], [{ text: 'Reviewed.' }]]);
+    const argsOfLast = async () =>
+      (await codex.log()).flatMap((one) => ('start' in one ? [one.start as { args: string[] }] : [])).at(-1)?.args;
+    const id = daemon.createSession({ model: Model.GptAstra, access_mode: AccessMode.Full });
+    await converse(daemon, id, 'hi');
+    expect((await argsOfLast())?.join('\n')).not.toMatch(/trust_level|project_doc_max_bytes/);
+
+    const review = daemon.createSession({ model: Model.GptAstra, access_mode: AccessMode.Full });
+    await daemon.app.get(AgentRuntime).runFor(review, 'review', null, { projectSettings: false }).finished;
+    const [opened] = (await codex.sent('thread/start')).slice(-1);
+    const args = await argsOfLast();
+    expect(args).toContain('project_doc_max_bytes=0');
+    expect(args).toContain(`projects={${JSON.stringify(opened?.params?.cwd)} = {"trust_level" = "untrusted"}}`);
+  });
+
+  it('keeps Codex’s memories off, as a Verification does, whatever a config file says', async () => {
+    const { daemon, codex } = await start();
+    await codex.script([[{ text: 'Hello.' }], [{ text: 'Reviewed.' }], [{ text: 'Verified.' }]]);
+    const memories = async () =>
+      (await codex.log())
+        .flatMap((one) => ('start' in one ? [one.start as { args: string[] }] : []))
+        .at(-1)
+        ?.args.filter((arg) => arg.includes('memories'));
+    const id = daemon.createSession({ model: Model.GptAstra, access_mode: AccessMode.Full });
+    await converse(daemon, id, 'hi');
+    expect(await memories()).toEqual([]);
+
+    const off = ['features.memories=false', 'memories.generate_memories=false'];
+    const runtime = daemon.app.get(AgentRuntime);
+    const review = daemon.createSession({ model: Model.GptAstra, access_mode: AccessMode.Full });
+    await runtime.runFor(review, 'review', null, { projectSettings: false }).finished;
+    expect(await memories()).toEqual(off);
+    const verify = daemon.createSession({ model: Model.GptAstra, access_mode: AccessMode.Full });
+    await runtime.runFor(verify, 'verify', null, { projectSettings: true, purpose: RunPurpose.Verify }).finished;
+    expect(await memories()).toEqual(off);
+  });
+});
+
+describe('deleting a Session that ran on Codex', () => {
+  it('has Codex delete its threads before their files go, on one app-server for Sessions deleted at once', async () => {
+    const { daemon, codex, state } = await start();
+    const day = path.join(daemon.dataDir, 'codex-home', 'sessions', '2026', '12', '20');
+    await mkdir(day, { recursive: true });
+    const threadId = (n: number) => `019b0000-0000-7000-8000-00000000000${n}`;
+    const fileOf = (id: string) => path.join(day, `rollout-2026-12-20T10-00-00-${id}.jsonl`);
+    const [first, cleared, second, unlisted, kept] = [1, 2, 3, 4, 5].map(threadId) as [
+      string,
+      string,
+      string,
+      string,
+      string,
+    ];
+    for (const id of [first, cleared, second, unlisted, kept]) await writeFile(fileOf(id), '{}\n');
+    await writeFile(
+      path.join(state, 'threads.json'),
+      JSON.stringify(Object.fromEntries([first, cleared, second, kept].map((id) => [id, []]))),
+    );
+    const store = daemon.app.get<Store>(STORE);
+    const onThread = (codexThreadId: string) => {
+      const id = daemon.createSession({ model: Model.GptAstra });
+      store.write((tx) => tx.update(sessions).set({ codexThreadId }).where(eq(sessions.id, id)).run());
+      return id;
+    };
+    const ids = [onThread(first), onThread(second), onThread(unlisted)];
+    onThread(kept);
+    store.write((tx) =>
+      tx
+        .insert(clearedConversations)
+        .values({
+          id: 'closed',
+          sessionId: ids[0] as string,
+          messages: '[]',
+          codexThreadId: cleared,
+          clearedAt: new Date().toISOString(),
+        })
+        .run(),
+    );
+    const starts = async () => (await codex.log()).filter((one) => 'start' in one).length;
+    const before = await starts();
+
+    for (const id of ids) daemon.app.get(SessionsService).remove(id);
+    await until(
+      () => [first, cleared, second, unlisted].filter((id) => existsSync(fileOf(id))),
+      (left) => left.length === 0,
+      'the thread files to go',
+    );
+    expect(Object.keys(JSON.parse(await readFile(path.join(state, 'threads.json'), 'utf8')))).toEqual([kept]);
+    expect(existsSync(fileOf(kept))).toBe(true);
+    expect((await starts()) - before).toBe(1);
+  });
+
+  it('deletes the thread file all the same when Codex does not start', async () => {
+    const { daemon } = await start('plus', { codex: { command: process.execPath, args: ['-e', 'process.exit(1)'] } });
+    const day = path.join(daemon.dataDir, 'codex-home', 'sessions', '2026', '12', '20');
+    await mkdir(day, { recursive: true });
+    const codexThreadId = '019b0000-0000-7000-8000-000000000001';
+    const file = path.join(day, `rollout-2026-12-20T10-00-00-${codexThreadId}.jsonl`);
+    await writeFile(file, '{}\n');
+    const id = daemon.createSession({ model: Model.GptAstra });
+    daemon.app
+      .get<Store>(STORE)
+      .write((tx) => tx.update(sessions).set({ codexThreadId }).where(eq(sessions.id, id)).run());
+    daemon.app.get(SessionsService).remove(id);
+    await until(
+      () => existsSync(file),
+      (there) => !there,
+      'the thread file to go',
+    );
   });
 });
 

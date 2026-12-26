@@ -1,5 +1,5 @@
 import { createHash } from 'node:crypto';
-import { AGENT_MODELS, Agent, type AgentModel, agentOf, Effort, Model } from '@ops-console/shared';
+import { AGENT_MODELS, Agent, type AgentModel, agentOf, Effort, EndpointAuth, Model } from '@ops-console/shared';
 import { z } from 'zod';
 import type { ProviderTokens, SignInEndpoints } from '../sign-in/provider-sign-in';
 import type { UsageReading } from '../usage-source';
@@ -67,6 +67,15 @@ export function backendHeaders(tokens: ProviderTokens, session: string | null): 
   };
 }
 
+/** The headers a Custom endpoint gets: its own key the way it takes one, none when none is saved, and no ChatGPT name. */
+function endpointHeaders(key: string, auth: EndpointAuth): Record<string, string> {
+  const headers = { 'content-type': 'application/json', accept: 'text/event-stream' };
+  if (key === '') return headers;
+  return auth === EndpointAuth.ApiKey
+    ? { ...headers, 'x-api-key': key }
+    : { ...headers, authorization: `Bearer ${key}` };
+}
+
 /** One window from the backend's `x-codex-<which>-*` headers; null when it names none. */
 function windowOf(headers: Headers, which: 'primary' | 'secondary'): UsageReading['fiveHour'] {
   const used = headers.get(`x-codex-${which}-used-percent`);
@@ -86,14 +95,14 @@ export function backendWindows(headers: Headers): Omit<UsageReading, 'email'> | 
 }
 
 /**
- * A failed answer from the backend: 429 a usage limit until the reset it names, 401 a token that may only have run out
- * (refreshed once), 403 a refused sign-in, anything else as it is.
+ * A failed answer from the backend, or from the Custom endpoint `name`: 429 a usage limit until the reset it names, 401
+ * a token that may only have run out (refreshed once), 403 a refused sign-in, anything else as it is.
  */
-export function classifyBackend(status: number, headers: Headers, text: string): RouteFailure {
+export function classifyBackend(status: number, headers: Headers, text: string, name = 'ChatGPT'): RouteFailure {
   const body = rec(parseJson(text));
   const error = rec(body.error);
   const said = (str(error.message) || str(body.detail) || str(body.message)).slice(0, 160);
-  const reason = `ChatGPT answered ${status}${said ? `: ${said}` : ''}`;
+  const reason = `${name} answered ${status}${said ? `: ${said}` : ''}`;
   if (status === 429) {
     const resetsAt = num(error.resets_at);
     const resetsIn = num(error.resets_in_seconds);
@@ -109,7 +118,7 @@ export function classifyBackend(status: number, headers: Headers, text: string):
   }
   if (status === 401) return { kind: 'refused', reason, stale: true };
   if (status === 403) return { kind: 'refused', reason };
-  return { kind: 'other', status, reason };
+  return { kind: 'other', status: status >= 400 ? status : 502, reason };
 }
 
 const modelListSchema = z.object({
@@ -128,20 +137,32 @@ const EFFORTS = Object.values(Effort) as string[];
 /**
  * Codex's models on a ChatGPT account through the Claude Code harness (docs/specs/agents-and-accounts.md): each
  * Messages request Claude Code sends becomes a Responses request to the Codex backend with the account's token, and
- * the answer comes back as Anthropic's. The Responses door uses the same backend for a Codex run, unchanged.
+ * the answer comes back as Anthropic's. The Responses door uses the same backend for a Codex run, unchanged. With
+ * `endpoint` the address is an account's Custom endpoint, which takes the same request with its own key in that header.
  */
 export class ChatgptRoute implements HarnessRoute {
   readonly agent = Agent.Codex;
   readonly smallModel: string = Model.GptLuna;
 
-  constructor(private readonly baseUrl: string) {}
+  /** Who answers, for the reasons a run shows. */
+  private readonly name: string;
+
+  constructor(
+    private readonly baseUrl: string,
+    private readonly endpoint: EndpointAuth | null = null,
+  ) {
+    this.name = endpoint === null ? 'ChatGPT' : new URL(baseUrl).host;
+  }
 
   /** POSTs a Responses request to the backend on the account; the caller reads the answer. */
   async post(body: Json, tokens: ProviderTokens, session: string | null, signal: AbortSignal): Promise<Response> {
     return fetch(`${this.base()}/responses`, {
       method: 'POST',
-      headers: backendHeaders(tokens, session),
+      headers:
+        this.endpoint === null ? backendHeaders(tokens, session) : endpointHeaders(tokens.access_token, this.endpoint),
       body: JSON.stringify(forBackend(body)),
+      // A followed redirect takes `x-api-key` along to any host.
+      redirect: 'manual',
       signal,
     });
   }
@@ -151,10 +172,10 @@ export class ChatgptRoute implements HarnessRoute {
     const session = sessionOf(request);
     const body = toResponses(request, model, SPEC, session);
     const idle = new AbortController();
-    let timer = setTimeout(() => idle.abort(new Error('ChatGPT stopped answering')), IDLE_MS);
+    let timer = setTimeout(() => idle.abort(new Error(`${this.name} stopped answering`)), IDLE_MS);
     const awake = () => {
       clearTimeout(timer);
-      timer = setTimeout(() => idle.abort(new Error('ChatGPT stopped answering')), IDLE_MS);
+      timer = setTimeout(() => idle.abort(new Error(`${this.name} stopped answering`)), IDLE_MS);
     };
     let response: Response;
     try {
@@ -166,7 +187,7 @@ export class ChatgptRoute implements HarnessRoute {
     if (!response.ok || response.body === null) {
       clearTimeout(timer);
       const text = await response.text().catch(() => '');
-      return { ok: false, failure: classifyBackend(response.status, response.headers, text) };
+      return { ok: false, failure: classifyBackend(response.status, response.headers, text, this.name) };
     }
     const translator = new ResponsesToAnthropic(request, model);
     const stream = response.body;
@@ -178,7 +199,7 @@ export class ChatgptRoute implements HarnessRoute {
         clearTimeout(timer);
       }
     }
-    return { ok: true, events: events(), windows: backendWindows(response.headers) };
+    return { ok: true, events: events(), windows: this.endpoint === null ? backendWindows(response.headers) : null };
   }
 
   countTokens(request: Json): number {

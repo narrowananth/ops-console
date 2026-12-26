@@ -1,6 +1,15 @@
 import { realpathSync } from 'node:fs';
 import path from 'node:path';
-import { AccessMode, Effort, type Runtime, SessionState, UsageRange } from '@ops-console/shared';
+import {
+  AccessMode,
+  Effort,
+  plain,
+  plainJson,
+  plainLine,
+  type Runtime,
+  SessionState,
+  UsageRange,
+} from '@ops-console/shared';
 import { z } from 'zod';
 import { call } from './daemon-call';
 
@@ -119,7 +128,9 @@ export type WorkContext = {
   pollMs?: number;
 };
 
-const out = (value: unknown) => console.log(JSON.stringify(value, null, 2));
+const out = (value: unknown) => console.log(plainJson(value));
+const say = (value: string) => console.log(plain(value));
+const warn = (value: string) => console.error(plain(value));
 
 async function repos(runtime: Runtime): Promise<RepoView[] | string> {
   const answer = await call(runtime, 'GET', '/repos', z.array(repoView));
@@ -175,10 +186,10 @@ const short = (value: string, max: number) => (value.length > max ? `${value.sli
 function sessionLines(session: SessionView, repoName: string | null): string {
   return [
     `id       ${session.id}`,
-    `title    ${session.title}`,
+    `title    ${plainLine(session.title)}`,
     `state    ${session.state}${session.unread ? ', unread' : ''}${session.archived_at ? ', archived' : ''}${session.settled_at ? ', settled' : ''}`,
-    `repo     ${repoName ?? '(none)'}`,
-    `branch   ${session.branch ?? '-'}`,
+    `repo     ${plainLine(repoName ?? '(none)')}`,
+    `branch   ${plainLine(session.branch ?? '-')}`,
     `model    ${session.model} (${session.effort}), access ${session.access_mode}`,
   ].join('\n');
 }
@@ -208,7 +219,7 @@ async function waitForTurn(
       call(runtime, 'GET', `/sessions/${encodeURIComponent(sessionId)}/messages`, z.array(messageView)),
     ]);
     if (!session.ok || !messages.ok) {
-      console.error(`Stopped waiting: ${session.ok ? (messages.ok ? '' : messages.message) : session.message}`);
+      warn(`Stopped waiting: ${session.ok ? (messages.ok ? '' : messages.message) : session.message}`);
       return WAIT_FAILED;
     }
     const sent = messages.data.findIndex((message, at) => at >= before && message.role === 'user');
@@ -222,13 +233,10 @@ async function waitForTurn(
     const failed = state === SessionState.Failed || replies.some((one) => one.status === 'failed');
     if (json) out({ session: session.data, reply, outcome: waiting ? 'waiting' : failed ? 'failed' : 'done' });
     else {
-      if (reply) console.log(reply);
+      if (reply) say(reply);
       if (waiting)
-        console.error(
-          `The agent waits on you: ${state === SessionState.WaitingApproval ? 'an Approval' : 'a question'}.`,
-        );
-      else if (failed)
-        console.error(`The turn failed${session.data.last_error ? `: ${String(session.data.last_error)}` : '.'}`);
+        warn(`The agent waits on you: ${state === SessionState.WaitingApproval ? 'an Approval' : 'a question'}.`);
+      else if (failed) warn(`The turn failed${session.data.last_error ? `: ${String(session.data.last_error)}` : '.'}`);
     }
     return waiting ? WAIT_ON_OPERATOR : failed ? WAIT_FAILED : WAIT_DONE;
   }
@@ -252,7 +260,7 @@ async function sendTo(
   const id = encodeURIComponent(session.id);
   const before = await call(runtime, 'GET', `/sessions/${id}/messages`, z.array(messageView));
   if (!before.ok) {
-    console.error(`Could not read the Session: ${before.message}`);
+    warn(`Could not read the Session: ${before.message}`);
     return 1;
   }
   const working = session.state === SessionState.Working;
@@ -260,12 +268,12 @@ async function sendTo(
     ? await call(runtime, 'POST', `/sessions/${id}/queue`, queuedView, { text: message })
     : await call(runtime, 'POST', `/sessions/${id}/messages`, sentView, { text: message });
   if (!answer.ok) {
-    console.error(`Not sent: ${answer.message}`);
+    warn(`Not sent: ${answer.message}`);
     return 1;
   }
   if (wait) return waitForTurn(runtime, session.id, before.data.length, context, json);
   if (json) out({ session_id: session.id, queued: working, ...answer.data });
-  else console.log(working ? `Queued for ${session.id}'s next turn.` : `Sent to ${session.id}.`);
+  else say(working ? `Queued for ${session.id}'s next turn.` : `Sent to ${session.id}.`);
   return 0;
 }
 
@@ -286,14 +294,14 @@ export async function session(runtime: Runtime, args: string[], context: WorkCon
     ['--archived', '--json', '--wait', '--new-branch'],
   );
   if (typeof parsed === 'string') {
-    console.error(`${parsed}\n${SESSION_USAGE}`);
+    warn(`${parsed}\n${SESSION_USAGE}`);
     return 2;
   }
   const [verb, first, second, ...rest] = parsed.words;
   const json = parsed.flags.has('--json');
   const wait = parsed.flags.has('--wait');
   if (rest.length > 0) {
-    console.error(SESSION_USAGE);
+    warn(SESSION_USAGE);
     return 2;
   }
   switch (verb) {
@@ -306,12 +314,12 @@ export async function session(runtime: Runtime, args: string[], context: WorkCon
       if (first === undefined || second === undefined) break;
       const shown = await call(runtime, 'GET', `/sessions/${encodeURIComponent(first)}`, sessionView);
       if (!shown.ok) {
-        console.error(`No Session ${first}: ${shown.message}`);
+        warn(`No Session ${first}: ${shown.message}`);
         return 1;
       }
       const message = await messageOf(second, context);
       if (!message) {
-        console.error('The message is empty.');
+        warn('The message is empty.');
         return 2;
       }
       return sendTo(runtime, shown.data, message, wait, json, context);
@@ -326,33 +334,33 @@ export async function session(runtime: Runtime, args: string[], context: WorkCon
       if (verb === undefined || !ACTIONS.includes(verb) || first === undefined || second !== undefined) break;
       return sessionAction(runtime, verb, first, json);
   }
-  console.error(SESSION_USAGE);
+  warn(SESSION_USAGE);
   return 2;
 }
 
 async function listSessions(runtime: Runtime, parsed: Parsed, json: boolean, context: WorkContext): Promise<number> {
   const limitText = text(parsed, '--limit') ?? '50';
   if (!/^\d+$/.test(limitText) || Number(limitText) < 1 || Number(limitText) > 200) {
-    console.error('--limit takes a number from 1 to 200.');
+    warn('--limit takes a number from 1 to 200.');
     return 2;
   }
   const limit = Number(limitText);
   const list = await repos(runtime);
   if (typeof list === 'string') {
-    console.error(list);
+    warn(list);
     return 1;
   }
   const repoNamed = text(parsed, '--repo');
   const repo = repoNamed === undefined ? null : findRepo(list, repoNamed, context.cwd);
   if (repoNamed !== undefined && repo === null) {
-    console.error(`No Repo is named ${repoNamed}, or holds that folder.`);
+    warn(`No Repo is named ${repoNamed}, or holds that folder.`);
     return 1;
   }
   const query = new URLSearchParams({ limit: String(repo === null ? limit : 200) });
   if (parsed.flags.has('--archived')) query.set('archived', 'true');
   const answer = await call(runtime, 'GET', `/sessions?${query}`, z.array(sessionView));
   if (!answer.ok) {
-    console.error(`Could not list Sessions: ${answer.message}`);
+    warn(`Could not list Sessions: ${answer.message}`);
     return 1;
   }
   const sessions = answer.data.filter((one) => repo === null || one.repo_id === repo.id).slice(0, limit);
@@ -361,19 +369,19 @@ async function listSessions(runtime: Runtime, parsed: Parsed, json: boolean, con
     return 0;
   }
   if (sessions.length === 0) {
-    console.log(parsed.flags.has('--archived') ? 'No archived Sessions.' : 'No Sessions.');
+    say(parsed.flags.has('--archived') ? 'No archived Sessions.' : 'No Sessions.');
     return 0;
   }
   const names = new Map(list.map((one) => [one.id, one.name]));
   for (const one of sessions) {
-    console.log(
+    say(
       [
         one.unread ? '●' : ' ',
         one.id,
         one.state.padEnd(16),
-        (one.repo_id === null ? '-' : (names.get(one.repo_id) ?? '?')).padEnd(16),
-        (one.branch ?? '-').padEnd(20),
-        short(one.title, 60),
+        plainLine(one.repo_id === null ? '-' : (names.get(one.repo_id) ?? '?')).padEnd(16),
+        plainLine(one.branch ?? '-').padEnd(20),
+        short(plainLine(one.title), 60),
       ].join('  '),
     );
   }
@@ -396,7 +404,7 @@ async function startSession(
   } else {
     const repo = await resolveRepo(runtime, repoNamed, context.cwd);
     if (typeof repo === 'string') {
-      console.error(repo);
+      warn(repo);
       return 1;
     }
     const branch = text(parsed, '--branch') ?? repo.branch ?? repo.default_branch;
@@ -409,12 +417,12 @@ async function startSession(
   }
   const message = await messageOf(word, context);
   if (word !== undefined && !message) {
-    console.error('The message is empty.');
+    warn('The message is empty.');
     return 2;
   }
   const created = await call(runtime, 'POST', '/sessions', sessionView, body);
   if (!created.ok) {
-    console.error(`No Session started: ${created.message}`);
+    warn(`No Session started: ${created.message}`);
     return 1;
   }
   let started = created.data;
@@ -424,18 +432,18 @@ async function startSession(
   }
   if (message === undefined) {
     if (json) out(started);
-    else console.log(started.id);
+    else say(started.id);
     return 0;
   }
-  if (!json && !parsed.flags.has('--wait')) console.log(started.id);
-  else if (!json) console.error(`Session ${started.id}`);
+  if (!json && !parsed.flags.has('--wait')) say(started.id);
+  else if (!json) warn(`Session ${started.id}`);
   return sendTo(runtime, started, message, parsed.flags.has('--wait'), json, context);
 }
 
 async function showSession(runtime: Runtime, id: string, parsed: Parsed, json: boolean): Promise<number> {
   const countText = text(parsed, '--messages') ?? '10';
   if (!/^\d+$/.test(countText)) {
-    console.error('--messages takes a number.');
+    warn('--messages takes a number.');
     return 2;
   }
   const at = encodeURIComponent(id);
@@ -445,7 +453,7 @@ async function showSession(runtime: Runtime, id: string, parsed: Parsed, json: b
     repos(runtime),
   ]);
   if (!shown.ok) {
-    console.error(`No Session ${id}: ${shown.message}`);
+    warn(`No Session ${id}: ${shown.message}`);
     return 1;
   }
   const last = messages.ok ? messages.data.slice(-Number(countText) || messages.data.length) : [];
@@ -458,12 +466,10 @@ async function showSession(runtime: Runtime, id: string, parsed: Parsed, json: b
     shown.data.repo_id === null || typeof list === 'string'
       ? null
       : (list.find((one) => one.id === shown.data.repo_id)?.name ?? shown.data.repo_id);
-  console.log(sessionLines(shown.data, repoName));
+  say(sessionLines(shown.data, repoName));
   for (const message of trimmed) {
-    console.log(
-      `\n${message.role === 'user' ? 'you' : 'agent'} · ${message.created_at.slice(0, 16).replace('T', ' ')}`,
-    );
-    console.log(said(message) || '(no text)');
+    say(`\n${message.role === 'user' ? 'you' : 'agent'} · ${message.created_at.slice(0, 16).replace('T', ' ')}`);
+    say(said(message) || '(no text)');
   }
   return 0;
 }
@@ -475,11 +481,11 @@ async function configureSession(runtime: Runtime, id: string, parsed: Parsed, js
   const effort = text(parsed, '--effort');
   const access = text(parsed, '--access');
   if (effort !== undefined && !EFFORTS.includes(effort)) {
-    console.error(`--effort takes ${EFFORTS.join(', ')}.`);
+    warn(`--effort takes ${EFFORTS.join(', ')}.`);
     return 2;
   }
   if (access !== undefined && !ACCESS.includes(access)) {
-    console.error(`--access takes ${ACCESS.join(', ')}.`);
+    warn(`--access takes ${ACCESS.join(', ')}.`);
     return 2;
   }
   const patch = {
@@ -494,11 +500,11 @@ async function configureSession(runtime: Runtime, id: string, parsed: Parsed, js
       ? await call(runtime, 'GET', at, sessionView)
       : await call(runtime, 'PATCH', at, sessionView, patch);
   if (!answer.ok) {
-    console.error(`Session ${id} did not change: ${answer.message}`);
+    warn(`Session ${id} did not change: ${answer.message}`);
     return 1;
   }
   if (json) out(answer.data);
-  else console.log(sessionLines(answer.data, null).replace(/^repo .*\n/m, ''));
+  else say(sessionLines(answer.data, null).replace(/^repo .*\n/m, ''));
   return 0;
 }
 
@@ -512,11 +518,11 @@ const DONE_SAYS: Record<string, string> = {
 async function sessionAction(runtime: Runtime, verb: string, id: string, json: boolean): Promise<number> {
   const answer = await call(runtime, 'POST', `/sessions/${encodeURIComponent(id)}/${verb}`, sessionView);
   if (!answer.ok) {
-    console.error(`Could not ${verb} ${id}: ${answer.message}`);
+    warn(`Could not ${verb} ${id}: ${answer.message}`);
     return 1;
   }
   if (json) out(answer.data);
-  else console.log(`${DONE_SAYS[verb]} “${answer.data.title}”.`);
+  else say(`${DONE_SAYS[verb]} “${plainLine(answer.data.title)}”.`);
   return 0;
 }
 
@@ -530,29 +536,30 @@ const REPO_USAGE = `Usage: ops-console repo list [--json]
 export async function repo(runtime: Runtime, args: string[], context: WorkContext): Promise<number> {
   const parsed = parseArgs(args, [], ['--json', '--keep-sessions', '--delete-sessions']);
   if (typeof parsed === 'string') {
-    console.error(`${parsed}\n${REPO_USAGE}`);
+    warn(`${parsed}\n${REPO_USAGE}`);
     return 2;
   }
   const [verb, first, second, ...rest] = parsed.words;
   const json = parsed.flags.has('--json');
   if (rest.length > 0) {
-    console.error(REPO_USAGE);
+    warn(REPO_USAGE);
     return 2;
   }
   if (verb === 'list' && first === undefined) {
     const list = await repos(runtime);
     if (typeof list === 'string') {
-      console.error(list);
+      warn(list);
       return 1;
     }
     const sorted = [...list].sort((a, b) => a.name.localeCompare(b.name));
     if (json) out(sorted);
-    else if (sorted.length === 0) console.log('No Repos. ops-console repo add <path> imports one.');
+    else if (sorted.length === 0) say('No Repos. ops-console repo add <path> imports one.');
     else {
       for (const one of sorted) {
-        console.log(
-          [one.id, one.name.padEnd(20), (one.branch ?? '(folder missing)').padEnd(20), one.path].join('  ') +
-            (one.hidden_at ? '  (hidden)' : ''),
+        say(
+          [one.id, one.name.padEnd(20), (one.branch ?? '(folder missing)').padEnd(20), one.path]
+            .map(plainLine)
+            .join('  ') + (one.hidden_at ? '  (hidden)' : ''),
         );
       }
     }
@@ -561,11 +568,11 @@ export async function repo(runtime: Runtime, args: string[], context: WorkContex
   if (verb === 'add' && first !== undefined && second === undefined) {
     const answer = await call(runtime, 'POST', '/repos', repoView, { path: path.resolve(context.cwd, first) });
     if (!answer.ok) {
-      console.error(`Not imported: ${answer.message}`);
+      warn(`Not imported: ${answer.message}`);
       return 1;
     }
     if (json) out(answer.data);
-    else console.log(`Imported ${answer.data.name} (${answer.data.id}).`);
+    else say(`Imported ${answer.data.name} (${answer.data.id}).`);
     return 0;
   }
   const changes: Record<string, (value: string | undefined) => Record<string, unknown> | null> = {
@@ -577,22 +584,22 @@ export async function repo(runtime: Runtime, args: string[], context: WorkContex
   if (change && first !== undefined) {
     const body = change(second);
     if (body === null) {
-      console.error(REPO_USAGE);
+      warn(REPO_USAGE);
       return 2;
     }
     const found = await resolveRepo(runtime, first, context.cwd);
     if (typeof found === 'string') {
-      console.error(found);
+      warn(found);
       return 1;
     }
     const answer = await call(runtime, 'PATCH', `/repos/${encodeURIComponent(found.id)}`, repoView, body);
     if (!answer.ok) {
-      console.error(`${found.name} did not change: ${answer.message}`);
+      warn(`${found.name} did not change: ${answer.message}`);
       return 1;
     }
     if (json) out(answer.data);
     else
-      console.log(
+      say(
         verb === 'rename'
           ? `Renamed to ${answer.data.name}.`
           : `${verb === 'hide' ? 'Hid' : 'Unhid'} ${answer.data.name}.`,
@@ -603,16 +610,16 @@ export async function repo(runtime: Runtime, args: string[], context: WorkContex
     const keep = parsed.flags.has('--keep-sessions');
     const drop = parsed.flags.has('--delete-sessions');
     if (keep && drop) {
-      console.error('Pick one of --keep-sessions and --delete-sessions.');
+      warn('Pick one of --keep-sessions and --delete-sessions.');
       return 2;
     }
     const found = await resolveRepo(runtime, first, context.cwd);
     if (typeof found === 'string') {
-      console.error(found);
+      warn(found);
       return 1;
     }
     if (found.session_count > 0 && !keep && !drop) {
-      console.error(
+      warn(
         `${found.name} has ${found.session_count} Session${found.session_count === 1 ? '' : 's'}: add --keep-sessions or --delete-sessions.`,
       );
       return 2;
@@ -620,13 +627,13 @@ export async function repo(runtime: Runtime, args: string[], context: WorkContex
     const query = keep ? '?sessions=keep' : drop ? '?sessions=delete' : '';
     const answer = await call(runtime, 'DELETE', `/repos/${encodeURIComponent(found.id)}${query}`, null);
     if (!answer.ok) {
-      console.error(`${found.name} was not removed: ${answer.message}`);
+      warn(`${found.name} was not removed: ${answer.message}`);
       return 1;
     }
-    console.log(`Removed ${found.name}. Its folder is untouched.`);
+    say(`Removed ${found.name}. Its folder is untouched.`);
     return 0;
   }
-  console.error(REPO_USAGE);
+  warn(REPO_USAGE);
   return 2;
 }
 
@@ -652,20 +659,20 @@ const pct = (value: number | null) => (value === null ? '-' : `${Math.round(valu
 export async function usage(runtime: Runtime, args: string[]): Promise<number> {
   const parsed = parseArgs(args, ['--range'], ['--json']);
   if (typeof parsed === 'string') {
-    console.error(`${parsed}\n${USAGE_USAGE}`);
+    warn(`${parsed}\n${USAGE_USAGE}`);
     return 2;
   }
   const [view = 'cost', ...rest] = parsed.words;
   const range = text(parsed, '--range') ?? UsageRange.Week;
   if (!VIEWS.includes(view) || rest.length > 0 || !RANGES.includes(range)) {
-    console.error(USAGE_USAGE);
+    warn(USAGE_USAGE);
     return 2;
   }
   const json = parsed.flags.has('--json');
   if (view === 'limits') {
     const answer = await call(runtime, 'GET', '/agent-accounts', z.array(accountView));
     if (!answer.ok) {
-      console.error(`Could not read the accounts: ${answer.message}`);
+      warn(`Could not read the accounts: ${answer.message}`);
       return 1;
     }
     if (json) {
@@ -676,18 +683,18 @@ export async function usage(runtime: Runtime, args: string[]): Promise<number> {
       (one) => one.five_hour_pct !== null || one.weekly_pct !== null || one.usage_error !== null,
     );
     if (reporting.length === 0) {
-      console.log('No Agent account reports limits.');
+      say('No Agent account reports limits.');
       return 0;
     }
     const now = Date.now();
-    console.log('account  5-hour  resets in  weekly  resets in');
+    say('account  5-hour  resets in  weekly  resets in');
     for (const one of reporting) {
       const name = one.email ?? one.label;
       if (one.five_hour_pct === null && one.weekly_pct === null && one.usage_error) {
-        console.log(`${name}  could not read: ${one.usage_error.message}`);
+        say(`${name}  could not read: ${one.usage_error.message}`);
         continue;
       }
-      console.log(
+      say(
         [
           name,
           pct(one.five_hour_pct),
@@ -701,7 +708,7 @@ export async function usage(runtime: Runtime, args: string[]): Promise<number> {
   }
   const answer = await call(runtime, 'GET', `/agent-accounts/usage?range=${encodeURIComponent(range)}`, usageView);
   if (!answer.ok) {
-    console.error(`Could not read usage: ${answer.message}`);
+    warn(`Could not read usage: ${answer.message}`);
     return 1;
   }
   const report = answer.data;
@@ -710,18 +717,16 @@ export async function usage(runtime: Runtime, args: string[]): Promise<number> {
     return 0;
   }
   if (view === 'tokens') {
-    console.log(`Tokens, ${range}: ${count(report.totals.total_tokens)} over ${report.totals.runs} runs`);
-    for (const day of report.days) console.log(`${day.date}  ${count(day.tokens).padStart(14)}  ${day.runs} runs`);
+    say(`Tokens, ${range}: ${count(report.totals.total_tokens)} over ${report.totals.runs} runs`);
+    for (const day of report.days) say(`${day.date}  ${count(day.tokens).padStart(14)}  ${day.runs} runs`);
     return 0;
   }
-  console.log(`Cost, ${range}: ${dollars(report.totals.cost_usd)} over ${report.totals.runs} runs`);
-  for (const day of report.days) console.log(`${day.date}  ${dollars(day.cost_usd).padStart(10)}  ${day.runs} runs`);
+  say(`Cost, ${range}: ${dollars(report.totals.cost_usd)} over ${report.totals.runs} runs`);
+  for (const day of report.days) say(`${day.date}  ${dollars(day.cost_usd).padStart(10)}  ${day.runs} runs`);
   if (report.accounts.length > 0) {
-    console.log('\nBy account');
+    say('\nBy account');
     for (const one of report.accounts) {
-      console.log(
-        `${one.label}${one.removed ? ' (removed)' : ''}  ${dollars(one.cost_usd)}  ${count(one.tokens)} tokens`,
-      );
+      say(`${one.label}${one.removed ? ' (removed)' : ''}  ${dollars(one.cost_usd)}  ${count(one.tokens)} tokens`);
     }
   }
   return 0;

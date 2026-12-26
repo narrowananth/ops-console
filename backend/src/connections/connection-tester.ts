@@ -5,7 +5,6 @@ import { type ConnectionTestResult, type ConnectionType, HealthStatus } from '@o
 import { splitCommand } from '../mcp/command-line';
 import { materialize, packagesBase } from '../mcp/launcher';
 import { discardBroken, isModuleMissing, NpmPackages, type Prepared, QUICK_FAIL_MS } from '../mcp/npm-packages';
-import { scrubValues } from '../secrets/secret-values';
 import { type Launch, pingFor } from './launch';
 
 export const CONNECTION_TESTER = Symbol('CONNECTION_TESTER');
@@ -51,7 +50,7 @@ export class McpConnectionTester implements ConnectionTester {
       try {
         const result = await within(reused.client.callTool({ name: ping.tool, arguments: ping.args }));
         this.keep(pooled.pool, reused);
-        return answer(result, launch, started);
+        return answer(result, started);
       } catch {
         // The server went away since the last check: start it again below.
         await reused.stop();
@@ -118,13 +117,21 @@ export class McpConnectionTester implements ConnectionTester {
     const began = Date.now();
     const [command = '', ...args] = splitCommand(launch.target);
     const ready = await materialize(launch.env, args);
-    const prepared = await this.packages.prepare(command, ready.args);
+    let prepared: Prepared;
+    try {
+      prepared = await this.packages.prepare(command, ready.args);
+    } catch (error) {
+      await ready.cleanup();
+      const detail = shown((error as Error).message);
+      return { result: { status: HealthStatus.Fail, latency_ms: null, detail } };
+    }
     const client = new Client({ name: 'ops-console', version: this.version });
     const timer = setTimeout(() => void client.close(), TIMEOUT_MS);
     const transport = new StdioClientTransport({
       command: prepared.command,
       args: prepared.args,
-      env: { ...getDefaultEnvironment(), ...QUIET_NPM, ...ready.env },
+      env: { ...getDefaultEnvironment(), ...QUIET_NPM, ...ready.env, ...prepared.env },
+      cwd: prepared.cwd,
       stderr: 'pipe',
     });
     let stderr = '';
@@ -139,7 +146,7 @@ export class McpConnectionTester implements ConnectionTester {
     try {
       await client.connect(transport);
       const result = await client.callTool({ name: ping.tool, arguments: ping.args });
-      const outcome = answer(result, launch, started);
+      const outcome = answer(result, started);
       keepIt = pooled !== undefined && outcome.status === HealthStatus.Ok;
       return { result: outcome };
     } catch (error) {
@@ -148,7 +155,7 @@ export class McpConnectionTester implements ConnectionTester {
       const result = {
         status: HealthStatus.Fail,
         latency_ms: null,
-        detail: scrub(reason ?? String((error as Error).message ?? error), launch),
+        detail: shown(reason ?? String((error as Error).message ?? error)),
       };
       const quick = Date.now() - began < QUICK_FAIL_MS && isModuleMissing(stderr);
       return { result, broken: quick ? { prepared, stderr } : undefined };
@@ -179,14 +186,14 @@ function within<T>(work: Promise<T>): Promise<T> {
 }
 
 /** What a started server answers a check with. */
-function answer(result: object, launch: Launch, started: number): ConnectionTestResult {
+function answer(result: object, started: number): ConnectionTestResult {
   if ((result as { isError?: boolean }).isError) {
-    return { status: HealthStatus.Fail, latency_ms: null, detail: scrub(firstText(result), launch) };
+    return { status: HealthStatus.Fail, latency_ms: null, detail: shown(firstText(result)) };
   }
   // `firebase mcp` answers a database that does not exist, or refuses the key, with a normal result holding only
   // `{"error": "404 Not Found"}`: the server is up and the data is not reachable.
   const refusal = /^\s*\{\s*"error"\s*:\s*"([^"]*)"\s*\}\s*$/.exec(allText(result) ?? '');
-  if (refusal) return { status: HealthStatus.Fail, latency_ms: null, detail: scrub(refusal[1] ?? '', launch) };
+  if (refusal) return { status: HealthStatus.Fail, latency_ms: null, detail: shown(refusal[1] ?? '') };
   return { status: HealthStatus.Ok, latency_ms: Date.now() - started, detail: null };
 }
 
@@ -207,7 +214,5 @@ function firstText(result: object): string {
   return (allText(result) ?? 'the read failed').split('\n')[0] ?? 'the read failed';
 }
 
-/** No response carries a secret (Behavior 10). */
-function scrub(text: string, launch: Launch): string {
-  return scrubValues(text.slice(0, 300), Object.values(launch.env));
-}
+/** A failure's text as the check gives it. */
+const shown = (text: string) => text.slice(0, 300);

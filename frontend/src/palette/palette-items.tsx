@@ -62,7 +62,7 @@ import {
 import { showPaletteNotice } from './palette-notice';
 import { repoSearchPathTerm } from './palette-search';
 import { toggleSearch } from './palette-store';
-import { newSessionPromptLink, sessionPromptLink } from './prompt-links';
+import { newSessionPromptLink, PROMPT_LINK_MAX, sessionPromptLink } from './prompt-links';
 import {
   type AppearanceMode,
   applyTheme,
@@ -329,6 +329,7 @@ export function usePaletteSources(query: string, open: boolean): PaletteSources 
     actions.push(forwardedPortsItem(activeSession, servers.data ?? [], query, navigate));
     const draft = readStored(sessionDraftKey(activeSession.id), z.string(), '');
     const sessionRepo = activeSession.repo_id ? repoById.get(activeSession.repo_id) : undefined;
+    const promptLink = `a prompt link${draft.length > PROMPT_LINK_MAX ? ' with the first 8,000 characters' : ''}`;
     actions.push({
       kind: 'action',
       value: 'action:copy-prompt-link',
@@ -337,7 +338,7 @@ export function usePaletteSources(query: string, open: boolean): PaletteSources 
       disabled: draft.trim() === '',
       searchTerms: ['copy', 'share', 'prompt', 'link'],
       icon: <LinkIcon />,
-      run: copy(sessionPromptLink(activeSession.id, draft), 'a prompt link'),
+      run: copy(sessionPromptLink(activeSession.id, draft), promptLink),
     });
     if (sessionRepo?.remote_slug && draft.trim() !== '') {
       actions.push({
@@ -346,7 +347,7 @@ export function usePaletteSources(query: string, open: boolean): PaletteSources 
         title: 'Copy prompt link with repo and model',
         searchTerms: ['copy', 'share', 'prompt', 'link', 'repository', 'model'],
         icon: <LinkIcon />,
-        run: copy(newSessionPromptLink(draft, sessionRepo.remote_slug, activeSession.model), 'a prompt link'),
+        run: copy(newSessionPromptLink(draft, sessionRepo.remote_slug, activeSession.model), promptLink),
       });
     }
     actions.push(
@@ -808,7 +809,9 @@ function sessionActions(session: Session, ctx: SessionMenuContext): PaletteEntry
             searchTerms: [String(pull.number), pull.branch],
             icon: <PullRequestIcon />,
             run: () =>
-              repoId ? ctx.navigate(pullRequestPath(repoId, pull.number)) : void window.open(pull.url, '_blank'),
+              repoId
+                ? ctx.navigate(pullRequestPath(repoId, pull.number))
+                : void window.open(pull.url, '_blank', 'noopener,noreferrer'),
           }),
         ),
       },

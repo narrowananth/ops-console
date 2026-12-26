@@ -228,14 +228,17 @@ export class CodeFinder {
     const imported = this.store.db.select().from(repos).where(isNull(repos.removedAt)).all();
 
     tried.push(`an imported Repo named ${service.name}`);
+    // A name with no letter or digit, such as `..`, compares as empty, as a Repo with no remote does.
+    const wanted = plain(service.name);
     const same = imported.find(
       (repo) =>
-        plain(repo.name) === plain(service.name) ||
-        plain(repo.remoteSlug?.split('/').at(-1) ?? '') === plain(service.name),
+        wanted !== '' && (plain(repo.name) === wanted || plain(repo.remoteSlug?.split('/').at(-1) ?? '') === wanted),
     );
     if (same) return this.link(service, { repoId: same.id }, 'repo', tried);
 
-    for (const parent of new Set(imported.map((repo) => path.dirname(repo.path)))) {
+    // A name from the monitor that is a path, such as `../other`, names no folder and no hosted repository.
+    const oneName = !/[\\/]/.test(service.name) && service.name !== '.' && service.name !== '..';
+    for (const parent of oneName ? new Set(imported.map((repo) => path.dirname(repo.path))) : []) {
       const folder = path.join(parent, service.name);
       tried.push(`a git folder ${folder}`);
       if ((await this.git.topFolder(folder)) !== (await realpath(folder).catch(() => null))) continue;
@@ -247,7 +250,7 @@ export class CodeFinder {
     if (served) return this.link(service, { repoId: served.id }, 'repo', tried);
     if (hasUrl) return { found: 'url', tried: [] };
 
-    for (const candidate of await this.owners(imported)) {
+    for (const candidate of oneName ? await this.owners(imported) : []) {
       const repo = { ...candidate, name: service.name };
       tried.push(`${HOST_NAME[repo.host]}/${repo.owner}/${repo.name}`);
       const url = await this.hosts.find(repo);

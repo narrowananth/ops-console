@@ -191,6 +191,24 @@ export async function writeEntry(
   await writeEntries(configDir, localDir, [{ scope, name, entry }]);
 }
 
+/** Gives a server `claude mcp add` just registered its headers, in the file that holds it. */
+export async function writeHeaders(
+  at: { repoPath: string } | { configDir: string; localDir: string; scope: ConfigScope },
+  name: string,
+  headers: Record<string, string>,
+): Promise<void> {
+  if ('repoPath' in at) {
+    const file = path.join(at.repoPath, '.mcp.json');
+    const config = JSON.parse(await readFile(file, 'utf8')) as RawConfig;
+    const entry = config.mcpServers?.[name] as object;
+    config.mcpServers = { ...config.mcpServers, [name]: { ...entry, headers } };
+    await writeFile(file, JSON.stringify(config, null, 2));
+    return;
+  }
+  const entry = (await readEntry(at.configDir, at.localDir, at.scope, name)) as object;
+  await writeEntry(at.configDir, at.localDir, at.scope, name, { ...entry, headers });
+}
+
 /**
  * Sets or removes several entries in one read and one write of the file, as `writeEntry` does one. A change marked
  * `keep` is skipped when the file holds that name in either scope by the time it is read: it only fills a gap.

@@ -16,7 +16,7 @@ src/
 ├── settings/           # registry and /api/settings
 ├── scheduler/          # in-process jobs
 ├── keychain/           # login Keychain adapter, handover between app versions
-├── secrets/            # stored secrets masked in what leaves the daemon
+├── secrets/            # Secret references, read through 1Password's op
 ├── claude-cli/         # claude mcp add/remove/list/get/login
 ├── mcp/                # MCP Servers, Probe, the mcp-exec launcher, Daemon sign-ins, the Hosted and Google bridges
 ├── connectors/         # the Connectors: sign-in, MCP Server, checks, Disconnect and Delete
@@ -26,7 +26,7 @@ src/
 ├── triggers/           # the five Trigger skills and the console's lines for each Trigger
 ├── skills/             # Custom Skills, Skill packs, Default skills
 ├── accounts/           # Claude accounts, usage, Auto-switch, Smart usage, Console relay, CLIProxy
-├── action-log/         # Action Log, Approvals, redaction
+├── action-log/         # Action Log, Approvals
 ├── workspace/          # pull requests, PR Sessions, Agent Reviews, Pull request opening
 ├── monitor/            # Services, Scans, Alerts, Verification, Fix
 ├── browser/            # a Session's Browser panel: headless Chrome, the agent's browser tools, the Inspector relay

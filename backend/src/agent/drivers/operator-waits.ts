@@ -65,14 +65,19 @@ export class OperatorWaits {
     run.waitingSince ??= since;
     run.waits++;
     this.sessions.setState(run.sessionId, SessionState.WaitingApproval);
-    const decision = await this.approvals.request({
-      ...request,
-      subagentId: request.subagentId ?? run.toolAgents.get(stepId) ?? null,
-    });
-    run.waits--;
-    this.steps.waited(stepId, Date.now() - since);
-    this.resume(run);
-    return decision;
+    try {
+      const decision = await this.approvals.request({
+        ...request,
+        subagentId: request.subagentId ?? run.toolAgents.get(stepId) ?? null,
+      });
+      // A declined `spawn_sessions` call never takes its id, which the next one would then take in its place.
+      if (decision !== ApprovalStatus.Approved) run.spawnCallIds = run.spawnCallIds.filter((id) => id !== stepId);
+      this.steps.waited(stepId, Date.now() - since);
+      return decision;
+    } finally {
+      run.waits--;
+      this.resume(run);
+    }
   }
 
   /** Back to `working` once nothing is left to wait on. */

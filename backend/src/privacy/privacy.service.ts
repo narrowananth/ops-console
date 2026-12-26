@@ -14,7 +14,7 @@ import {
   type StorageKind,
   type StorageReport,
 } from '@ops-console/shared';
-import { and, eq, lt, ne, sql } from 'drizzle-orm';
+import { and, eq, lt, ne, or, sql } from 'drizzle-orm';
 import { AccountsService } from '../accounts/accounts.service';
 import { Attachments } from '../agent/attachments';
 import { OutputFiles } from '../agent/output-files';
@@ -41,6 +41,7 @@ const STOP_WAIT_MS = 10_000;
 const POLL_MS = 50;
 /** Alerts per statement: the driver is synchronous, so a statement holds the daemon while it runs. */
 const ALERT_BATCH = 200;
+const HOLDS_LINES = or(ne(alerts.samples, '[]'), ne(alerts.logLine, ''));
 
 const LABELS: Record<StorageKind, string> = {
   database: 'Database',
@@ -134,9 +135,10 @@ export class PrivacyService {
       (await fileBytes(`${this.store.file}-wal`)) +
       (await fileBytes(`${this.store.file}-shm`));
     const transcriptBytes = async () => {
-      const each = await Promise.all(
-        this.accounts.all().map((account) => diskUse(path.join(account.configDir, 'projects'))),
-      );
+      const each = await Promise.all([
+        ...this.accounts.all().map((account) => diskUse(path.join(account.configDir, 'projects'))),
+        ...this.accounts.codexHomes().map((home) => diskUse(path.join(home, 'sessions'))),
+      ]);
       return each.reduce((sum, bytes) => sum + bytes, 0);
     };
     const perSession = async (kind: PerSession) => {
@@ -180,10 +182,10 @@ export class PrivacyService {
     const sampled = this.store.db
       .select({
         count: sql<number>`count(*)`,
-        bytes: sql<number>`coalesce(sum(length(${alerts.samples})), 0)`,
+        bytes: sql<number>`coalesce(sum(length(${alerts.samples}) + length(${alerts.logLine})), 0)`,
       })
       .from(alerts)
-      .where(and(eq(alerts.status, AlertStatus.Resolved), ne(alerts.samples, '[]')))
+      .where(and(eq(alerts.status, AlertStatus.Resolved), HOLDS_LINES))
       .get();
     return {
       items,
@@ -267,8 +269,8 @@ export class PrivacyService {
   }
 
   /**
-   * Clears the sample log lines of resolved Alerts last seen over `days` days ago, a small batch at a time, then rebuilds the
-   * database file. The Alert, its counts and its history stay; only the saved lines go. Open Alerts keep theirs.
+   * Clears the log line and samples of resolved Alerts last seen over `days` days ago, a small batch at a time, then
+   * rebuilds the database file. The Alert, its counts and its history stay; only the saved lines go. Open Alerts keep theirs.
    */
   async compactMonitor(days: number, now = new Date()): Promise<CompactedMonitor> {
     const before = await this.databaseBytes();
@@ -279,10 +281,10 @@ export class PrivacyService {
         const ids = tx
           .select({ id: alerts.id })
           .from(alerts)
-          .where(and(eq(alerts.status, AlertStatus.Resolved), ne(alerts.samples, '[]'), lt(alerts.lastSeenAt, cutoff)))
+          .where(and(eq(alerts.status, AlertStatus.Resolved), HOLDS_LINES, lt(alerts.lastSeenAt, cutoff)))
           .limit(ALERT_BATCH)
           .all();
-        for (const { id } of ids) tx.update(alerts).set({ samples: '[]' }).where(eq(alerts.id, id)).run();
+        for (const { id } of ids) tx.update(alerts).set({ samples: '[]', logLine: '' }).where(eq(alerts.id, id)).run();
         return ids.length;
       });
       cleared += batch;
@@ -312,7 +314,7 @@ export class PrivacyService {
     }
     if (setting.clear_resolved_alert_samples_after_days !== null) {
       const result = await this.compactMonitor(setting.clear_resolved_alert_samples_after_days, now);
-      if (result.alerts > 0) this.logger.log(`cleared the samples of ${result.alerts} resolved Alerts`);
+      if (result.alerts > 0) this.logger.log(`cleared the log lines of ${result.alerts} resolved Alerts`);
     }
   }
 }

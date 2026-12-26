@@ -11,12 +11,13 @@ import { ACCESS_MODES, EFFORTS, useModelOptions } from '../agents/options';
 import { Section } from '../app/page';
 import { Dropdown } from '../components/ui/dropdown';
 import { Toggle } from '../components/ui/toggle';
+import { ManagedSetting } from './managed-setting';
 import { SettingRow } from './setting-row';
 import { useRepoSetting } from './setting-values';
 
 /**
  * The scoped rows of a tab shown for one Repo (docs/specs/settings-and-appearance.md): each control shows the value in force in
- * the Repo, its own or inherited, and a change saves the Repo's own value.
+ * the Repo, its own or inherited, and a change saves the Repo's own value. One the Managed policy locks takes none.
  */
 
 function Failed({ error }: { error: Error | null }) {
@@ -44,12 +45,14 @@ function ToggleRow({
   return (
     <>
       <SettingRow setting={setting} title={title} text={text}>
-        <Toggle
-          label={title}
-          checked={scoped.resolved?.value === true}
-          disabled={scoped.resolved === null}
-          onChange={(on) => scoped.set(on)}
-        />
+        <ManagedSetting path={id}>
+          <Toggle
+            label={title}
+            checked={scoped.resolved?.value === true}
+            disabled={scoped.resolved === null}
+            onChange={(on) => scoped.set(on)}
+          />
+        </ManagedSetting>
       </SettingRow>
       <Failed error={scoped.error} />
     </>
@@ -85,35 +88,41 @@ export function RepoSessionDefaultsSection({ repo }: { repo: Repo }) {
     <Section title="Defaults for new sessions" sub="What a new Session in this Repo starts with.">
       <div className="divide-y divide-line">
         <SettingRow setting="default-model" title="Default model" text="Model this Repo's new Sessions start with.">
-          <Dropdown
-            label="Default model"
-            className="w-52"
-            value={current}
-            options={offered}
-            onChange={(value) => model.set(value)}
-          />
+          <ManagedSetting path="session_defaults.model">
+            <Dropdown
+              label="Default model"
+              className="w-52"
+              value={current}
+              options={offered}
+              onChange={(value) => model.set(value)}
+            />
+          </ManagedSetting>
         </SettingRow>
         <SettingRow setting="default-effort" title="Default effort" text="How much the agent thinks before acting.">
-          <Dropdown<Effort>
-            label="Default effort"
-            className="w-52"
-            value={effort.resolved?.value as Effort}
-            options={EFFORTS}
-            onChange={(value) => effort.set(value)}
-          />
+          <ManagedSetting path="session_defaults.effort">
+            <Dropdown<Effort>
+              label="Default effort"
+              className="w-52"
+              value={effort.resolved?.value as Effort}
+              options={EFFORTS}
+              onChange={(value) => effort.set(value)}
+            />
+          </ManagedSetting>
         </SettingRow>
         <SettingRow
           setting="default-access"
           title="Default access"
           text="What the agent may do without asking in this Repo's new Sessions."
         >
-          <Dropdown<AccessMode>
-            label="Default access"
-            className="w-52"
-            value={access.resolved?.value as AccessMode}
-            options={ACCESS_MODES}
-            onChange={(value) => access.set(value)}
-          />
+          <ManagedSetting path="session_defaults.access_mode">
+            <Dropdown<AccessMode>
+              label="Default access"
+              className="w-52"
+              value={access.resolved?.value as AccessMode}
+              options={ACCESS_MODES}
+              onChange={(value) => access.set(value)}
+            />
+          </ManagedSetting>
         </SettingRow>
       </div>
       <Failed error={model.error ?? effort.error ?? access.error} />
@@ -140,28 +149,30 @@ export function RepoAutoSettleSection({ repo }: { repo: Repo }) {
           title="Settle after inactivity"
           text={`Days without a message before a Session settles, ${MIN_AUTO_SETTLE_DAYS} to ${MAX_AUTO_SETTLE_DAYS}.`}
         >
-          <div className="flex items-center gap-2">
-            <input
-              type="number"
-              aria-label="Days of inactivity"
-              min={MIN_AUTO_SETTLE_DAYS}
-              max={MAX_AUTO_SETTLE_DAYS}
-              disabled={value === null}
-              value={shown}
-              onChange={(event) => setTyped(event.target.value)}
-              onBlur={() => {
-                if (valid && parsed !== value) days.set(parsed);
-                setTyped(null);
-              }}
-              className={FIELD}
-            />
-            <span className="text-xs text-neutral-700">days</span>
-            <Toggle
-              label="Settle after inactivity"
-              checked={value !== null}
-              onChange={(on) => days.set(on ? (valid ? parsed : 7) : null)}
-            />
-          </div>
+          <ManagedSetting path="session_lifecycle.auto_settle_after_days">
+            <div className="flex items-center gap-2">
+              <input
+                type="number"
+                aria-label="Days of inactivity"
+                min={MIN_AUTO_SETTLE_DAYS}
+                max={MAX_AUTO_SETTLE_DAYS}
+                disabled={value === null}
+                value={shown}
+                onChange={(event) => setTyped(event.target.value)}
+                onBlur={() => {
+                  if (valid && parsed !== value) days.set(parsed);
+                  setTyped(null);
+                }}
+                className={FIELD}
+              />
+              <span className="text-xs text-neutral-700">days</span>
+              <Toggle
+                label="Settle after inactivity"
+                checked={value !== null}
+                onChange={(on) => days.set(on ? (valid ? parsed : 7) : null)}
+              />
+            </div>
+          </ManagedSetting>
         </SettingRow>
         <ToggleRow
           repo={repo}

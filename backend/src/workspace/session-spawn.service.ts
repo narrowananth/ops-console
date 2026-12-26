@@ -57,9 +57,13 @@ export class SessionSpawnService implements SessionSpawner {
     runtime.setSessionSpawner(this);
   }
 
-  /** A chat in an Anonymous or `repo` Session that no Alert made and no other Session spawned. */
+  /**
+   * A chat in an Anonymous or `repo` Session that no Alert made and no other Session spawned. A side chat may start
+   * Sessions only when its own Session may.
+   */
   offers(sessionId: string): boolean {
     const session = this.sessions.get(sessionId);
+    if (session.sideChatOf !== null && !this.offers(session.sideChatOf)) return false;
     return (
       (session.kind === SessionKind.Anonymous || session.kind === SessionKind.Repo) &&
       session.alertId === null &&
@@ -101,7 +105,7 @@ export class SessionSpawnService implements SessionSpawner {
           const attached = await Promise.all(files.map((file) => this.attachments.adopt(child.id, file)));
           // The task leads, so the Session is named for it.
           const text = withAttachments(`${task}\n\n${batchNote(parent.title, role)}`, attached);
-          this.runtime.send(child.id, text, undefined, { spawned: true });
+          this.runtime.send(child.id, text);
         } catch (error) {
           // The Session stays, failed, with the reason on its own page.
           const why = error instanceof Error ? error.message : 'the run did not start';

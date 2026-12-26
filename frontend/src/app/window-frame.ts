@@ -36,6 +36,17 @@ function useControlsWidth(on: boolean): number {
 export const windowOs = () => desktopBridge()?.windowBar ?? null;
 
 /**
+ * Whether the macOS traffic lights sit on the sidebar's top row: in the Desktop app's main window, except in full
+ * screen, where macOS hides them. An app too old to tell of full screen counts as out of it.
+ */
+export function useTrafficLights(): boolean {
+  const mac = windowOs() === 'darwin';
+  const [fullScreen, setFullScreen] = useState(false);
+  useEffect(() => (mac ? desktopBridge()?.onFullScreen?.(setFullScreen) : undefined), [mac]);
+  return mac && !fullScreen;
+}
+
+/**
  * The Desktop app's main window has no title bar: the macOS traffic lights sit on the sidebar's top row, the Windows
  * and Linux buttons on the page's, and the top rows drag the window (`window-drag`, `window-end` in theme.css). The
  * room the buttons need goes on `html` in console pixels, so it stays the same size whatever the Display size.
@@ -43,6 +54,7 @@ export const windowOs = () => desktopBridge()?.windowBar ?? null;
 export function useWindowFrame(): void {
   const bridge = desktopBridge();
   const os = windowOs();
+  const lights = useTrafficLights();
   const theme = useUi((state) => state.theme);
   const zoom = DISPLAY_ZOOM[useUi((state) => state.displaySize)];
   const controls = useControlsWidth(os !== null && os !== 'darwin');
@@ -52,10 +64,9 @@ export function useWindowFrame(): void {
   useLayoutEffect(() => {
     if (!os) return;
     const root = document.documentElement;
-    const mac = os === 'darwin';
     root.dataset.windowBar = os;
     root.style.setProperty('--window-row', `${HEIGHT / zoom}px`);
-    root.style.setProperty('--window-lights', `${mac ? MAC_LIGHTS / zoom : 0}px`);
-    root.style.setProperty('--window-controls', `${mac ? 0 : controls / zoom}px`);
-  }, [os, zoom, controls]);
+    root.style.setProperty('--window-lights', `${lights ? MAC_LIGHTS / zoom : 0}px`);
+    root.style.setProperty('--window-controls', `${os === 'darwin' ? 0 : controls / zoom}px`);
+  }, [os, lights, zoom, controls]);
 }

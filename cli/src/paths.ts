@@ -86,7 +86,6 @@ export const PLIST = paths.serviceFile;
 export const SERVICE_FILE = paths.serviceFile;
 export const PID_FILE = paths.pidFile;
 export const DATA_DIR = paths.data;
-export const RUNTIME_FILE = paths.runtimeFile;
 export const LOG_DIR = paths.logs;
 export const LOG_FILE = paths.logFile;
 

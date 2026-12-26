@@ -1,5 +1,6 @@
 import { execFileSync } from 'node:child_process';
-import { mkdir, readFile, symlink, writeFile } from 'node:fs/promises';
+import { existsSync } from 'node:fs';
+import { mkdir, readdir, readFile, symlink, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { ConnectorId, FolderTarget, HealthStatus } from '@ops-console/shared';
 import { eq } from 'drizzle-orm';
@@ -49,11 +50,14 @@ type Ctx = {
   positions: OpenAt[];
 };
 
-async function start(): Promise<Ctx> {
+/** A daemon with one Repo; `dataIn` puts its data folder inside that Repo's folder. */
+async function start(dataIn?: string): Promise<Ctx> {
   const opened: string[][] = [];
   const positions: OpenAt[] = [];
+  const dir = await makeRepo();
   const daemon = await startAgentDaemon({
     fixtureKinds: false,
+    ...(dataIn === undefined ? {} : { dataDir: path.join(dir, dataIn) }),
     modules: [
       McpServersModule.forRoot({ probe: new FakeProbe(), launcher: '/opt/ops-console' }),
       ConnectorsModule.forRoot({ tools: new FakeConnectorTools() }),
@@ -75,7 +79,6 @@ async function start(): Promise<Ctx> {
       .run();
   });
   const http = api(daemon);
-  const dir = await makeRepo();
   const repoId = (await http.post('/repos', { path: dir })).body.data.id;
   return { daemon, http, dir, repoId, opened, positions };
 }
@@ -521,6 +524,59 @@ describe('Diff panel sources', () => {
     expect(raw.text).toBe('# hi\n');
     expect((await ctx.http.get(`/sessions/${id}/file/raw?path=out/a.txt`)).status).toBe(400);
     expect((await ctx.http.get(`/sessions/${id}/file/raw?path=gone.bin`)).status).toBe(404);
+  });
+
+  it('writes nothing through a link that leads out of the folder, also to a file or folder not there yet', async () => {
+    const ctx = await start();
+    const id = (await ctx.http.post('/sessions', { repo_id: ctx.repoId, branch: 'main' })).body.data.id as string;
+    const tree = worktree(ctx, id);
+    const outside = await tempDir('ops-console-outside-');
+    const save = (file: string) =>
+      ctx.http.put(`/sessions/${id}/file`, { path: file, text: 'x\n', base_version: null });
+    await symlink(path.join(outside, 'new.txt'), path.join(tree, 'NOTES.md'));
+    await symlink('NOTES.md', path.join(tree, 'twice.md'));
+    await symlink(path.join(outside, 'later'), path.join(tree, 'away'));
+    await symlink('loop.md', path.join(tree, 'loop.md'));
+    for (const file of ['NOTES.md', 'twice.md', 'away/new.txt', 'away/deep/new.txt', 'loop.md']) {
+      const refused = await save(file);
+      expect([file, await readdir(outside), refused.status]).toEqual([file, [], 400]);
+      expect(refused.body.error.message).toBe('path: a file inside the folder');
+    }
+
+    await symlink(path.join('notes', 'today.md'), path.join(tree, 'today.md'));
+    expect((await save('today.md')).body.data).toMatchObject({ path: 'today.md', text: 'x\n' });
+    expect(await readFile(path.join(tree, 'notes', 'today.md'), 'utf8')).toBe('x\n');
+  });
+
+  it("refuses the console's own files on the file, raw and media routes alike", async () => {
+    const ctx = await start('data');
+    const id = (await ctx.http.post('/sessions', { repo_id: ctx.repoId, branch: 'main', workspace_mode: 'folder' }))
+      .body.data.id as string;
+    const own = ['runtime.json', 'db-backup/upd_1/state.db', 'open-pages/abc.html'];
+    for (const file of own) {
+      await mkdir(path.dirname(path.join(ctx.daemon.dataDir, file)), { recursive: true });
+      await writeFile(path.join(ctx.daemon.dataDir, file), '{"token":"dummy"}');
+      for (const route of ['file', 'file/raw', 'media']) {
+        const refused = await ctx.http.get(`/sessions/${id}/${route}?path=data/${file}`);
+        expect([file, route, refused.status, refused.body.error?.code]).toEqual([
+          file,
+          route,
+          403,
+          'server_internal_file',
+        ]);
+      }
+    }
+    // A save makes none that is not there yet either.
+    // A disk that ignores case, as on macOS, makes the same file under the last two names.
+    for (const file of ['service.env', 'open-pages/new.html', 'SERVICE.env', 'Open-Pages/new.html']) {
+      const refused = await ctx.http.put(`/sessions/${id}/file`, {
+        path: `data/${file}`,
+        text: 'x',
+        base_version: null,
+      });
+      expect([file, refused.status, refused.body.error?.code]).toEqual([file, 403, 'server_internal_file']);
+      expect(existsSync(path.join(ctx.daemon.dataDir, file))).toBe(false);
+    }
   });
 
   it('serves an image of the folder for a reply by its bytes, and refuses anything else', async () => {

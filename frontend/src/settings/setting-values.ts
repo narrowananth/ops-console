@@ -1,4 +1,5 @@
 import {
+  isLockedSetting,
   pickField,
   type RepoSettingId,
   type RepoSettingOverride,
@@ -11,7 +12,7 @@ import { useSyncExternalStore } from 'react';
 import { z } from 'zod';
 import { type DisplaySize, type ThemeChoice, useUi } from '../app/ui-store';
 import { apiGet, apiSend } from '../lib/api';
-import { queryKeys } from '../lib/queries';
+import { queryKeys, usePolicy } from '../lib/queries';
 import { dropStored, storedKeys, subscribeStored } from '../lib/remember';
 import { resettable, type SettingEntry } from './registry';
 
@@ -118,13 +119,17 @@ export function useRestoreSettings() {
   });
 }
 
-/** One Repo setting as it applies in a Repo, with a way to set the Repo's own value and to reset it. */
+/**
+ * One Repo setting as it applies in a Repo, with a way to set the Repo's own value and to reset it. The Repo's value of
+ * a setting the Managed policy locks does not count.
+ */
 export function useRepoSetting(repoId: string, id: RepoSettingId) {
   const client = useQueryClient();
   const daemon = useDaemonSettings().data;
   const defaults = useSettingDefaults().data;
   const overrides = useRepoOverrides();
-  const own = overrides.data?.find((one) => one.repo_id === repoId && one.setting_id === id);
+  const locked = isLockedSetting(usePolicy().data?.locked_settings ?? [], id);
+  const own = locked ? undefined : overrides.data?.find((one) => one.repo_id === repoId && one.setting_id === id);
   const resolved: ResolvedRepoSetting | null =
     daemon && defaults && overrides.data ? resolveRepoSetting(id, daemon, defaults, own?.value) : null;
   const done = () => {

@@ -4,6 +4,8 @@ import path from 'node:path';
 import {
   BUILT_IN_THEME_IDS,
   PUBLISHED_THEME_ID,
+  plain,
+  plainLine,
   publishedThemeFileSchema,
   type Runtime,
   STANDARD_THEME_ID,
@@ -47,7 +49,7 @@ const idOfFile = (file: string) =>
 function print(state: ThemesState): void {
   const { defaults } = state;
   const theme = defaults.theme === '' ? (defaults.theme_set_at ? STANDARD_THEME_ID : null) : defaults.theme;
-  console.log(`environment theme  ${theme ?? 'not set'}`);
+  console.log(`environment theme  ${plainLine(theme ?? 'not set')}`);
   console.log(`environment mode   ${defaults.appearance === '' ? 'not set' : defaults.appearance}`);
   console.log(
     `published          ${state.themes.length === 0 ? 'none' : state.themes.map((one) => one.id).join(', ')}`,
@@ -65,7 +67,7 @@ export async function theme(runtime: Runtime, args: string[]): Promise<number> {
   if (action === 'show' && target === undefined) {
     const answer = await call(runtime, 'GET', '/themes', themesStateSchema);
     if (!answer.ok) {
-      console.error(`Could not read the themes: ${answer.message}`);
+      console.error(`Could not read the themes: ${plain(answer.message)}`);
       return 1;
     }
     print(answer.data);
@@ -74,7 +76,7 @@ export async function theme(runtime: Runtime, args: string[]): Promise<number> {
   if (action === 'clear' && target === undefined) {
     const answer = await call(runtime, 'DELETE', '/themes/defaults', themesStateSchema);
     if (!answer.ok) {
-      console.error(`The theme was not cleared: ${answer.message}`);
+      console.error(`The theme was not cleared: ${plain(answer.message)}`);
       return 1;
     }
     console.log('Environment theme cleared: browsers keep the theme they have.');
@@ -127,7 +129,7 @@ export async function theme(runtime: Runtime, args: string[]): Promise<number> {
   }
   const answer = await call(runtime, 'PUT', '/themes/defaults', themesStateSchema, body);
   if (!answer.ok) {
-    console.error(`The theme was not set: ${answer.message}`);
+    console.error(`The theme was not set: ${plain(answer.message)}`);
     return 1;
   }
   if (published) console.log(`Published ${target} as "${published}".`);

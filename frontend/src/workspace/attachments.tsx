@@ -10,6 +10,7 @@ import { useEffect, useRef, useState, useSyncExternalStore } from 'react';
 import { z } from 'zod';
 import { attachmentAddress, PaperClip } from '../components/ui/attachment-viewer';
 import { apiBlob, apiUpload } from '../lib/api';
+import { imageAddress } from '../lib/image-address';
 import { latestStored, readStored, setStored, subscribeStored, useStored, writeStored } from '../lib/remember';
 import { resizedForUpload } from '../lib/resize-image';
 import { onSessionsForgotten, sessionOfKey } from '../lib/session-storage';
@@ -150,8 +151,9 @@ function addFiles(sessionId: string, list: string, files: File[]): string[] {
   return files.map((file) => {
     const name = uniqueName(tokenName(file.name || 'pasted'), taken);
     taken.add(name);
-    const preview = file.type.startsWith('image/') ? URL.createObjectURL(file) : null;
-    const ticket = upload(sessionId, list, name, file, preview);
+    const ticket = upload(sessionId, list, name, file, null);
+    if (file.type.startsWith('image/'))
+      void imageAddress(file).then((preview) => update(list, name, ticket, { preview }));
     // A video shows its first frame once the browser has read it; one it cannot decode keeps its icon.
     if (file.type.startsWith('video/'))
       void videoPoster(file).then((poster) => poster && update(list, name, ticket, { preview: poster }));

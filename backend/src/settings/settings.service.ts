@@ -1,5 +1,5 @@
 import { Inject, Injectable, type OnApplicationBootstrap } from '@nestjs/common';
-import { ErrorCode, ManagedPolicyError, type Settings } from '@ops-console/shared';
+import { ErrorCode, isLockedSetting, ManagedPolicyError, type Settings } from '@ops-console/shared';
 import type { z } from 'zod';
 import { ApiError, validationFailed } from '../common/errors';
 import { nowIso, settings } from '../db/schema';
@@ -136,12 +136,27 @@ export class SettingsService implements OnApplicationBootstrap {
       if (!entry.locked) continue;
       const split = splitPath(path);
       if (split.key !== key || same(valueAt(value, split.inner), entry.value)) continue;
-      throw new ApiError(
-        409,
-        ErrorCode.SettingLocked,
-        `${this.policy.organization} manages ${path}: it cannot be changed here.`,
-      );
+      throw this.managed(path);
     }
+  }
+
+  /** Whether the Managed policy locks the setting at `path`, itself or as part of a whole one. */
+  locked(path: string): boolean {
+    const locks = Object.entries(this.policy.settings()).flatMap(([one, entry]) => (entry.locked ? [one] : []));
+    return isLockedSetting(locks, path);
+  }
+
+  /** A Repo's own value for a setting the Managed policy locks answers 409. */
+  refuseRepoValue(path: string): void {
+    if (this.locked(path)) throw this.managed(path);
+  }
+
+  private managed(path: string): ApiError {
+    return new ApiError(
+      409,
+      ErrorCode.SettingLocked,
+      `${this.policy.organization} manages ${path}: it cannot be changed here.`,
+    );
   }
 
   /** One key's value, stored or default, typed by the schema its owner registered. */

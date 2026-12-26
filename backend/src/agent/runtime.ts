@@ -37,6 +37,7 @@ import {
   type Subagent,
   SubagentStatus,
   splitSessionMessage,
+  withMcpAppNotes,
 } from '@ops-console/shared';
 import { and, asc, eq, inArray } from 'drizzle-orm';
 import { z } from 'zod';
@@ -51,11 +52,12 @@ import { clearedConversations, cursorTurns, messageSkills, nowIso, sessions } fr
 import { STORE, type Store } from '../db/store';
 import { KeychainTimeout } from '../keychain/keychain';
 import { ManagedPolicy } from '../policy/managed-policy';
-import { maskSecrets } from '../secrets/secret-values';
 import { RestartContinuation } from '../settings/restart-continuation';
 import { TriggersService } from '../triggers/triggers.service';
 import { refuseAboveCeiling } from './access-ceiling';
 import { AGENT_CONFIG, type AgentConfig } from './agent-config';
+import { removeCodexThreads } from './codex-threads';
+import { removeCursorSession } from './cursor-sessions';
 import type { SessionDelegation } from './delegation-tools';
 import {
   AGENT_EFFORTS,
@@ -157,8 +159,12 @@ export type RunOptions = {
   purpose?: RunPurpose;
   /** What the agent gets in place of the message text, for a message that names a skill. */
   prompt?: string;
-  /** The agent started this turn, not the operator: the kick-off message of a Session `spawn_sessions` made. */
-  spawned?: boolean;
+  /** The operator sent this message, so its commands and confirm words count; absent for text the console or an agent wrote. */
+  byOperator?: boolean;
+  /** What the operator wrote of the message, whose `&name` opens a Repo; absent for text the console or an agent wrote. */
+  typed?: string;
+  /** When the operator sent a message that waited in the queue; absent for one sent now. */
+  queuedAt?: string;
   /** Subagents the last run cut off: the Session keeps them listed for the agent to resume. */
   carry?: Subagent[];
   /** Claude Code runs the Agent calls of the turn the last run cut off again, each resuming its subagent. */
@@ -266,7 +272,7 @@ const GOAL_NOTE = 'The goal stops the current turn and starts next.';
 /** The console's slash commands, as `SessionCommands` runs them. */
 export type SessionCommandHandler = {
   /** Runs the command, or answers null for a message that is none of the console's. Throws to refuse it. */
-  run: (session: SessionRow, text: string) => Promise<Intercepted | null>;
+  run: (session: SessionRow, text: string, typed?: string) => Promise<Intercepted | null>;
   /** Refuses, before it waits in the queue, a command the Session's agent cannot take. */
   check: (session: SessionRow, text: string) => void;
 };
@@ -356,19 +362,25 @@ export class AgentRuntime implements OnModuleDestroy {
     resumes.use(async (sessionId) => {
       if (this.mayResume(sessionId)) await this.resumeRun(sessionId);
     });
-    // The conversation goes with its Session, from the Console relay's home and every account folder it was copied to,
-    // and so does a resume at the reset waiting for its run.
+    // The conversation goes with its Session, from the Console relay's home, the Codex home, Codex's own database, the
+    // Cursor account's folder and every account folder it was copied to, and so does a resume at the reset waiting for
+    // its run.
     sessions.onRemoved(async (id, row, cleared) => {
       for (const driver of this.drivers.all()) driver.dropWarm?.(id);
       this.resumes.cancel(id);
       // The transcripts of the conversations `/clear` closed go too.
-      for (const sdkSessionId of [row.sdkSessionId, ...cleared]) {
+      const conversations = [row, ...cleared];
+      for (const { sdkSessionId } of conversations) {
         if (sdkSessionId === null) continue;
         await this.transcripts.remove(sdkSessionId, [
           this.relay.home,
           ...this.accounts.all().map((account) => account.configDir),
         ]);
       }
+      if (row.cursorSessionId !== null) await removeCursorSession(this.accounts.cursorHomes(), row.cursorSessionId);
+      const threads = conversations.flatMap((one) => (one.codexThreadId === null ? [] : [one.codexThreadId]));
+      await this.drivers.of(Agent.Codex).deleteThreads?.(threads);
+      await removeCodexThreads(this.accounts.codexHomes(), new Set(threads));
     });
     this.slots = new RunSlots(config.jobRunLimit ?? DEFAULT_JOB_RUN_LIMIT);
   }
@@ -656,17 +668,21 @@ export class AgentRuntime implements OnModuleDestroy {
         `This message is larger than ${modelName(session.model)} can take. Shorten it or pick a model with a larger window.`,
       );
     }
-    const intercepted = this.interceptors.handle(session, text);
+    const intercepted = this.interceptors.handle(session, text, extra.byOperator ?? false, extra.queuedAt ?? null);
     if (intercepted !== null) return intercepted;
-    // A Repo it tags with &name is opened to the Session like a tick in the Repos menu, in the same Sessions.
-    const repoIds =
-      extra.spawned ||
-      session.prAction !== null ||
-      (session.kind !== SessionKind.Repo && session.kind !== SessionKind.Anonymous)
-        ? null
-        : this.sessions.withRepoMentions(session, text);
-    if (repoIds) this.sessions.update(sessionId, { extra_repo_ids: repoIds });
+    this.openTagged(session, extra.typed);
     return { message_id: this.beginMessage(session, text, picked, extra).messageId };
+  }
+
+  /**
+   * Opens each Repo the operator tagged with `&name` to the Session, like a tick in the Repos menu and in the same
+   * Sessions. `typed` is what they wrote; `before` is the text an edit replaces.
+   */
+  private openTagged(session: SessionRow, typed: string | undefined, before?: string): void {
+    if (typed === undefined || session.prAction !== null) return;
+    if (session.kind !== SessionKind.Repo && session.kind !== SessionKind.Anonymous) return;
+    const repoIds = this.sessions.withRepoMentions(session, typed, before);
+    if (repoIds) this.sessions.update(session.id, { extra_repo_ids: repoIds });
   }
 
   /**
@@ -880,7 +896,11 @@ export class AgentRuntime implements OnModuleDestroy {
     refuseAboveCeiling(this.policy, session.accessMode, true);
     this.policy.refuseAgent(this.agentOfSession(session));
     // The Session's agent has no account that can take the run: it moves to the agent the switching rules hold first.
-    const carrier = this.accounts.carrierFor(this.agentOfSession(session), this.relay.refusedNow(), session.model);
+    // A plan run stays: another agent may have no plan mode.
+    const carrier =
+      this.modeFor(session, onFinish, options) === InteractionMode.Plan && this.driverFor(session).supports.plan
+        ? null
+        : this.accounts.carrierFor(this.agentOfSession(session), this.relay.refusedNow(), session.model);
     if (carrier !== null) {
       this.moveSession(sessionId, carrier);
       return this.begin(sessionId, text, onFinish, onPart, options);
@@ -944,6 +964,13 @@ export class AgentRuntime implements OnModuleDestroy {
     return run;
   }
 
+  /** Plan mode is for the operator's own messages; a Trigger, a Verification or a PR Round runs as usual. */
+  private modeFor(session: SessionRow, onFinish: Run['onFinish'], options: RunOptions): InteractionMode {
+    return onFinish === null && (options.purpose ?? RunPurpose.Chat) === RunPurpose.Chat && !options.readOnly
+      ? session.interactionMode
+      : InteractionMode.Default;
+  }
+
   /** A Run for a message in the Session; `spare` is the draft a warm process was started for, whose abort it keeps. */
   private newRun(
     session: SessionRow,
@@ -962,11 +989,7 @@ export class AgentRuntime implements OnModuleDestroy {
       messageId: crypto.randomUUID(),
       accountId,
       accessMode: session.accessMode,
-      // Plan mode is for the operator's own messages; a Trigger, a Verification or a PR Round runs as usual.
-      interactionMode:
-        onFinish === null && (options.purpose ?? RunPurpose.Chat) === RunPurpose.Chat && !options.readOnly
-          ? session.interactionMode
-          : InteractionMode.Default,
+      interactionMode: this.modeFor(session, onFinish, options),
       workingDir: options.cwd ?? kind.workingDir(session),
       lines: options.lines ?? null,
       skills: options.skills ?? [],
@@ -1015,8 +1038,7 @@ export class AgentRuntime implements OnModuleDestroy {
       lastMessageAt: Date.now(),
       background: 0,
       silent: false,
-      // A PR action Session works on pull request code: it loads none of that code's settings, hooks or servers.
-      projectSettings: options.projectSettings ?? session.prAction === null,
+      projectSettings: options.projectSettings ?? this.loadsProjectSettings(session),
       prAction: session.prAction,
       readOnly: options.readOnly ?? false,
       purpose: options.purpose ?? RunPurpose.Chat,
@@ -1027,6 +1049,16 @@ export class AgentRuntime implements OnModuleDestroy {
       nativeCommand: options.nativeCommand ?? null,
       goalControl: null,
     };
+  }
+
+  /**
+   * Whether a run loads the settings, hooks, servers and CLAUDE.md of the code it works on: not when that is a pull
+   * request's code, nor in an Alert's clone of a Git URL, which the operator never imported. A side chat works in its
+   * Session's folder, so that Session decides.
+   */
+  private loadsProjectSettings(session: SessionRow): boolean {
+    if (session.sideChatOf !== null) return this.loadsProjectSettings(this.sessions.get(session.sideChatOf));
+    return session.prNumber === null && !(session.kind === SessionKind.Anonymous && session.alertId !== null);
   }
 
   /**
@@ -1093,9 +1125,10 @@ export class AgentRuntime implements OnModuleDestroy {
    * Queue: adds the message at the end of the Session's queue. With no run going the queue is held, and a new message
    * releases it: the oldest starts now, which is this one when the queue was empty.
    */
-  queue(sessionId: string, text: string): FollowUp {
+  queue(sessionId: string, text: string, typed?: string): FollowUp {
     const session = this.takingMessages(this.sessions.get(sessionId));
     this.commands?.check(session, text);
+    this.openTagged(session, typed);
     const message = this.sessions.enqueue(sessionId, text);
     if (!this.runs.get(sessionId)) this.releaseQueued(sessionId);
     const waits = this.sessions.queuedFor(sessionId).some((one) => one.id === message.id);
@@ -1106,11 +1139,12 @@ export class AgentRuntime implements OnModuleDestroy {
    * Steer: puts the message into the turn the Session's run is on, or queues it with why when the turn cannot take it.
    * With no run going it is a Queue.
    */
-  async steer(sessionId: string, text: string): Promise<FollowUp> {
+  async steer(sessionId: string, text: string, typed?: string): Promise<FollowUp> {
     const session = this.takingMessages(this.sessions.get(sessionId));
     const run = this.runs.get(sessionId);
-    if (!run) return this.queue(sessionId, text);
+    if (!run) return this.queue(sessionId, text, typed);
     this.commands?.check(session, text);
+    this.openTagged(session, typed);
     // A goal command is the one command that does not wait for the turn (t3code `composer.md` "Goals").
     const goal = parseGoalCommand(text);
     const current = goalOf(session.goal);
@@ -1137,9 +1171,12 @@ export class AgentRuntime implements OnModuleDestroy {
   }
 
   /** Changes a Queued message's text; it keeps its place. */
-  editQueued(sessionId: string, messageId: string, text: string): QueuedMessage {
-    this.sessions.get(sessionId);
-    return this.sessions.editQueued(sessionId, messageId, text);
+  editQueued(sessionId: string, messageId: string, text: string, typed?: string): QueuedMessage {
+    const session = this.sessions.get(sessionId);
+    const before = this.sessions.queuedFor(sessionId).find((one) => one.id === messageId)?.text;
+    const edited = this.sessions.editQueued(sessionId, messageId, text);
+    this.openTagged(session, typed, before);
+    return edited;
   }
 
   /** Moves a Queued message before another, or to the end. */
@@ -1203,7 +1240,7 @@ export class AgentRuntime implements OnModuleDestroy {
       run.startSteers.push(text);
     } else {
       const notes = this.mcpApps.pendingNotes(session.id);
-      if (!(await run.steerInto(notes === null ? text : `${notes.text}\n\n${text}`))) return REFUSED_NOTE;
+      if (!(await run.steerInto(withMcpAppNotes(notes?.text ?? null, text)))) return REFUSED_NOTE;
       notes?.delivered();
     }
     run.parts.push({ kind: 'steer', text });
@@ -1224,26 +1261,28 @@ export class AgentRuntime implements OnModuleDestroy {
     const oldest = this.sessions.queuedFor(sessionId)[0];
     if (!oldest) return;
     this.sessions.dequeue(sessionId, oldest.id);
-    void this.sendOperator(sessionId, oldest.text).catch((error: unknown) => {
-      this.logger.error(
-        `queued message of session ${sessionId} did not start: ${error instanceof Error ? error.message : String(error)}`,
-      );
-      // A command the Session's agent refuses does not go back to wait again: its reason is the Session's failure.
-      if (error instanceof ApiError && error.status < 500 && error.code !== ErrorCode.SessionBusy) {
-        this.sessions.setFailure(sessionId, error.message);
+    void this.sendOperator(sessionId, oldest.text, undefined, { queuedAt: oldest.created_at }).catch(
+      (error: unknown) => {
+        this.logger.error(
+          `queued message of session ${sessionId} did not start: ${error instanceof Error ? error.message : String(error)}`,
+        );
+        // A command the Session's agent refuses does not go back to wait again: its reason is the Session's failure.
+        if (error instanceof ApiError && error.status < 500 && error.code !== ErrorCode.SessionBusy) {
+          this.sessions.setFailure(sessionId, error.message);
+          try {
+            this.sessions.write(sessionId, { state: SessionState.Failed });
+          } catch {
+            // Deleted meanwhile.
+          }
+          return;
+        }
         try {
-          this.sessions.write(sessionId, { state: SessionState.Failed });
+          this.sessions.enqueue(sessionId, oldest.text, 'front');
         } catch {
           // Deleted meanwhile.
         }
-        return;
-      }
-      try {
-        this.sessions.enqueue(sessionId, oldest.text, 'front');
-      } catch {
-        // Deleted meanwhile.
-      }
-    });
+      },
+    );
   }
 
   /** The console's slash commands (`/goal`, `/compact`, `/clear`); set once by `SessionCommands`. */
@@ -1264,10 +1303,15 @@ export class AgentRuntime implements OnModuleDestroy {
    * An operator's message: the console's own slash command when it is one, else a run (`send`). Refusals of a command
    * the Session's agent cannot take are thrown before anything changes.
    */
-  async sendOperator(sessionId: string, text: string, picked?: SkillRef): Promise<Intercepted> {
+  async sendOperator(
+    sessionId: string,
+    text: string,
+    picked?: SkillRef,
+    extra: Pick<RunOptions, 'typed' | 'queuedAt'> = {},
+  ): Promise<Intercepted> {
     const session = this.sessions.get(sessionId);
-    const handled = this.commands === null ? null : await this.commands.run(session, text);
-    return handled ?? this.send(sessionId, text, picked);
+    const handled = this.commands === null ? null : await this.commands.run(session, text, extra.typed);
+    return handled ?? this.send(sessionId, text, picked, { ...extra, byOperator: true });
   }
 
   /**
@@ -1665,24 +1709,24 @@ export class AgentRuntime implements OnModuleDestroy {
         }
         // A run rejected for a limit resumes on the next account of its agent with room (Behavior 26); with none left it
         // moves to the best account of another agent (docs/specs/composer-and-conversation.md). One whose Claude sign-in no
-        // longer works resumes on the next signed-in account (Behavior 26a). Through CLIProxy a Claude Code limit or
-        // refused key is CLIProxy's to handle: no account switch, no account signed out.
+        // longer works resumes on the next signed-in account (Behavior 26a).
         const agent = this.agentOfSession(this.sessions.get(run.sessionId));
         const model = this.sessions.get(run.sessionId).model;
-        // Through CLIProxy every agent's limit and refused key is CLIProxy's to handle.
-        const proxied = this.cliProxy.enabled();
-        let next = proxied
+        // Through CLIProxy every agent's limit and refused key is CLIProxy's to handle, and a run on a Custom endpoint
+        // leaves it for no other account (ADR 0005): no account switch, no account signed out.
+        const stays = this.cliProxy.enabled() || account.endpointBaseUrl !== null;
+        let next = stays
           ? null
           : result === ErrorCode.RateLimited
             ? await this.accounts.switchAfterRejection(tried, agent, model)
             : result === ErrorCode.Unauthorized && agent === Agent.Claude
               ? this.accounts.signInFailed(account.id, model)
               : null;
-        const limited = result === ErrorCode.RateLimited && !proxied;
+        const limited = result === ErrorCode.RateLimited && !stays;
         // Every account of the agent refused (a harness agent's, by its provider through the relay) or signed out (a
         // Codex or Cursor run): no account of the agent can carry the run, so another agent's does, as on a limit.
         const refusedAll =
-          !proxied &&
+          !stays &&
           next === null &&
           ((result === ErrorCode.UpstreamFailed &&
             HARNESS_AGENTS.includes(agent) &&
@@ -1690,7 +1734,8 @@ export class AgentRuntime implements OnModuleDestroy {
             (result === ErrorCode.Unauthorized &&
               agent !== Agent.Claude &&
               !this.accounts.anyUsable(new Set([...tried, ...this.relay.refusedNow()]), agent, model)));
-        if ((limited || refusedAll) && next === null) {
+        // A plan run stays on its agent: another may have no plan mode.
+        if ((limited || refusedAll) && next === null && run.interactionMode !== InteractionMode.Plan) {
           next = await this.accounts.switchAcross(new Set([...tried, ...this.relay.refusedNow()]), agent);
         }
         if (limited && next === null && agent === Agent.Claude) {
@@ -1894,15 +1939,14 @@ export class AgentRuntime implements OnModuleDestroy {
 
   /**
    * The Session's conversation as `read_session` gives it: every store's turns in time order, as the Session page
-   * shows them, a page at a time; masked.
+   * shows them, a page at a time.
    */
   async readSession(sessionId: string, input: ReadSessionInput): Promise<ReadSessionAnswer> {
     const session = this.sessions.get(sessionId);
     const turns = await this.storeTurns(session, false);
     const own = storeOf(this.harnessOfSession(session));
     const messages = this.withSkills(sessionId, inTimeOrder(turns[own], othersOf(turns, own)));
-    const answer = readItems(this.itemsOf(turns, messages), input);
-    return { ...answer, items: answer.items.map((item) => ({ ...item, text: maskSecrets(item.text) })) };
+    return readItems(this.itemsOf(turns, messages), input);
   }
 
   private noteEarliestReset(run: Run): void {

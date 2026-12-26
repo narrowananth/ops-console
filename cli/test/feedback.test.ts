@@ -23,7 +23,7 @@ const REPORT = {
 };
 
 /** A daemon with the Feedback and Triage routes, recording each call. */
-async function fakeDaemon() {
+async function fakeDaemon(report = REPORT) {
   const calls: Call[] = [];
   const server: Server = createServer((request, response) => {
     let raw = '';
@@ -39,7 +39,7 @@ async function fakeDaemon() {
       };
       const key = `${request.method} ${request.url}`;
       if (key === 'POST /api/feedback') return send(201, { data: { ...REPORT, ...(body as object) } });
-      if (key === 'GET /api/feedback') return send(200, { data: [REPORT] });
+      if (key === 'GET /api/feedback') return send(200, { data: [report] });
       if (key === 'POST /api/triage')
         return send(201, { data: { session_id: 'ses_9', title: 'Triage an Ops Console problem' } });
       send(404, { error: { code: 'not_found', message: 'no' } });
@@ -117,6 +117,17 @@ describe('ops-console feedback and triage', () => {
     expect(io.lines.out[0]).toContain('ops-console pair');
     expect(await feedback(runtime, ['list', '--json'], io.out, io.err)).toBe(0);
     expect(JSON.parse(io.lines.out[1] ?? '')).toEqual([REPORT]);
+  });
+
+  it('prints a control character in a report as text, and accents and emoji as they are', async () => {
+    const report = { ...REPORT, subject: 'Aperçu 🚀 \u001b]0;pwned\u0007\u009b2J\nmore' };
+    const { runtime } = await fakeDaemon(report);
+    const io = capture();
+    expect(await feedback(runtime, ['list'], io.out, io.err)).toBe(0);
+    expect(io.lines.out[0]).toContain('Aperçu 🚀 \\u001b]0;pwned\\u0007\\u009b2J more');
+    expect(await feedback(runtime, ['list', '--json'], io.out, io.err)).toBe(0);
+    expect(io.lines.out.join('\n')).not.toMatch(/[^\P{Cc}\n]/u);
+    expect(JSON.parse(io.lines.out[1] ?? '')).toEqual([report]);
   });
 
   it('starts a Triage Session with what went wrong and prints where to open it', async () => {

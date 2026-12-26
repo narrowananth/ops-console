@@ -19,7 +19,6 @@ import { type SessionRow, SessionsService } from '../agent/sessions.service';
 import { mapLimit } from '../common/map-limit';
 import { agentComments, prAgentReviews, sessions } from '../db/schema';
 import { STORE, type Store } from '../db/store';
-import { maskSecrets } from '../secrets/secret-values';
 import { TriggersService } from '../triggers/triggers.service';
 import type { HostComment, HostPullRequest } from './git-host';
 import { POST_PARALLEL, PrHostWrites } from './pr-host-writes';
@@ -247,7 +246,7 @@ Answer the last message in plain text, in a few sentences.`;
     try {
       const posted = await this.pulls
         .adapter(repo)
-        .postComment(slug, number, { body: maskSecrets(summary.text.trim()), head_sha: pr.head_sha, parent_id: root });
+        .postComment(slug, number, { body: summary.text.trim(), head_sha: pr.head_sha, parent_id: root });
       this.record(repoId, number, posted.id, null);
       this.actionLog.finish(row, ActionOutcome.Ok);
       this.pulls.wrote(repoId, number);
@@ -302,7 +301,7 @@ Answer the last message in plain text, in a few sentences.`;
       });
       try {
         const comment = await adapter.postComment(slug, number, {
-          body: maskSecrets(findingText(found)),
+          body: findingText(found),
           head_sha: headSha,
           ...inline,
         });
@@ -370,7 +369,7 @@ Answer the last message in plain text, in a few sentences.`;
     try {
       const comment = await this.pulls
         .adapter(repo)
-        .postComment(slug, number, { body: maskSecrets(summaryText(output, headSha)), head_sha: headSha });
+        .postComment(slug, number, { body: summaryText(output, headSha), head_sha: headSha });
       this.record(repo.id, number, comment.id, null);
       this.actionLog.finish(row, ActionOutcome.Ok);
       return true;

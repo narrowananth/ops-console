@@ -1,7 +1,7 @@
 import { readFileSync } from 'node:fs';
 import { expect, type Locator, type Page, test } from '@playwright/test';
 import { asClipboardText } from './clipboard';
-import { fakeSession } from './fixtures';
+import { fakeSession, readFromItsOwnTab, TOKEN_READER } from './fixtures';
 import { DAEMON_FILE } from './global-setup';
 
 const daemon: { url: string; token: string } = JSON.parse(readFileSync(DAEMON_FILE, 'utf8'));
@@ -207,7 +207,7 @@ async function open(page: Page, extraMessageText = '', extraFiles: Record<string
   );
   await page.route(/\/api\/sessions\/s1\/outputs\/[^/]+$/, (route) => {
     const name = decodeURIComponent(route.request().url().split('/').pop() ?? '');
-    const file = FILES[name];
+    const file = { ...FILES, ...extraFiles }[name];
     return file
       ? route.fulfill({ status: 200, contentType: file.type ?? 'application/octet-stream', body: file.body })
       : route.fulfill({
@@ -383,7 +383,7 @@ test('Mermaid and Graphviz draw as an image, with zoom, and a bad source shows t
   await chip(page, 'flow.mmd').click();
   const viewer = page.getByRole('dialog', { name: 'flow.mmd' });
   const image = viewer.getByRole('img', { name: 'flow.mmd' });
-  await expect(image).toHaveAttribute('src', /^blob:/);
+  await expect(image).toHaveAttribute('src', /^data:image\/svg\+xml/);
   await expect.poll(() => image.evaluate((img: HTMLImageElement) => img.naturalWidth)).toBeGreaterThan(50);
   // The drawing is an `<img>`: no SVG sits in the page.
   await expect(viewer.locator('svg')).toHaveCount(0);
@@ -682,6 +682,80 @@ test('HTML stays in a frame that may only run the console’s own script, and it
   await expect(inside.locator('body')).not.toContainText(/ran/i);
   await expect(inside.getByRole('heading', { name: 'Moved' })).toHaveCount(0);
   expect(await live.locator('iframe').evaluate((el: HTMLIFrameElement) => el.contentDocument)).toBeNull();
+});
+
+test('no way of writing a refresh in an HTML file moves its frame to another page', async ({ page }) => {
+  const MOVED = 'https://example.com/moved';
+  const refresh = (value: string) => `<meta http-equiv="${value}" content="0;url=${MOVED}">`;
+  const files: Record<string, string> = {
+    'encoded.html': refresh('&#114;efresh'),
+    'encoded-capital.html': refresh('REFRES&#72;'),
+    // Text to a parser with scripting on, as the frame's is; a tag to one with it off.
+    'noscript.html': `<noscript><!--</noscript>${refresh('&#114;efresh')}-->`,
+    // The bytes between the two escapes are one quoted value in this encoding, and markup in UTF-8.
+    'other-encoding.html': `<meta charset="iso-2022-jp"><p>\u001b$B<!--\u001b(B${refresh('&#114;efresh')}-->`,
+  };
+  const moves: string[] = [];
+  await page.route(`${MOVED}*`, (route) => {
+    moves.push(route.request().url());
+    return route.fulfill({ contentType: 'text/html', body: '<h1>Moved</h1>' });
+  });
+  await open(
+    page,
+    '',
+    Object.fromEntries(
+      Object.entries(files).map(([name, refreshes]) => [
+        name,
+        { body: `<!doctype html><title>t</title><h1>${name}</h1>${refreshes}`, modified_at: T2 },
+      ]),
+    ),
+  );
+  for (const name of Object.keys(files)) {
+    await chip(page, name).click();
+    const viewer = page.getByRole('dialog', { name });
+    await expect(viewer.locator('iframe')).toBeVisible();
+    await page.waitForTimeout(500);
+    expect(moves, name).toEqual([]);
+    await expect(viewer.frameLocator('iframe').getByRole('heading', { name })).toBeVisible();
+    await page.keyboard.press('Escape');
+    await expect(viewer).toHaveCount(0);
+  }
+});
+
+test('a file’s image and its Download never open as a page that reads the console’s token', async ({ page }) => {
+  const files: Record<string, Served> = {
+    'drawing.svg': {
+      body: `<svg xmlns="http://www.w3.org/2000/svg" width="40" height="20"><rect width="40" height="20" fill="#38c"/><script>${TOKEN_READER}</script></svg>`,
+      modified_at: T2,
+    },
+    'leaflet.html': { body: `<h1>Leaflet</h1><script>${TOKEN_READER}</script>`, modified_at: T2 },
+    'feed.xml': {
+      body: `<x:script xmlns:x="http://www.w3.org/1999/xhtml">${TOKEN_READER}</x:script>`,
+      type: 'text/xml',
+      modified_at: T2,
+    },
+  };
+  await open(page, '', files);
+  for (const name of Object.keys(files)) {
+    await chip(page, name).click();
+    const viewer = page.getByRole('dialog', { name });
+    const download = viewer.getByRole('link', { name: 'Download' });
+    await expect(download).toHaveAttribute('download', name);
+    expect(await readFromItsOwnTab(page, await download.getAttribute('href')), `Download of ${name}`).toBe('nothing');
+    if (name === 'drawing.svg') {
+      const image = viewer.getByRole('img', { name });
+      await expect.poll(() => image.evaluate((img: HTMLImageElement) => img.naturalWidth)).toBe(40);
+      expect(await readFromItsOwnTab(page, await image.getAttribute('src')), 'the image').toBe('nothing');
+    }
+    // Download still saves the file's own bytes under its own name.
+    const saving = page.waitForEvent('download');
+    await download.click();
+    const saved = await saving;
+    expect(saved.suggestedFilename()).toBe(name);
+    expect(readFileSync(await saved.path(), 'utf8')).toBe(files[name]?.body);
+    await page.keyboard.press('Escape');
+    await expect(viewer).toHaveCount(0);
+  }
 });
 
 test('a file over 2 MB, and other text over 256 KB, show their first 256 KB as source with a note', async ({
