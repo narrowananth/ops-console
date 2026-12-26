@@ -83,7 +83,7 @@ const mine = /win/i.test(platform) ? 'windows' : /mac|iphone|ipad/i.test(platfor
 
 // The download page on an ARM Linux or Windows machine: its arm64 build becomes the first button. A Mac's already is.
 const armBuild = document.querySelector(
-  { linux: 'a[href$="-linux-arm64.AppImage"]', windows: 'a[href$="-win-arm64.exe"]' }[mine] ?? 'a[data-none]',
+  { linux: 'a[href$="-linux-arm64.deb"]', windows: 'a[href$="-win-arm64.exe"]' }[mine] ?? 'a[data-none]',
 );
 if (armBuild) {
   const steer = () => {

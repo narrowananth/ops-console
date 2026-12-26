@@ -416,6 +416,8 @@ test('the download page offers the command for each OS and the desktop app, and 
   for (const file of [
     'mac-arm64.dmg',
     'mac-x64.dmg',
+    'linux-amd64.deb',
+    'linux-arm64.deb',
     'linux-x86_64.AppImage',
     'linux-arm64.AppImage',
     'win-x64.exe',

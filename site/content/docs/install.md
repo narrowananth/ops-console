@@ -105,10 +105,12 @@ The desktop app shows the console in a window of its own. It updates itself on L
 | OS | Add it |
 | -- | ------ |
 | macOS | `brew install --cask narrowananth/ops-console/ops-console-desktop`, or the installer with `OPS_CONSOLE_DESKTOP=1` |
-| Linux | The installer with `OPS_CONSOLE_DESKTOP=1` puts the AppImage in `~/Applications` |
+| Linux | The `.deb` on the [Download](/download/) page for Debian and Ubuntu, or the installer with `OPS_CONSOLE_DESKTOP=1`, which puts the AppImage in `~/Applications` |
 | Windows | `scoop install ops-console/ops-console-desktop`, or the installer with `OPS_CONSOLE_DESKTOP` set to `1` |
 
-The installers are also on the [Download](/download/) page. On macOS you can make the app your default browser: pull request links of your Repos then open in the console.
+The installers are also on the [Download](/download/) page. On Linux, take the arm64 file when `uname -m` prints `aarch64` and the x64 one when it prints `x86_64`: a file for the other processor does not open, and most desktops say nothing. Open the `.deb` to install it, or run `sudo apt install ./ops-console-desktop-linux-arm64.deb` in the folder that holds it. An AppImage you download needs `chmod +x` before it opens.
+
+On macOS you can make the app your default browser: pull request links of your Repos then open in the console.
 
 ### The first open on macOS
 
