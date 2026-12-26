@@ -21,7 +21,6 @@ import { DATA_DIR } from '../common/data-dir';
 import { ApiError } from '../common/errors';
 import { htmlRenders } from '../db/schema';
 import { STORE, type Store } from '../db/store';
-import { maskedStart } from '../secrets/secret-values';
 import { startPublicProxy } from './public-proxy';
 import { SessionsService } from './sessions.service';
 
@@ -679,7 +678,7 @@ export class HtmlRenders {
     const inlined = await inlineLocalImages(injectHtmlRenderBootstrap(source), localImages);
     const consoleMessages: HtmlPreview['consoleMessages'] = [];
     const note = (level: HtmlPreview['consoleMessages'][number]['level'], text: string) => {
-      if (consoleMessages.length < MAX_CONSOLE_MESSAGES) consoleMessages.push({ level, text: maskedStart(text, 2000) });
+      if (consoleMessages.length < MAX_CONSOLE_MESSAGES) consoleMessages.push({ level, text: text.slice(0, 2000) });
     };
     const shot = await this.withPage(
       {

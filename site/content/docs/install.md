@@ -214,4 +214,4 @@ Start at login is in Settings › General under On this machine. On Linux with n
 | Install | `~/.ops-console` | `~/.ops-console` | `%LOCALAPPDATA%\ops-console` |
 | Managed policy | `/Library/Application Support/OpsConsole/policy.json` | `/etc/ops-console/policy.json` | `C:\Program Files\OpsConsole\policy.json` |
 
-The data folder holds the database, Session worktrees, attachments and Output files. Secrets are never there. If something fails, see [Troubleshooting](/docs/troubleshooting/).
+The data folder holds the database, Session worktrees, attachments and Output files. The secrets you save are in your OS secret store instead, but a secret that a command prints is kept here with the rest of its output. If something fails, see [Troubleshooting](/docs/troubleshooting/).

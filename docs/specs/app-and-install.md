@@ -216,7 +216,7 @@ optional window onto that daemon.
     503 `keychain_unavailable` naming GNOME Keyring or KWallet.
 46. Any stored secret, or a string inside a stored JSON secret, may be an `op://vault/item/field` Secret reference. The
     Keychain keeps the reference, also when the rest of its item is saved again; each reader gets the secret through the
-    1Password CLI, held in memory five minutes and masked from then on. `op` starts with the operator's `OP_*` variables
+    1Password CLI, held in memory five minutes. `op` starts with the operator's `OP_*` variables
     and the ones that say where its files, the 1Password app and a proxy are, and no other.
 47. Keychain handover, macOS only: the first start of a new version runs the previous version's app to take its items
     and writes them under the new app. The previous app is the one `keychain-owner.json` records, else the candidate in
@@ -483,8 +483,8 @@ optional window onto that daemon.
   the Inspector load them from other addresses. The UI from a Custom frontend or a development server carries no such
   rule.
 - `POST /api/daemon/stop` sits behind the token, so a run that reads it can stop the daemon.
-- Administrator access widens what a run may do: system packages, files and services, with nothing asked first. The
-  password is a stored secret, masked wherever it would show; each command keeps its Action Log row.
+- Administrator access widens what a run may do: system packages, files and services, with nothing asked first. No
+  page or API answer returns the password; each command keeps its Action Log row.
 - The Desktop app's renderers are sandboxed with context isolation and no Node; its bridge calls are taken only from the
   main window's page. A Custom frontend server must prove its key, and the trust prompt is native so a page cannot fake
   it.

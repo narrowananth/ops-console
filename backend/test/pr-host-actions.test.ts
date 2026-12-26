@@ -20,7 +20,6 @@ import { connectors } from '../src/db/schema';
 import { STORE, type Store } from '../src/db/store';
 import { McpServersModule } from '../src/mcp/mcp-servers.module';
 import { ReposModule } from '../src/repos/repos.module';
-import { forgetSecrets, rememberSecret } from '../src/secrets/secret-values';
 import { WorkspaceModule } from '../src/workspace/workspace.module';
 import { type AgentDaemon, api, startAgentDaemon, until } from './agent-fixtures';
 import { FakeConnectorTools } from './fakes/connector-tools';
@@ -31,7 +30,6 @@ import { tempDir } from './helpers';
 const running: AgentDaemon[] = [];
 afterEach(async () => {
   for (const daemon of running.splice(0)) await daemon.stop();
-  forgetSecrets();
 });
 
 const git = (cwd: string, ...args: string[]) =>
@@ -280,34 +278,6 @@ describe('comments', () => {
     expect(on.body.data.reactions).toEqual([{ reaction: PrReaction.Rocket, count: 1, mine: true }]);
     const off = await ctx.http.post(`${ctx.pr}/comments/c2/reactions`, { reaction: PrReaction.Rocket, on: false });
     expect(off.body.data.reactions).toEqual([]);
-  });
-});
-
-describe('a stored secret in text the operator sends', () => {
-  const SECRET = 'dummy-db-password';
-  const typed = `fails with postgres://app:${SECRET}@db.example.com/orders`;
-  const sent = 'fails with postgres://app:[redacted]@db.example.com/orders';
-
-  it('reaches the host as [redacted] in a comment, a review with its line comments, and an edit', async () => {
-    const ctx = await start();
-    rememberSecret(SECRET);
-    const line = { file_path: 'tax.ts', line: 1 };
-    const comment = await ctx.http.post(`${ctx.pr}/comments`, { body: typed });
-    expect(comment.body.data.body).toBe(sent);
-    expect(ctx.host.posted.at(-1)?.body).toBe(sent);
-
-    await ctx.http.post(`${ctx.pr}/reviews`, { event: 'comment', body: typed, comments: [{ ...line, body: typed }] });
-    expect(ctx.host.reviews.at(-1)).toMatchObject({ body: sent, comments: [{ ...line, body: sent }] });
-    ctx.host.capabilities = ctx.host.capabilities.filter((one) => one !== PrCapability.BatchReview);
-    await ctx.http.post(`${ctx.pr}/reviews`, { event: 'comment', body: typed, comments: [{ ...line, body: typed }] });
-    expect(ctx.host.reviews.at(-1)).toMatchObject({ body: sent, comments: [] });
-    expect(ctx.host.posted.at(-1)).toMatchObject({ ...line, body: sent });
-
-    const edited = await ctx.http.put(`${ctx.pr}/comments/${comment.body.data.id}/body`, { body: `again ${typed}` });
-    expect(edited.body.data.body).toBe(`again ${sent}`);
-    await ctx.http.patch(ctx.pr, { title: typed, body: typed });
-    expect(ctx.host.edits.at(-1)?.edit).toEqual({ title: sent, body: sent });
-    expect(JSON.stringify([...ctx.host.comments.values(), ctx.host.prs])).not.toContain(SECRET);
   });
 });
 

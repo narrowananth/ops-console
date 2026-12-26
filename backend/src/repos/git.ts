@@ -17,7 +17,6 @@ import {
 } from '@ops-console/shared';
 import { execProgram } from '../common/platform';
 import { gitPool } from '../common/spawn-pool';
-import { maskedStart } from '../secrets/secret-values';
 import { type OutputLine, streamProcess } from './stream-process';
 
 const exec = promisify(execFile);
@@ -234,7 +233,7 @@ export class Git {
       const subject = fields[at + 1] ?? '';
       commits.push({
         sha,
-        subject: subject.length > SUBJECT_CHARS ? `${maskedStart(subject, SUBJECT_CHARS - 1)}…` : subject,
+        subject: subject.length > SUBJECT_CHARS ? `${subject.slice(0, SUBJECT_CHARS - 1)}…` : subject,
         committed_at: fields[at + 2] ?? '',
       });
     }

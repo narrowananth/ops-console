@@ -118,9 +118,7 @@ function SampleList({ samples, source }: { samples: Sample[]; source: LogSource 
         <strong className="text-[13px]">
           Samples ({needle ? `${shown.length} of ${samples.length}` : samples.length})
         </strong>
-        <Hint
-          text={`${CONNECTOR_NAMES[source]} log events kept on this Alert. Secret values and request body values are redacted. Click one to see it as JSON.`}
-        />
+        <Hint text={`${CONNECTOR_NAMES[source]} log events kept on this Alert. Click one to see it as JSON.`} />
       </div>
       <div className="relative">
         <svg

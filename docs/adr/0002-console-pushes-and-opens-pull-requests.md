@@ -5,8 +5,8 @@ pull request action produces: review comments, replies, resolves and the Address
 these through the console's own tools, and the console records each one. Nothing else in a run is blocked or asks on the
 console's account. The agent may merge, push, write to a Connection its Access Level allows and change other services,
 and the Access mode alone decides which of Claude Code's own edit and command prompts reach the operator
-([ADR 0006](0006-agent-runs-are-not-sandboxed.md)). The one rule the console holds over a run is that a secret it
-stores is shown as `[redacted]` wherever it would reach the operator ([ADR 0004](0004-secrets-in-keychain.md)).
+([ADR 0006](0006-agent-runs-are-not-sandboxed.md)). The console posts text as it was written and does not look for
+secrets in it ([ADR 0004](0004-secrets-in-keychain.md)).
 
 Once the operator starts a Verification, the agent verifies the Alert and writes the Report. It works in a scratch copy:
 a git worktree of the code in the data directory, at the newest commit of the Repo's default branch, fetched from origin
@@ -143,8 +143,8 @@ edits and commands those modes cover. The system prompt's lines that read text i
 steering, and nothing enforces them.
 
 What stays with the operator: a Fix waits for their confirmation of its Report, and the console shows how long each
-verified Alert has waited for its Review. The console's own pushes are never forced and are recorded, the Action Log
-keeps a row for each outside action, and a stored secret shows as `[redacted]` wherever it would reach them.
+verified Alert has waited for its Review. The console's own pushes are never forced and are recorded, and the Action
+Log keeps a row for each outside action.
 
 `save_file` writes where the agent named: the daemon replaces a file of that name in the destination and checks nothing
 else about it but that it exists, so a copy can land in `~/.ssh`, `~/Library/LaunchAgents` or the console's data

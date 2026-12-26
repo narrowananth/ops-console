@@ -133,8 +133,7 @@ Connectors and the servers they register are in [connectors](connectors.md); ser
     removes it after. An env key `@secret` holds a Secret reference for a server that reads its secret inside an
     address, a config file or an `Authorization` header. The launcher fills the secret in at `{{secret}}`,
     `{{secret_url}}`, `{{secret_json}}` and `{{secret_basic:<user>}}` (the base64 of `user:secret`) in the other
-    values. The server never gets the key, and `env_keys` leaves it out. The daemon reads the references when they are
-    saved, so a server's error that prints the secret or a value made from it is masked.
+    values. The server never gets the key, and `env_keys` leaves it out.
 36. The launcher path is `OPS_CONSOLE_LAUNCHER`, else the installed `current/bin/ops-console`; on Windows the installed
     `node.exe`, which runs each helper's script.
 
@@ -183,8 +182,8 @@ Connectors and the servers they register are in [connectors](connectors.md); ser
     keep the Git host and Atlassian servers of the Connectors, a Verification or Fix keeps the Alert's log source
     server. Codex and Cursor runs get the registered stdio and http servers (`agent/run-mcp-servers.ts`); sse servers
     are left out for them.
-46. No response, event or log carries an env var or header value: reads show `env_keys` and `has_headers`, and
-    `status_detail` and `target` have the values scrubbed.
+46. Reads show `env_keys` and `has_headers`, never an env var or header value. `status_detail` is the server's own error
+    and `target` the command or address as registered, so a value the server prints or the operator put there shows.
 
 ### Local tools
 
@@ -210,7 +209,7 @@ Connectors and the servers they register are in [connectors](connectors.md); ser
     folder. A program with no route shows how to get it, and every row carries the vendor's own commands for this OS to
     run in a terminal.
 52. While a program installs its row reads `installing`, the others waiting read `queued`, and the installer's last 8
-    lines (300 characters each) reach the page over `local_tool.changed` as they print, masked.
+    lines (300 characters each) reach the page over `local_tool.changed` as they print.
 53. When the install ends well, that program alone is looked at again before its row stops reading installing. A Sync
     whose scan began before keeps that newer row.
 54. A non-zero exit, a run past 10 minutes (the process group gets SIGTERM, then SIGKILL after 2 seconds) or a missing
@@ -285,8 +284,7 @@ Connectors and the servers they register are in [connectors](connectors.md); ser
 - Env var values never reach `state.db`, logs, events or responses. Header values stay in Claude Code's config.
 - The Local tools scan reads names only: no kube config, token or certificate reaches the daemon, a page or a prompt.
   An install is the operator's click, with a fixed command per program.
-- `nginx -T` output and access logs reach the transcript as any command's output does; only secrets the console
-  stores are masked (ADR 0004).
+- `nginx -T` output and access logs reach the transcript as any command's output does (ADR 0004).
 
 ## Database
 

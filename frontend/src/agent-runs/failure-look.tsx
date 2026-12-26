@@ -93,7 +93,7 @@ const lineOf = (message: string) => {
   return { first, more: message.length > first.length || first.length > FIRST_LINE };
 };
 
-/** An error's exact text: its first line, which opens to the whole of it. Kept redacted and at most 500 characters. */
+/** An error's exact text: its first line, which opens to the whole of it. At most 500 characters are kept. */
 export function ErrorText({ message }: { message: string | null }) {
   const [open, setOpen] = useState(false);
   const text = message?.trim() ? message : null;

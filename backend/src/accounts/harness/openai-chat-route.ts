@@ -1,6 +1,5 @@
 import { type Agent, type AgentModel, agentOf, type Effort } from '@ops-console/shared';
 import { z } from 'zod';
-import { maskedStart } from '../../secrets/secret-values';
 import type { ProviderTokens } from '../sign-in/provider-sign-in';
 import { type AnthropicEvent, estimateTokens, type Json, parseJson, rec, str } from './anthropic';
 import type { HarnessRoute, RouteAnswer, RouteFailure } from './harness-route';
@@ -114,7 +113,7 @@ export class OpenAiChatRoute implements HarnessRoute {
 
   /** A failed answer: 429 a rate limit until its `Retry-After`, a refused key, or any other error. */
   private classify(status: number, headers: Headers, text: string): RouteFailure {
-    const said = maskedStart(str(rec(rec(parseJson(text)).error).message), 160);
+    const said = str(rec(rec(parseJson(text)).error).message).slice(0, 160);
     const reason = `${this.provider.name} answered ${status}${said ? `: ${said}` : ''}`;
     if (status === 429) return { kind: 'limited', until: retryAfter(headers.get('retry-after'), Date.now()), reason };
     if (REFUSED.has(status)) return { kind: 'refused', reason };

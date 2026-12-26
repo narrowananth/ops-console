@@ -24,7 +24,7 @@ the console reads "waiting" and asks at the next terminal `start` and in a banne
   deletes the task as the user and asks UAC only when Windows refuses.
 
 Admin commands run without asking, like every other command ([ADR 0006](0006-agent-runs-are-not-sandboxed.md)). They
-keep their Action Log rows, and the stored password is masked wherever it would show. A password that stops working,
+keep their Action Log rows, and no page or API answer returns the stored password. A password that stops working,
 say after the operator changes it, makes the helper fail, `sudo` fails with its own error, and Accounts & Privacy reads
 "password no longer accepted" until the operator enters it again.
 

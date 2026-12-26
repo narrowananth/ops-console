@@ -27,13 +27,11 @@ import { AgentSignIns } from '../../accounts/sign-in/agent-sign-ins';
 import type { UsageReading } from '../../accounts/usage-source';
 import { ActionLogService } from '../../action-log/action-log.service';
 import { classifyCall } from '../../action-log/classify';
-import { redact } from '../../action-log/redact';
 import { DATA_DIR, RUNTIME_FILE } from '../../common/data-dir';
 import { ApiError } from '../../common/errors';
 import { alerts } from '../../db/schema';
 import { STORE, type Store } from '../../db/store';
 import { defaultLauncher, helperArgv } from '../../mcp/launcher';
-import { maskSecrets } from '../../secrets/secret-values';
 import { AGENT_CONFIG, type AgentConfig } from '../agent-config';
 import { ConnectionLookup } from '../connection-lookup';
 import { CONSOLE_BRIDGE_COMMAND, CONSOLE_BRIDGE_ENV, CONSOLE_TOOLS_SERVER } from '../console-tools-bridge';
@@ -1039,7 +1037,7 @@ export class CodexDriver implements AgentDriver {
         this.show(run, state, item);
         this.finishTool(run, item);
         const ok = item.status === 'completed' && (item.exitCode === null || item.exitCode === 0);
-        const output = redact(maskSecrets((item.aggregatedOutput ?? '').trim())).slice(-500);
+        const output = (item.aggregatedOutput ?? '').trim().slice(-500);
         this.close(
           run,
           item.id,
@@ -1162,7 +1160,7 @@ export class CodexDriver implements AgentDriver {
       if (row) this.actionLog.finish(row, ActionOutcome.Denied);
     } else {
       this.steps.finish(id, { ok: false, error: outcome });
-      if (row) this.actionLog.finish(row, ActionOutcome.Failed, redact(maskSecrets(outcome)).slice(0, 500));
+      if (row) this.actionLog.finish(row, ActionOutcome.Failed, outcome.slice(0, 500));
     }
   }
 

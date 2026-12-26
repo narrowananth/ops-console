@@ -10,7 +10,7 @@ import {
   OtlpSource,
 } from '@ops-console/shared';
 import type { MetricPoint } from './daemon-metrics';
-import { type OtlpEndpoint, type OtlpEnvironment, redactUrl, resolveEndpoint } from './otlp-config';
+import { type OtlpEndpoint, type OtlpEnvironment, resolveEndpoint } from './otlp-config';
 import { type Span, SpanKind } from './trace-spans';
 
 /** t3code's export interval. */
@@ -263,12 +263,7 @@ export class OtlpExporter {
       const endpoint = this.endpoint(signal);
       const queue = this.queues[signal];
       return {
-        url:
-          endpoint === null
-            ? null
-            : endpoint.source === OtlpSource.Environment
-              ? redactUrl(endpoint.url)
-              : endpoint.url,
+        url: endpoint?.url ?? null,
         source: endpoint?.source ?? OtlpSource.Off,
         variable: endpoint?.variable ?? null,
         saved_url: savedUrl,

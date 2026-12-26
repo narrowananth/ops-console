@@ -27,7 +27,6 @@ import { z } from 'zod';
 import { DATA_DIR } from '../common/data-dir';
 import { StartupQueue } from '../common/startup-queue';
 import type { ClaudeCredentials, StoredToken } from '../connectors/claude-credentials';
-import { maskedStart } from '../secrets/secret-values';
 import { AccountSettingsStore } from './account-settings';
 import { type AccountRow, AccountsService, type RateLimitInfo } from './accounts.service';
 import { CliProxyService } from './cliproxy.service';
@@ -780,7 +779,7 @@ export class ConsoleRelay implements OnApplicationBootstrap, OnModuleDestroy {
     if (answer.status !== 401 && answer.status !== 403 && answer.status !== 400) return null;
     const body = await buffer(answer.body);
     const error = errorSchema.safeParse(safeJson(body.toString('utf8'))).data?.error;
-    const words = maskedStart(error?.message ?? '', 160);
+    const words = (error?.message ?? '').slice(0, 160);
     if (answer.status === 400 && !(error?.type === 'invalid_request_error' && AUTH_WORDS.test(words))) {
       // Any other bad request is Claude Code's own to read; the body goes back as it came.
       answer.body = Readable.from(body) as IncomingMessage;

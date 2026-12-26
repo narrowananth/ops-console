@@ -33,10 +33,8 @@ What the console still does in a run, in every Access mode:
 - it pushes and opens pull requests, in the daemon, as the operator, when the agent calls its tool
   ([ADR 0002](0002-console-pushes-and-opens-pull-requests.md));
 - a Session reaches only the Connections whose Access Level is not none, and a Trigger run gets only its skills
-  ([ADR 0010](0010-a-trigger-runs-one-skill.md));
-- every Bash and MCP call writes an Action Log row before it runs;
-- a password or credential the console stores in the Keychain is shown as `[redacted]` wherever it would reach the
-  operator, and the call that holds it still runs ([ADR 0004](0004-secrets-in-keychain.md)).
+  ([ADR 0010](0010-a-trigger-runs-one-skill.md)); and
+- every Bash and MCP call writes an Action Log row before it runs.
 
 The Setup tools of a Session message, in any Session but a PR Session, run in the daemon. They add, edit and delete Connections,
 register MCP Servers and Connectors, read the operator's Keychain, and read a local file or folder or a web page, each at
@@ -56,9 +54,8 @@ The integration CLIs (`pup`, `gh`, `glab`, `bkt`, `slashdocs`) work in a run's s
 also gets `GH_TOKEN` from the GitHub Connector, so `gh` works where the operator never signed it in. The `run_integration`
 tool has the daemon run one as the operator, at once, in the Session's output folder, and records it. The agent gives the
 CLI and an argument list; no shell runs. The CLI gets its home folder, PATH and, while Administrator access is on,
-`SUDO_ASKPASS`, and nothing else of the daemon's environment;
-its output has stored secrets masked and is cut at 100,000 characters; each call is an Action Log row. The tool exists
-only in a run that has an output folder.
+`SUDO_ASKPASS`, and nothing else of the daemon's environment; its output is cut at 100,000 characters; each call is an
+Action Log row. The tool exists only in a run that has an output folder.
 
 The daemon bounds every Keychain call at 60 seconds and the wait for the version handover at 90, and shows a call
 pending past 10 seconds on every page. The native call cannot be cancelled, so an answer that comes late is dropped.
@@ -123,10 +120,9 @@ writes runs at the operator's next commit there; the daemon's own `git` runs non
 on `localhost` with a credential it can read, start a server others on the network may reach, and write into the package
 caches, so it could poison a cached package for a later build.
 
-A stored secret a run prints reads `[redacted]` in the transcript, in tool output, in the Action Log, in the Terminals
-dock, in the logs and in what the console posts to a Git host. The run still holds the value: a call it makes itself,
-such as a `curl` or its own `gh` comment, sends the value as it is. A screenshot, a page in the Browser panel, a binary
-file, and Claude Code's transcripts and `state.db` on disk keep it unmasked ([ADR 0004](0004-secrets-in-keychain.md)).
+A secret a run prints shows as it is in the transcript, in tool output, in the Action Log, in the Terminals dock, in the
+logs, in Claude Code's transcripts and `state.db` on disk, and in what the run or the console posts to a Git host or
+another service ([ADR 0004](0004-secrets-in-keychain.md)).
 
 The safety lines of the system prompt are the one guard against steering, and nothing enforces them. A chat run can run
 any command of the integration CLIs through `run_integration`, as the operator, and see the output; the same CLIs run in

@@ -30,8 +30,8 @@ behavior is specified, and what the console stores. Each area's behavior lives i
    MCP TypeScript SDK, `ws`, node-pty, `playwright-core` driving the operator's Chrome, and the `claude` CLI.
 8. Database: SQLite through `better-sqlite3`, Drizzle ORM and Drizzle Kit migrations
    ([ADR 0001](../adr/0001-sqlite-for-console-state.md)). Jobs run in an in-process scheduler with no queue.
-9. Secrets: the OS secret store through `@napi-rs/keyring` (Keychain, Secret Service, Credential Manager), masked as
-   `[redacted]` in everything that leaves the daemon ([ADR 0004](../adr/0004-secrets-in-keychain.md)).
+9. Secrets: the OS secret store through `@napi-rs/keyring` (Keychain, Secret Service, Credential Manager); what a
+   run or a service prints is shown as it is ([ADR 0004](../adr/0004-secrets-in-keychain.md)).
 10. Tooling: pnpm workspaces, Biome, Vitest, Supertest, Playwright, esbuild for the daemon and CLI bundles.
 
 ### Where each module is specified

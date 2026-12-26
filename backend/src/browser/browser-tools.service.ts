@@ -1,10 +1,8 @@
 import { Inject, Injectable } from '@nestjs/common';
 import { ErrorCode, FILL_VIEWPORT, type OutputFile, type Tab, TabOpener, VIEWPORT_PRESETS } from '@ops-console/shared';
 import type { Frame, Locator, Page } from 'playwright-core';
-import { redact } from '../action-log/redact';
 import { AgentRuntime } from '../agent/runtime';
 import { ApiError, validationFailed } from '../common/errors';
-import { maskedStart } from '../secrets/secret-values';
 import { agentMayOpen, closedFrames, frameAddress, frameRefusal, hostOf, refusal } from './addresses';
 import { BrowserService } from './browser.service';
 import type { BrowserTab } from './browser-tab';
@@ -46,8 +44,7 @@ export type WaitTarget = { text?: string; selector?: string; url?: string; gone?
 /** `browser_resize`: a preset id, a size, or the panel's own size. */
 export type ResizeTarget = { preset?: string; width?: number; height?: number; fill?: boolean };
 
-const cap = (text: string): string =>
-  text.length > MAX_RESULT ? `${maskedStart(text, MAX_RESULT)}\n[truncated]` : text;
+const cap = (text: string): string => (text.length > MAX_RESULT ? `${text.slice(0, MAX_RESULT)}\n[truncated]` : text);
 
 /** The address that keeps the agent out of the tab, or null: the one it was sent to, or the page it shows now. */
 const barredBy = (tab: BrowserTab): string | null =>
@@ -185,7 +182,7 @@ export class BrowserToolsService {
 
   async consoleEntries(sessionId: string, n: number, tabId?: string): Promise<{ type: string; text: string }[]> {
     return this.run(sessionId, tabId, async (tab) =>
-      tab.consoleEntries.slice(-count(n)).map((entry) => ({ type: entry.type, text: redact(entry.text) })),
+      tab.consoleEntries.slice(-count(n)).map((entry) => ({ type: entry.type, text: entry.text })),
     );
   }
 
@@ -194,9 +191,7 @@ export class BrowserToolsService {
     n: number,
     tabId?: string,
   ): Promise<{ method: string; url: string; status: number | null }[]> {
-    return this.run(sessionId, tabId, async (tab) =>
-      tab.networkEntries.slice(-count(n)).map((entry) => ({ ...entry, url: redact(entry.url) })),
-    );
+    return this.run(sessionId, tabId, async (tab) => tab.networkEntries.slice(-count(n)));
   }
 
   /** Waits until the page shows `text` or an element matching `selector`, its address holds `url`, or none of them is shown. */

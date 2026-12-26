@@ -54,7 +54,6 @@ import {
 import { STORE, type Store } from '../db/store';
 import { GIT, Git } from '../repos/git';
 import type { OpenPrBranches } from '../repos/open-pr-branches';
-import { maskSecrets } from '../secrets/secret-values';
 import { SettingsRegistry } from '../settings/settings.registry';
 import {
   GIT_HOSTS,
@@ -654,7 +653,6 @@ export class PullRequestsService implements OpenPrBranches {
     const headSha = input.file_path ? (await this.detail(repo, number)).pr.head_sha : '';
     const posted = await adapter.postComment(slug, number, {
       ...input,
-      body: maskSecrets(input.body),
       head_sha: headSha,
     });
     this.patch(
@@ -736,12 +734,12 @@ export class PullRequestsService implements OpenPrBranches {
     body: string | undefined,
     extra: { comments?: PendingComment[]; expected_head_sha?: string } = {},
   ): Promise<PullRequestDetail> {
-    const comments = (extra.comments ?? []).map((comment) => ({ ...comment, body: maskSecrets(comment.body) }));
+    const comments = extra.comments ?? [];
     if (event !== PrReviewEvent.Approve && !body && comments.length === 0) throw validationFailed('invalid body: body');
     const repo = this.hosted(repoId);
     const adapter = this.adapter(repo);
     const slug = repo.remoteSlug as string;
-    const text = maskSecrets(body ?? '');
+    const text = body ?? '';
     let head: string | null = null;
     if (event !== PrReviewEvent.Comment || extra.expected_head_sha !== undefined || comments.length > 0) {
       const { pr } =

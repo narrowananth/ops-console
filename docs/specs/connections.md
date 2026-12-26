@@ -94,7 +94,7 @@ How a Connection is saved and checked, how Results and Comparisons show in a Ses
 28. `update_connection` names a Connection and changes any of its name (`rename`), config fields (merged into the stored ones), Access Level and secret; the stored secret stays when no new one is given. With `check` on, a new config or secret is tested first against the merged settings, and a failed test keeps the old ones. A rename or an Access Level change alone stores at once.
 29. `delete_connection` removes the MCP Server and its env vars from every account, then the Keychain item and the row, and `connection.removed` goes out. It answers once that is done. When an account cannot remove the server it answers why and the Connection stays, without the env vars its server needs; a second delete finishes it. An edit still waiting registers nothing for a deleted Connection. A wrong name answers 404 with the names there are.
 30. `check_connection` checks a saved Connection again and records it as any check does: the row's status, detail, latency and time, and `connection.checked`.
-31. `list_connections` returns each Connection's name, type, Access Level, non-secret config, status, status detail and last check time, never a secret.
+31. `list_connections` returns each Connection's name, type, Access Level, non-secret config, status, status detail and last check time, never the stored secret field.
 32. `test_connection` starts the server with the given settings at read and runs the check read. It stores nothing.
 33. A Connection saved or changed during a run reaches the Session's next message, not the current one.
 
@@ -162,7 +162,7 @@ How a Connection is saved and checked, how Results and Comparisons show in a Ses
 
 The operator's chat in any Session but a PR Session, a Repo Session's included, can add, edit and delete Connections, raise one to read and write, and save a database it found in a file or on the machine, all at once with no Approval and in every Access mode. A run steered by text it read in that Session could do so too. Jobs, PR Session Rounds and Reply in thread, which read log lines and pull request text, do not get the Setup tools. Every run reaches every Connection with access, production databases included, and can write where the Access Level allows ([ADR 0002](../adr/0002-console-pushes-and-opens-pull-requests.md), [ADR 0006](../adr/0006-agent-runs-are-not-sandboxed.md)).
 
-Secrets never reach the model. The agent gets Secret placeholders, which the daemon swaps back only inside a call it runs. A Connection's secret lives in the Keychain under `connection:<id>`, its launch env under `mcp:<name>`, and a stored secret reads `[redacted]` wherever it would reach the operator; the Connection's type, Access Level and status keep their words even when a password is the same word ([ADR 0004](../adr/0004-secrets-in-keychain.md)). Redshift and DynamoDB store no secret and sign in with the operator's AWS profile; BigQuery and Spanner without a key use Application Default Credentials.
+The agent sets up a database with Secret placeholders, which the daemon swaps back only inside a call it runs. When a check's error repeats a whole secret of 6 characters or more that the Session holds, as typed or URL-encoded, the agent's answer has the placeholder in its place. The daemon holds them until the Session is deleted or the daemon restarts. A saved Connection's secret that this Session never held shows as it is. A Connection's secret lives in the Keychain under `connection:<id>` and its launch env under `mcp:<name>`; no API answer returns either ([ADR 0004](../adr/0004-secrets-in-keychain.md)). The status detail a page shows is the server's own words, a secret in them included. Redshift and DynamoDB store no secret and sign in with the operator's AWS profile; BigQuery and Spanner without a key use Application Default Credentials.
 
 An install runs the catalog entry's fixed package with `npm` or `uvx` as the operator; no request text reaches the command. The database scan runs the operator's own `docker` and listener commands and writes nothing but the ignore list.
 
@@ -209,7 +209,7 @@ Setup tools (the console's `ops-console` MCP server) for Connections: `test_conn
 ## Tests
 
 - `backend/test/connection-catalog.test.ts`: 1 to 13, 21, and install 14 to 17.
-- `backend/test/connections.test.ts`: 3 to 5, 11's Secret reference, 25's storage, 27, 29, 40's `env`, 49 to 50, masking of a `postgres` password.
+- `backend/test/connections.test.ts`: 3 to 5, 11's Secret reference, 25's storage, 27, 29, 40's `env`, 49 to 50.
 - `backend/test/connection-tester.test.ts`: 51, a check starting the installed npm package or one `npx` fetches.
 - `backend/test/setup-tools.test.ts`: 23 to 38, 47.
 - `backend/test/session-connections.test.ts`: 39 to 46.

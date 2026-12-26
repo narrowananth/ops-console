@@ -1,5 +1,4 @@
 import { z } from 'zod';
-import { redact } from '../action-log/redact';
 import { ApiError } from '../common/errors';
 import { CONSOLE_TOOLS_SERVER } from './session-tools';
 
@@ -39,7 +38,7 @@ export async function runNewRelicQuery(
     const shown = rows.slice(0, AGENT_ROWS);
     const cut =
       rows.length > shown.length ? `\n(${rows.length - shown.length} more rows were cut; narrow the query.)` : '';
-    return { content: [{ type: 'text', text: `${redact(JSON.stringify(shown, null, 1))}${cut}` }] };
+    return { content: [{ type: 'text', text: `${JSON.stringify(shown, null, 1)}${cut}` }] };
   } catch (error) {
     const why = error instanceof ApiError ? error.message : 'the query did not run';
     return { content: [{ type: 'text', text: `The query did not run: ${why}` }], isError: true };

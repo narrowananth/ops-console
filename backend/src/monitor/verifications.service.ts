@@ -18,7 +18,6 @@ import {
 } from '@ops-console/shared';
 import { and, eq, isNotNull, max, ne } from 'drizzle-orm';
 import { z } from 'zod';
-import { redact } from '../action-log/redact';
 import { failedBecause } from '../agent/runs';
 import { AgentRuntime, type RunOptions } from '../agent/runtime';
 import { parseAgentJson } from '../common/agent-json';
@@ -27,7 +26,6 @@ import { StartupRecovery } from '../common/recovery';
 import { reports, routes, services } from '../db/schema';
 import { STORE, type Store } from '../db/store';
 import { type CodeBase, codeBaseStep, GIT, Git, GitFailed } from '../repos/git';
-import { maskedStart } from '../secrets/secret-values';
 import { followSkill, triggerLines } from '../triggers/trigger-lines';
 import { type CopiedSkill, parseCopiedSkill, skillCopies, TriggersService } from '../triggers/triggers.service';
 import { AnonymousSessionsService } from '../workspace/anonymous-sessions.service';
@@ -128,7 +126,7 @@ const REPORT_AGAIN = `The console could not read your answer: ${NO_REPORT}. It n
 
 function stepOf(part: Part): ReportStep | null {
   if (part.kind === 'step') return { kind: part.text.startsWith('$ ') ? 'command' : 'step', text: part.text };
-  if (part.kind === 'text') return { kind: 'step', text: maskedStart(part.text, 500) };
+  if (part.kind === 'text') return { kind: 'step', text: part.text.slice(0, 500) };
   return null;
 }
 
@@ -203,7 +201,7 @@ export class VerificationsService {
       .catch((error) => {
         const message = error instanceof Error ? error.message : String(error);
         if (!(error instanceof VerificationFailed)) this.logger.warn(`verification ${reportId} failed: ${message}`);
-        this.fail(reportId, alert.id, maskedStart(message, 600));
+        this.fail(reportId, alert.id, message.slice(0, 600));
         return this.dropScratch(this.store.db.select().from(reports).where(eq(reports.id, reportId)).all());
       })
       .catch((error) =>
@@ -329,20 +327,19 @@ export class VerificationsService {
   }
 
   private addStep(reportId: string, steps: ReportStep[], step: ReportStep): void {
-    const safe = { ...step, text: redact(step.text) };
-    steps.push(safe);
+    steps.push(step);
     this.store.write((tx, emit) => {
       tx.update(reports)
         .set({ steps: JSON.stringify(steps) })
         .where(eq(reports.id, reportId))
         .run();
-      emit('verification.stepped', { report_id: reportId, index: steps.length - 1, step: safe });
+      emit('verification.stepped', { report_id: reportId, index: steps.length - 1, step });
     });
   }
 
   private async complete(reportId: string, alert: AlertRow, output: z.infer<typeof outputSchema>): Promise<void> {
     const slug = cleanSlug(output.slug) || 'fix';
-    const markdown = redact(output.markdown ?? toMarkdown(alert, output));
+    const markdown = output.markdown ?? toMarkdown(alert, output);
     const file = await this.writeFile(alert, reportId, markdown);
     // A ready Report needs no scratch copy (Behavior 25); it goes before the Alert reads as verified.
     await this.dropScratch(this.store.db.select().from(reports).where(eq(reports.id, reportId)).all());
@@ -352,10 +349,10 @@ export class VerificationsService {
           status: RunStatus.Ready,
           kind: output.kind,
           slug,
-          rootCause: redact(output.root_cause),
-          proposedFix: redact(output.proposed_fix),
+          rootCause: output.root_cause,
+          proposedFix: output.proposed_fix,
           replay: output.replay
-            ? JSON.stringify({ request: redact(output.replay.request), response: redact(output.replay.response) })
+            ? JSON.stringify({ request: output.replay.request, response: output.replay.response })
             : null,
           diff: output.diff ? JSON.stringify(output.diff) : null,
           markdown,

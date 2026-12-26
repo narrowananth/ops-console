@@ -1,6 +1,5 @@
 import { type CursorCommand, cursorEnv, findCursorAgent } from '../../agent/drivers/cursor-cli';
 import { spawnProgram } from '../../common/platform';
-import { maskedStart } from '../../secrets/secret-values';
 import { runnable } from '../account-settings';
 import {
   type AccountCli,
@@ -76,7 +75,7 @@ function runCli(cli: CursorCommand, args: string[], home: string, account: Accou
 async function signedInAs(cli: CursorCommand, home: string, account: AccountCli): Promise<ProviderTokens> {
   const status = await runCli(cli, ['status'], home, account);
   const email = /[\w.+-]+@[\w-]+(\.[\w-]+)+/.exec(status)?.[0];
-  if (!email) throw new Error(`cursor-agent status names no account: ${maskedStart(status.trim(), 200)}`);
+  if (!email) throw new Error(`cursor-agent status names no account: ${status.trim().slice(0, 200)}`);
   return {
     access_token: 'cursor-agent',
     refresh_token: null,

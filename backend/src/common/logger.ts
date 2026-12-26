@@ -1,10 +1,9 @@
 import type { LoggerService } from '@nestjs/common';
 import { LOG_LEVEL_RANK, LOG_LEVEL_TEXT, LogLevel, plain, plainLine } from '@ops-console/shared';
-import { maskSecrets } from '../secrets/secret-values';
 
 export type WriteLog = (line: string) => void;
 
-/** Takes each line as it is written, masked: the Diagnostics tab's log. */
+/** Takes each line as it is written: the Diagnostics tab's log. */
 export type KeepLog = (level: LogLevel, context: string, message: string) => void;
 
 /** Nest start-up chatter that says nothing an operator reading the daemon log needs. */
@@ -49,10 +48,10 @@ export class DaemonLogger implements LoggerService {
     if (LOG_LEVEL_RANK[level] < LOG_LEVEL_RANK[this.level]) return;
     const named = typeof rest.at(-1) === 'string' ? (rest.at(-1) as string) : 'daemon';
     if (level === LogLevel.Info && QUIET_CONTEXTS.has(named)) return;
-    const context = plainLine(maskSecrets(named));
+    const context = plainLine(named);
     const stack = rest.find((part) => typeof part === 'string' && part.includes('\n    at '));
     const text = message instanceof Error ? (message.stack ?? message.message) : String(message);
-    const shown = plain(maskSecrets(`${text}${stack ? `\n${stack}` : ''}`));
+    const shown = plain(`${text}${stack ? `\n${stack}` : ''}`);
     this.writeLog(`${new Date().toISOString()} ${LOG_LEVEL_TEXT[level]} [${context}] ${shown}`);
     this.keep(level, context, shown);
   }

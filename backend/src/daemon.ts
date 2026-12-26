@@ -40,10 +40,8 @@ import { KeychainWaitTracker } from './keychain/keychain-wait';
 import { MachineHost } from './machine/local-tools';
 import { ManagedPolicy } from './policy/managed-policy';
 import { Scheduler } from './scheduler/scheduler';
-import { maskKeychainValues } from './secrets/keychain-secrets';
 import { findOp } from './secrets/op-bin';
 import { resolvingKeychain } from './secrets/secret-references';
-import { forgetSecrets } from './secrets/secret-values';
 
 const HOST = '127.0.0.1';
 
@@ -150,7 +148,6 @@ export async function startDaemon(options: DaemonOptions): Promise<Daemon> {
     const keychainWait = options.keychainWait ?? new KeychainWaitTracker();
     const storedKeychain = options.keychain ?? new LoginKeychain(undefined, undefined, { wait: keychainWait });
     const keychainHandover = options.keychainHandover ?? new KeychainHandoverTracker();
-    cleanups.push(forgetSecrets, maskKeychainValues(storedKeychain, keychainHandover));
     const keychain = resolvingKeychain(storedKeychain, options.findOp ?? loginPathOp());
     cleanups.push(function closeHub() {
       hub.close();

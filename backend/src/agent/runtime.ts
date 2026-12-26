@@ -52,7 +52,6 @@ import { clearedConversations, cursorTurns, messageSkills, nowIso, sessions } fr
 import { STORE, type Store } from '../db/store';
 import { KeychainTimeout } from '../keychain/keychain';
 import { ManagedPolicy } from '../policy/managed-policy';
-import { maskSecrets } from '../secrets/secret-values';
 import { RestartContinuation } from '../settings/restart-continuation';
 import { TriggersService } from '../triggers/triggers.service';
 import { refuseAboveCeiling } from './access-ceiling';
@@ -301,7 +300,7 @@ function outcomeOf(result: RunResult, paused: boolean): RunOutcome {
 const joinLines = (one: string | null, two: string | null): string | null =>
   [one, two].filter((lines): lines is string => lines !== null && lines.trim() !== '').join('\n\n') || null;
 
-const firstLine = (text: string, max: number) => (maskSecrets(text).trim().split('\n')[0] ?? '').slice(0, max);
+const firstLine = (text: string, max: number) => (text.trim().split('\n')[0] ?? '').slice(0, max);
 
 /** Runs Sessions through their agents' drivers: one run per Session at a time, Sessions side by side. */
 /** Where an agent keeps a Session's conversation: Claude Code's transcript, Codex's thread or Cursor's turns. */
@@ -1940,15 +1939,14 @@ export class AgentRuntime implements OnModuleDestroy {
 
   /**
    * The Session's conversation as `read_session` gives it: every store's turns in time order, as the Session page
-   * shows them, a page at a time; masked.
+   * shows them, a page at a time.
    */
   async readSession(sessionId: string, input: ReadSessionInput): Promise<ReadSessionAnswer> {
     const session = this.sessions.get(sessionId);
     const turns = await this.storeTurns(session, false);
     const own = storeOf(this.harnessOfSession(session));
     const messages = this.withSkills(sessionId, inTimeOrder(turns[own], othersOf(turns, own)));
-    const answer = readItems(this.itemsOf(turns, messages), input);
-    return { ...answer, items: answer.items.map((item) => ({ ...item, text: maskSecrets(item.text) })) };
+    return readItems(this.itemsOf(turns, messages), input);
   }
 
   private noteEarliestReset(run: Run): void {

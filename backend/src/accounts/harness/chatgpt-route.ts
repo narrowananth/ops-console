@@ -1,7 +1,6 @@
 import { createHash } from 'node:crypto';
 import { AGENT_MODELS, Agent, type AgentModel, agentOf, Effort, EndpointAuth, Model } from '@ops-console/shared';
 import { z } from 'zod';
-import { maskedStart } from '../../secrets/secret-values';
 import type { ProviderTokens, SignInEndpoints } from '../sign-in/provider-sign-in';
 import type { UsageReading } from '../usage-source';
 import { type AnthropicEvent, estimateTokens, type Json, num, parseJson, rec, str } from './anthropic';
@@ -102,7 +101,7 @@ export function backendWindows(headers: Headers): Omit<UsageReading, 'email'> | 
 export function classifyBackend(status: number, headers: Headers, text: string, name = 'ChatGPT'): RouteFailure {
   const body = rec(parseJson(text));
   const error = rec(body.error);
-  const said = maskedStart(str(error.message) || str(body.detail) || str(body.message), 160);
+  const said = (str(error.message) || str(body.detail) || str(body.message)).slice(0, 160);
   const reason = `${name} answered ${status}${said ? `: ${said}` : ''}`;
   if (status === 429) {
     const resetsAt = num(error.resets_at);

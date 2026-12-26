@@ -3,18 +3,15 @@ import { mkdir, realpath, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { AccessMode, SpawnRole } from '@ops-console/shared';
 import { afterEach, describe, expect, it } from 'vitest';
-import { DelegatedState, SEND_TO_SESSION_TOOL } from '../src/agent/delegation-tools';
+import { DelegatedState } from '../src/agent/delegation-tools';
 import { runSpawnSessions } from '../src/agent/pull-request-tool';
 import { ConnectorsModule } from '../src/connectors/connectors.module';
-import { actionLog } from '../src/db/schema';
-import { STORE, type Store } from '../src/db/store';
 import { McpServersModule } from '../src/mcp/mcp-servers.module';
 import { ReposModule } from '../src/repos/repos.module';
-import { forgetSecrets, rememberSecret } from '../src/secrets/secret-values';
 import { allowsNoMore, resultOf, SessionDelegationService } from '../src/workspace/session-delegation.service';
 import { batchNote, SessionSpawnService } from '../src/workspace/session-spawn.service';
 import { WorkspaceModule } from '../src/workspace/workspace.module';
-import { type AgentDaemon, api, converse, gate, startAgentDaemon, until } from './agent-fixtures';
+import { type AgentDaemon, api, gate, startAgentDaemon, until } from './agent-fixtures';
 import { FakeConnectorTools } from './fakes/connector-tools';
 import { FakeGitHost } from './fakes/git-host';
 import { FakeProbe } from './fakes/probe';
@@ -23,7 +20,6 @@ import { tempDir } from './helpers';
 const running: AgentDaemon[] = [];
 afterEach(async () => {
   for (const daemon of running.splice(0)) await daemon.stop();
-  forgetSecrets();
 });
 
 const git = (cwd: string, ...args: string[]) =>
@@ -83,15 +79,15 @@ describe('Session delegation', () => {
     for (const role of Object.values(SpawnRole)) expect(batchNote('Parent', role)).toContain('your result');
   });
 
-  it('keeps the reply after the last tool call, masked, as the result', () => {
+  it('keeps the reply after the last tool call as the result', () => {
     expect(
       resultOf([
         { kind: 'text', text: 'Looking.' },
         { kind: 'step', text: 'Ran ls' },
         { kind: 'text', text: 'Found 2 bugs.' },
-        { kind: 'text', text: 'token=ghp_abcdefghijklmnopqrstuvwxyz0123456789' },
+        { kind: 'text', text: 'Both are in cart.ts.' },
       ]),
-    ).toMatch(/^Found 2 bugs\.\n(?!.*ghp_abcdefghij)/s);
+    ).toMatch(/^Found 2 bugs\.\n+Both are in cart\.ts\.$/);
     expect(
       resultOf([
         { kind: 'text', text: 'Only words' },
@@ -244,20 +240,5 @@ describe('Session delegation', () => {
     }[];
     expect(first?.from_session?.id).toBe(sender);
     expect(first?.parts[0]?.text).toBe('Use port 8080.');
-  });
-
-  it('masks a stored secret at the cut of the Action Log row of a message to another Session', async () => {
-    const ctx = await start();
-    const secret = 'dummyA1-dummyB2-dummyC3-dummyD4';
-    rememberSecret(secret);
-    const text = `${'a'.repeat(500 - secret.length + 1)}${secret}`;
-    const sender = await ctx.anonymous();
-    const to = await ctx.anonymous();
-    ctx.daemon.sdk.script({ tool: SEND_TO_SESSION_TOOL, input: { session_id: to, text } });
-    await converse(ctx.daemon, sender, 'Tell the other Session.');
-    const { db } = ctx.daemon.app.get<Store>(STORE);
-    const [row] = db.select().from(actionLog).all();
-    expect(row?.command).toContain('aaaa');
-    expect(row?.command).not.toContain('dummyA1');
   });
 });

@@ -1,6 +1,5 @@
 import type { ElementCapture } from '@ops-console/shared';
 import type { CDPSession } from 'playwright-core';
-import { redact } from '../action-log/redact';
 
 const TEXT_CHARS = 300;
 const HTML_CHARS = 2000;
@@ -9,7 +8,7 @@ const VALUE_CHARS = 200;
 const CROP_MAX = { width: 1000, height: 800 };
 const READ_WAIT_MS = 6000;
 
-/** What the page script returns. Values are untrusted page text until `describe` redacts them. */
+/** What the page script returns. Values are untrusted page text. */
 type Raw = {
   tag: string;
   id: string | null;
@@ -177,9 +176,6 @@ async function accessible(cdp: CDPSession, backendNodeId: number): Promise<{ rol
   };
 }
 
-const redactAll = (values: Record<string, string>): Record<string, string> =>
-  Object.fromEntries(Object.entries(values).map(([key, value]) => [key, redact(value)]));
-
 /**
  * Reads the node into an `ElementCapture`. `crop` takes the JPEG of a box in CSS pixels, or null; it is called with the
  * part of the box inside the page and the scale that keeps it within the cap.
@@ -224,17 +220,17 @@ export async function captureElement(
     raw.typed || visible.width < 1 || visible.height < 1 ? null : await crop(visible, scale).catch(() => null);
 
   return {
-    page_url: redact(raw.url),
-    page_title: redact(raw.title),
+    page_url: raw.url,
+    page_title: raw.title,
     tag: raw.tag,
     selector: raw.selector,
     id: raw.id,
     classes: raw.classes,
     role,
-    name: redact(name || raw.label),
-    text: redact(raw.text),
-    attributes: redactAll(raw.attributes),
-    html: redact(raw.html),
+    name: name || raw.label,
+    text: raw.text,
+    attributes: raw.attributes,
+    html: raw.html,
     box: raw.box,
     styles: raw.styles,
     crop: image,

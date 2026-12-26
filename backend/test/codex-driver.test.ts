@@ -22,7 +22,6 @@ import { SessionsService } from '../src/agent/sessions.service';
 import { actionLog, clearedConversations, runUsage, sessions } from '../src/db/schema';
 import { STORE, type Store } from '../src/db/store';
 import { KEYCHAIN, type Keychain } from '../src/keychain/keychain';
-import { rememberSecret } from '../src/secrets/secret-values';
 import { type AgentDaemon, api, converse, listen, startAgentDaemon, until } from './agent-fixtures';
 import { tempDir, writeProgram } from './helpers';
 
@@ -725,22 +724,17 @@ describe('an Approval on Codex', () => {
   }
   const rowsOf = async (daemon: AgentDaemon, id: string) =>
     (await api(daemon).get(`/action-log?session_id=${id}`)).body.data as { command: string; outcome: string }[];
-  const HIDDEN = 'Part of this is hidden as a secret, and it runs as written.';
 
-  it('shows the command and its reason, and says when a part of it is masked', async () => {
+  it('shows the command as it runs, and its reason', async () => {
     const on = await start();
-    rememberSecret('dummy-stored-secret');
-    const command = 'API_TOKEN="$(echo HIDDEN-PART)" deploy --key dummy-stored-secret';
+    const command = 'API_TOKEN="$(cat token.txt)" deploy --key 7';
     await on.codex.script([
       [{ command, approval: true, reason: 'Deploys the build.' }],
       [{ command: 'pnpm test', approval: true }],
     ]);
-    const masked = await asked(on, AccessMode.Supervised);
-    expect(masked.approval.summary).toMatch(/^\$ API_TOKEN=.*\[redacted\].*deploy --key \[redacted\]\n/);
-    expect(masked.approval.summary).toContain(HIDDEN);
-    expect(masked.approval.summary).toContain('Deploys the build.');
-    expect(masked.approval.summary).not.toMatch(/HIDDEN-PART|dummy-stored-secret/);
-    await decide(on.daemon, masked.id, masked.approval, 'denied');
+    const deploy = await asked(on, AccessMode.Supervised);
+    expect(deploy.approval.summary).toBe(`$ ${command}\nDeploys the build.`);
+    await decide(on.daemon, deploy.id, deploy.approval, 'denied');
 
     const plain = await asked(on, AccessMode.Supervised);
     expect(plain.approval.summary).toBe('$ pnpm test');
@@ -814,28 +808,18 @@ describe('an Approval on Codex', () => {
     expect(await rowsOf(on.daemon, first.id)).toEqual([expect.objectContaining({ outcome: 'ok' })]);
   });
 
-  it('says when a part of the folder or the MCP server a request names is masked', async () => {
+  it('names the tool an MCP call asks to run', async () => {
     const on = await start();
-    rememberSecret('dummy-stored-secret');
-    await on.codex.script([
-      [{ fileChange: { path: 'src/a.ts', diff: '+one' }, approval: true, grantRoot: '/dummy-stored-secret' }],
-      [{ mcp: { server: 'orders', tool: 'dummy-stored-secret', arguments: {} }, approval: true }],
-    ]);
-    for (const shown of ['Write anything under /[redacted] from now on', 'run tool "[redacted]"']) {
-      const { id, approval } = await asked(on, AccessMode.Supervised);
-      expect(approval.summary).toContain(shown);
-      expect(approval.summary).toContain(HIDDEN);
-      await decide(on.daemon, id, approval, 'denied');
-    }
+    await on.codex.script([[{ mcp: { server: 'orders', tool: 'execute_sql', arguments: {} }, approval: true }]]);
+    const { id, approval } = await asked(on, AccessMode.Supervised);
+    expect(approval.summary).toContain('run tool "execute_sql"');
+    await decide(on.daemon, id, approval, 'denied');
   });
 
-  it('keeps no half of a stored secret in the Action Log error of a failed command or MCP tool call', async () => {
+  it('keeps the end of a failed command’s output and the start of an MCP tool call’s error in the Action Log', async () => {
     const on = await start();
-    const secret = 'dummyA1-dummyB2-dummyC3-dummyD4';
-    rememberSecret(secret);
-    // The console keeps an output's last 500 characters and an error's first 500: each cut falls inside the secret.
-    const output = `${secret}${'b'.repeat(500 - secret.length + 1)}`;
-    const server = `${'a'.repeat(500 - 'no MCP server '.length - secret.length + 1)}${secret}`;
+    const output = `${'x'.repeat(20)}${'b'.repeat(500)}`;
+    const server = 'a'.repeat(520);
     await on.codex.script([
       [{ command: 'deploy', output, exitCode: 1 }, { mcp: { server, tool: 'run', arguments: {} } }],
     ]);
@@ -844,8 +828,8 @@ describe('an Approval on Codex', () => {
     // Sorted by their text: two rows of one millisecond have no order of their own.
     const rows = on.daemon.app.get<Store>(STORE).db.select().from(actionLog).all();
     expect(rows.map((row) => row.errorMessage).sort()).toEqual([
-      expect.stringMatching(/^exit 1: (?!.*dummy).*b{400}$/),
-      expect.stringMatching(/^no MCP server a{400}(?!.*dummy)/),
+      expect.stringMatching(/^exit 1: b{492}$/),
+      expect.stringMatching(/^no MCP server a{486}$/),
     ]);
   });
 

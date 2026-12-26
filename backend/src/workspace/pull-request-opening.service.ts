@@ -31,7 +31,6 @@ import {
   PushHooksChanged,
   RebaseConflict,
 } from '../repos/git';
-import { maskSecrets } from '../secrets/secret-values';
 import { GIT_HOSTS, type GitHosts } from './git-host';
 import { PullRequestsService } from './pull-requests.service';
 import { WorkspaceSessionsService } from './workspace-sessions.service';
@@ -223,14 +222,11 @@ export class PullRequestOpeningService implements PullRequestOpener {
     });
   }
 
-  /** The title and description go to the Git host with the secret values masked. */
   async publish(input: PublishInput): Promise<Published> {
     const key = `${input.dir}:${input.branch}`;
     const running = this.inflight.get(key);
     if (running) return { ...(await running), created: false };
-    const work = this.run({ ...input, title: maskSecrets(input.title), body: maskSecrets(input.body) }).finally(() =>
-      this.inflight.delete(key),
-    );
+    const work = this.run(input).finally(() => this.inflight.delete(key));
     this.inflight.set(key, work);
     return work;
   }

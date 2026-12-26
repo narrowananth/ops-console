@@ -31,7 +31,6 @@ import { defaultShell } from '../common/platform';
 import { loadPty } from '../common/pty';
 import { repos, sessionProcesses, sessions } from '../db/schema';
 import { STORE, type Store } from '../db/store';
-import { maskSecrets, SecretStream } from '../secrets/secret-values';
 import type { FolderOpener } from '../workspace/folder-opener';
 import { LOCAL_SERVER_SCANNER, type LocalServerScanner } from './local-servers';
 import { baseEnv, type Env, LoginEnv } from './login-env';
@@ -62,8 +61,6 @@ const LISTEN_WATCH_MS = 30_000;
 const SCAN_CACHE_MS = 1500;
 /** Output that arrives within this window goes out as one message. */
 const FLUSH_MS = 8;
-/** An end of output that could begin a secret waits this long for the rest before it goes out as it is. */
-const HOLD_MS = 25;
 /** A viewer this far behind pauses the process until it catches up. */
 const MAX_BUFFERED = 1_000_000;
 const DRAIN_CHECK_MS = 50;
@@ -90,8 +87,6 @@ type Live = {
   exited: Promise<void>;
   /** Output read from the pty and not yet sent. */
   pending: string;
-  /** Masks the secret values in the output, one piece at a time. */
-  masking: SecretStream;
   flushing: NodeJS.Timeout | undefined;
   /** Set while the pty is paused for a slow viewer. */
   draining: NodeJS.Timeout | undefined;
@@ -364,13 +359,12 @@ export class ProcessesService implements OnModuleInit, OnModuleDestroy {
     const live = this.live.get(id);
     if (!live) {
       void this.history.read(id).then((kept) => {
-        if (kept && !this.live.has(id)) this.sendTo(socket, { type: 'output', data: maskSecrets(kept) });
+        if (kept && !this.live.has(id)) this.sendTo(socket, { type: 'output', data: kept });
       });
       return;
     }
     this.flush(id, live);
-    // A secret first masked after the output came is masked here too.
-    if (live.replay) this.sendTo(socket, { type: 'output', data: maskSecrets(live.replay) });
+    if (live.replay) this.sendTo(socket, { type: 'output', data: live.replay });
     if (live.state !== ProcessState.Running) this.sendTo(socket, { type: 'exit', code: live.exitCode });
     else if (live.queries.length > 0) {
       this.sendTo(socket, { type: 'output', data: live.queries.join('') });
@@ -385,7 +379,7 @@ export class ProcessesService implements OnModuleInit, OnModuleDestroy {
   clear(id: string): void {
     const live = this.live.get(id);
     if (live) {
-      this.flush(id, live, true);
+      this.flush(id, live);
       live.replay = '';
       live.dirty = false;
     }
@@ -569,8 +563,8 @@ export class ProcessesService implements OnModuleInit, OnModuleDestroy {
   async outputOf(sessionId: string, name: string, lines: number): Promise<string> {
     const row = this.byName(sessionId, name);
     const live = this.live.get(row.id);
-    if (live) this.flush(row.id, live, true);
-    const output = live ? live.replay : maskSecrets(await this.history.read(row.id));
+    if (live) this.flush(row.id, live);
+    const output = live ? live.replay : await this.history.read(row.id);
     const text = output.replace(ANSI, '').replaceAll('\r\n', '\n').trimEnd();
     const kept = text.split('\n').map((line) => line.split('\r').pop() ?? '');
     return kept.slice(-Math.min(Math.max(Math.trunc(lines), 1), MAX_OUTPUT_LINES)).join('\n');
@@ -797,7 +791,6 @@ export class ProcessesService implements OnModuleInit, OnModuleDestroy {
         finished = resolve;
       }),
       pending: '',
-      masking: new SecretStream(),
       flushing: undefined,
       draining: undefined,
       interactive: row.command === '',
@@ -816,7 +809,7 @@ export class ProcessesService implements OnModuleInit, OnModuleDestroy {
     });
     pty.onExit(({ exitCode, signal: killedBy }) => {
       this.pids.forget(pty.pid);
-      this.flush(row.id, live, true);
+      this.flush(row.id, live);
       clearInterval(live.draining);
       live.busyWith = null;
       live.state = live.stopRequested ? ProcessState.Stopped : ProcessState.Exited;
@@ -830,16 +823,12 @@ export class ProcessesService implements OnModuleInit, OnModuleDestroy {
     });
   }
 
-  /**
-   * Sends what the pty printed since the last send as one message, its secret values masked, and keeps it for a viewer
-   * that opens late. `all` sends what masking holds back too: no more output follows, or a reader wants all of it.
-   */
-  private flush(id: string, live: Live, all = false): void {
+  /** Sends what the pty printed since the last send as one message, and keeps it for a viewer that opens late. */
+  private flush(id: string, live: Live): void {
     clearTimeout(live.flushing);
     live.flushing = undefined;
-    const data = live.masking.push(live.pending) + (all ? live.masking.end() : '');
+    const data = live.pending;
     live.pending = '';
-    if (live.masking.holding) live.flushing = setTimeout(() => this.flush(id, live, live.pending === ''), HOLD_MS);
     if (!data) return;
     const { kept, queries } = splitQueries(data);
     live.replay += kept;

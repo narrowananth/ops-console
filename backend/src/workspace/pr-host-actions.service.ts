@@ -26,7 +26,6 @@ import { ApiError } from '../common/errors';
 import { prViewedFiles } from '../db/schema';
 import { STORE, type Store } from '../db/store';
 import { GIT, Git, GitFailed, RevertConflict } from '../repos/git';
-import { maskSecrets } from '../secrets/secret-values';
 import type { GitHostAdapter } from './git-host';
 import { headMoved, unsupportedByHost } from './host-access';
 import { PullRequestsService, sameCommit } from './pull-requests.service';
@@ -87,13 +86,8 @@ export class PrHostActionsService {
       edit.draft === true ? 'to draft' : edit.draft === false ? 'ready for review' : null,
       edit.state === 'closed' ? 'close' : edit.state === 'open' ? 'reopen' : null,
     ].filter((one) => one !== null);
-    const masked = {
-      ...edit,
-      ...(edit.title !== undefined ? { title: maskSecrets(edit.title) } : {}),
-      ...(edit.body !== undefined ? { body: maskSecrets(edit.body) } : {}),
-    };
     await this.logged(slug, number, `edit ${slug}#${number}: ${what.join(', ')}`, () =>
-      (adapter.edit as NonNullable<GitHostAdapter['edit']>)(slug, number, masked),
+      (adapter.edit as NonNullable<GitHostAdapter['edit']>)(slug, number, edit),
     );
     return this.after(repo, number);
   }
@@ -240,13 +234,12 @@ export class PrHostActionsService {
     this.need(adapter, PrCapability.EditComment);
     const found = await this.comment(repo, number, commentId);
     if (!found.is_mine) throw new ApiError(409, ErrorCode.InvalidState, 'You can edit only your own comments');
-    const masked = maskSecrets(body);
     await this.logged(slug, number, `edit comment ${commentId} on ${slug}#${number}`, () =>
-      (adapter.editComment as NonNullable<GitHostAdapter['editComment']>)(slug, number, commentId, masked),
+      (adapter.editComment as NonNullable<GitHostAdapter['editComment']>)(slug, number, commentId, body),
     );
     const detail = await this.pulls.reload(repo, number);
     const after = this.pulls.markComments(repo.id, number, detail.comments).find((one) => one.id === commentId);
-    return after ?? { ...found, body: masked };
+    return after ?? { ...found, body };
   }
 
   /** The operator's own reaction on a comment, on or off. */

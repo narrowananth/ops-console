@@ -17,21 +17,6 @@ afterEach(async () => {
   vi.unstubAllEnvs();
 });
 
-/** The login Keychain's stand-in that reports each value it holds, as the real one does for the masking of secrets. */
-class WatchedKeychain extends FakeKeychain {
-  private readonly watchers = new Set<(key: string, value: string) => void>();
-
-  override async set(key: string, value: string): Promise<void> {
-    await super.set(key, value);
-    for (const watcher of this.watchers) watcher(key, value);
-  }
-
-  watchValues(listener: (key: string, value: string) => void): void {
-    this.watchers.add(listener);
-    for (const [key, value] of this.values) listener(key, value);
-  }
-}
-
 type Settings = {
   program: string | null;
   check_timeout_s: number | null;
@@ -289,23 +274,6 @@ describe('the Environment reaches the processes the console starts for the accou
 
     const exempt = 'localhost,127.0.0.1,::1';
     expect(daemon.sdk.calls.at(-1)?.options.env).toMatchObject({ NO_PROXY: exempt, no_proxy: exempt });
-  });
-
-  it('masks a secret value the agent prints', async () => {
-    const daemon = await startAgentDaemon({ keychain: new WatchedKeychain() });
-    running.push(daemon);
-    const id = await claudeId(daemon);
-    await api(daemon).put(`/agent-accounts/${id}/variables/COMPANY_TOKEN`, {
-      value: 'tok-printed-secret-77',
-      secret: true,
-    });
-    daemon.sdk.script({ text: 'The token is tok-printed-secret-77.' });
-    const session = daemon.createSession({ access_mode: AccessMode.Full });
-    await converse(daemon, session, 'print it');
-
-    const shown = JSON.stringify((await api(daemon).get(`/sessions/${session}/messages`)).body);
-    expect(shown).toContain('The token is [redacted]');
-    expect(shown).not.toContain('tok-printed-secret-77');
   });
 
   it("runs Cursor's sign-in and runs from the account's Program with its Environment", async () => {

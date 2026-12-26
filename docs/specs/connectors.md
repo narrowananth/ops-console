@@ -74,7 +74,7 @@ and only their shared lifecycle is here.
 19. A server another connected Connector rides stays, with its sign-in. A purge that fails answers `upstream_failed`;
     the Connector reads `off` with its settings kept.
 20. The pane offers Delete… whenever there is something to delete: not off, a sign-in waits, a secret is held, the
-    server is listed as removed, or `customized` (config differs from defaults, read before masking). The row offers
+    server is listed as removed, or `customized` (config differs from defaults). The row offers
     Delete… beside its action when the Connector is off, failed or needs auth, never when connected; it opens the pane
     with the confirm showing.
 
@@ -115,7 +115,7 @@ and only their shared lifecycle is here.
     `github` and `atlassian` (`backend/src/agent/mcp-scope.ts`). A Trigger skill cannot add more.
 30. A call to Figma, Notion, Shortcut, Render, Terraform, Vercel, Cloudflare, Stripe, Jenkins, AWS, Azure DevOps,
     Outlook or Teams writes an Action Log row before it runs with the tool and its main inputs, capped at 120
-    characters and redacted. The same vendor's server under another name (a claude.ai connector, a plugin, a hand-added
+    characters. The same vendor's server under another name (a claude.ai connector, a plugin, a hand-added
     name, in any case) is logged the same way (`backend/src/agent/tool-classes.ts`). Per-server rules are in the
     Connectors section below.
 31. A service that refuses a call sends its own message to the agent as a tool error. The Connector's status does not

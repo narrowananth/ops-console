@@ -5,7 +5,6 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { AgentSignIns } from '../src/accounts/sign-in/agent-sign-ins';
 import { OnePassword } from '../src/secrets/onepassword';
 import { ResolvingKeychain, referencesIn, SecretResolver } from '../src/secrets/secret-references';
-import { forgetSecrets, maskSecrets } from '../src/secrets/secret-values';
 import { FakeKeychain } from './fakes/keychain';
 import { fakeProgram, tempDir, writeProgram } from './helpers';
 
@@ -32,7 +31,6 @@ async function logged(): Promise<{ log: string; runs: () => string[][] }> {
 afterEach(() => {
   delete process.env.OP_FAKE_LOG;
   vi.unstubAllEnvs();
-  forgetSecrets();
 });
 
 const onePassword = () => new OnePassword(async () => OP);
@@ -48,7 +46,7 @@ describe('Secret references', () => {
     expect(referencesIn('op://only-a-vault')).toEqual([]);
   });
 
-  it('reads one reference with op read, several with one op inject, and masks what it read', async () => {
+  it('reads one reference with op read, several with one op inject', async () => {
     const { runs } = await logged();
     const resolver = new SecretResolver([onePassword()]);
     expect(await resolver.resolve('op://Dev/db/password')).toBe('s3cr3t-pass-1');
@@ -57,8 +55,6 @@ describe('Secret references', () => {
     );
     expect(env).toEqual({ A: 'admin-user', B: 'line one\nline two', C: 's3cr3t-pass-1', D: 'on' });
     expect(runs().map((args) => args[0])).toEqual(['read', 'inject']);
-    expect(maskSecrets('password s3cr3t-pass-1, user admin-user')).toBe('password [redacted], user [redacted]');
-    expect(maskSecrets('op://Dev/db/password')).toBe('op://Dev/db/password');
   });
 
   it('keeps a read secret for a while instead of asking 1Password again', async () => {

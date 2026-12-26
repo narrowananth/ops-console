@@ -173,7 +173,7 @@ The Running tray in the sidebar follows every run that is going or ended unfinis
     commits with hooks and calls `open_pull_request`; Research, Review and Test change nothing and report), and that its
     final reply goes back as its result. One that cannot start stays, failed, with the reason. A Spawned Session cannot
     spawn. The call writes an Action Log row; it may wait for results (`wait`, `timeout_seconds`).
-50. A Spawned Session's result is its last reply when its run ends, masked and cut, delivered once to the starter: by
+50. A Spawned Session's result is its last reply when its run ends, cut, delivered once to the starter: by
     `wait_for_sessions`, `session_status`, or else as a message from it (which starts an idle starter's turn).
     `wait_for_sessions` returns when all named finished, one asks or needs the operator, the timeout passes (600 s by
     default, at most 1,800 s) or the run stops; a timeout stops nothing. `cancel_sessions` stops runs and drops queues.

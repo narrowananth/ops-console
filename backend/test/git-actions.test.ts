@@ -10,7 +10,6 @@ import { STORE, type Store } from '../src/db/store';
 import { McpServersModule } from '../src/mcp/mcp-servers.module';
 import { hookPackagesNeeded } from '../src/repos/hook-packages';
 import { ReposModule } from '../src/repos/repos.module';
-import { forgetSecrets, rememberSecret } from '../src/secrets/secret-values';
 import { WorkspaceModule } from '../src/workspace/workspace.module';
 import { type AgentDaemon, api, listen, startAgentDaemon, until } from './agent-fixtures';
 import { FakeConnectorTools } from './fakes/connector-tools';
@@ -21,7 +20,6 @@ import { tempDir } from './helpers';
 const running: AgentDaemon[] = [];
 afterEach(async () => {
   for (const daemon of running.splice(0)) await daemon.stop();
-  forgetSecrets();
 });
 
 const git = (cwd: string, ...args: string[]) =>
@@ -155,18 +153,17 @@ describe('Git actions', () => {
     expect(git(ctx.tree, 'status', '--porcelain')).toBe('?? b.txt');
   });
 
-  it('commits a message with a stored secret as [redacted], and names the new branch without it (3, 10)', async () => {
+  it('commits a message of several lines, and names the new branch after its first (3, 10)', async () => {
     const ctx = await start();
-    rememberSecret('dummy-db-password');
     await writeFile(path.join(ctx.tree, 'a.txt'), 'a\n');
     const done = await ctx.http.post(`/sessions/${ctx.id}/git-actions`, {
       action: 'commit_push',
-      message: 'Drop dummy-db-password\n\nIt was dummy-db-password.',
+      message: 'Drop the old table\n\nNothing reads it.',
       new_branch: true,
     });
-    expect(done.body.data).toMatchObject({ branch: 'ops/drop-redacted', pushed: true });
-    expect(git(ctx.remote, 'log', '-1', '--format=%B', 'ops/drop-redacted')).toBe(
-      'Drop [redacted]\n\nIt was [redacted].',
+    expect(done.body.data).toMatchObject({ branch: 'ops/drop-the-old-table', pushed: true });
+    expect(git(ctx.remote, 'log', '-1', '--format=%B', 'ops/drop-the-old-table')).toBe(
+      'Drop the old table\n\nNothing reads it.',
     );
   });
 

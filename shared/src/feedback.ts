@@ -34,7 +34,7 @@ export const feedbackSettingSchema = z.object({ mode: z.enum(FeedbackMode) });
 export type FeedbackSetting = z.infer<typeof feedbackSettingSchema>;
 export const FEEDBACK_SETTING_DEFAULT: FeedbackSetting = { mode: FeedbackMode.OnRequest };
 
-/** Longest a report's text fields are; the scrubber keeps them within it. */
+/** Longest a report's text fields are. */
 export const FEEDBACK_TEXT_MAX = 300;
 
 /** Reports from one Session in an hour, so a looping agent cannot fill the list. */
@@ -113,7 +113,7 @@ export type TriageBody = z.input<typeof triageBodySchema>;
 export const triageStartedSchema = z.object({ session_id: z.string(), title: z.string() });
 export type TriageStarted = z.infer<typeof triageStartedSchema>;
 
-/** The Triage facts: what the agent is handed about this install, as Markdown, secrets masked. */
+/** The Triage facts: what the agent is handed about this install, as Markdown. */
 export const triageFactsSchema = z.object({ text: z.string() });
 export type TriageFacts = z.infer<typeof triageFactsSchema>;
 

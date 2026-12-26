@@ -23,7 +23,6 @@ import { McpServersModule } from '../src/mcp/mcp-servers.module';
 import { ProcessesModule } from '../src/processes/processes.module';
 import { ProcessesService } from '../src/processes/processes.service';
 import { ReposModule } from '../src/repos/repos.module';
-import { forgetSecrets, rememberSecret } from '../src/secrets/secret-values';
 import { WorkspaceModule } from '../src/workspace/workspace.module';
 import { type AgentDaemon, api, converse, startAgentDaemon, until } from './agent-fixtures';
 import { FakeConnectorTools } from './fakes/connector-tools';
@@ -59,7 +58,6 @@ const running: AgentDaemon[] = [];
 afterEach(async () => {
   for (const daemon of running.splice(0)) await daemon.stop();
   vi.unstubAllEnvs();
-  forgetSecrets();
 });
 
 /** A daemon with a Claude account and a signed-in ChatGPT account, the browser and process tools, and the fake Codex. */
@@ -244,17 +242,16 @@ describe("a Codex run reaches the console's own tools through the Console tools 
       await http.post('/sessions', { kind: 'anonymous', access_mode: AccessMode.Full, model: Model.GptAstra })
     ).body.data.id;
     await http.patch(`/sessions/${parent}`, { interaction_mode: InteractionMode.Plan });
-    rememberSecret('dummy-stored-secret');
-    const calls = ['Deploy with dummy-stored-secret.', 'Fix the cart total.'].map(
+    const calls = ['Deploy the site.', 'Fix the cart total.'].map(
       (task) => call('spawn_sessions', { sessions: [{ repo: 'web', task }] }).mcp,
     );
     await ctx.script([[{ together: calls, approval: 'policy' }]]);
     await http.post(`/sessions/${parent}/messages`, { text: 'split this across the Repos' });
 
     const spawned = async () => (await http.get(`/sessions/${parent}`)).body.data.spawned as { call_id: string }[];
-    for (const { decision, shown, hidden } of [
-      { decision: 'denied', shown: 'Deploy with [redacted].', hidden: true },
-      { decision: 'approved', shown: 'Fix the cart total.', hidden: false },
+    for (const { decision, shown } of [
+      { decision: 'denied', shown: 'Deploy the site.' },
+      { decision: 'approved', shown: 'Fix the cart total.' },
     ]) {
       const [asked] = await until(
         async () => (await http.get('/approvals?status=pending')).body.data as { id: string; summary: string }[],
@@ -262,7 +259,6 @@ describe("a Codex run reaches the console's own tools through the Console tools 
         'the Approval',
       );
       expect(asked?.summary).toContain(`ops-console: spawn_sessions\n{"sessions":[{"repo":"web","task":"${shown}"}]}`);
-      expect(asked?.summary.includes('Part of this is hidden')).toBe(hidden);
       expect(await spawned()).toEqual([]);
       await http.post(`/approvals/${asked?.id}/decision`, { decision });
     }

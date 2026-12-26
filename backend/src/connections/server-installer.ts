@@ -2,7 +2,6 @@ import { spawn } from 'node:child_process';
 import type { ServerPackage } from '@ops-console/shared';
 import { packagesBase } from '../mcp/launcher';
 import { NpmPackages } from '../mcp/npm-packages';
-import { maskSecrets } from '../secrets/secret-values';
 
 export const SERVER_INSTALLER = Symbol('SERVER_INSTALLER');
 
@@ -56,10 +55,7 @@ export class LocalServerInstaller implements ServerInstaller {
 
 /** The last line of an error that says something, such as npm's `npm error 404 Not Found`. */
 function lastLine(text: string): string {
-  // Masked before the cut, which could leave the first half of a secret.
-  const lines = maskSecrets(text)
-    .split('\n')
-    .map((line) => line.trim());
+  const lines = text.split('\n').map((line) => line.trim());
   return (
     lines.findLast((line) => /\berr(or)?\b/i.test(line)) ??
     lines.findLast(Boolean) ??

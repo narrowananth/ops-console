@@ -75,14 +75,9 @@ describe('Keychain on Windows', () => {
     await expect(windows(store).get('k')).rejects.toThrow('part 2 of 2');
   });
 
-  it('shows the masking only the whole value, never a part', async () => {
-    const store = new FakeStore();
-    const keychain = windows(store);
-    const seen: [string, string][] = [];
-    keychain.watchValues((key, value) => seen.push([key, value]));
-    const value = 'x'.repeat(SPLIT_PART_LENGTH + 1);
-    await keychain.set('k', value);
-    expect(seen).toEqual([['k', value]]);
+  it('lists the key of a split value, never a part, once its list is confirmed', async () => {
+    const keychain = windows(new FakeStore());
+    await keychain.set('k', 'x'.repeat(SPLIT_PART_LENGTH + 1));
     expect(keychain.manifest()).toBeNull();
     keychain.confirmManifest();
     expect(keychain.manifest()).toEqual(['k']);

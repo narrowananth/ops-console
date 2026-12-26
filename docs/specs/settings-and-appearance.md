@@ -337,7 +337,7 @@ does are daemon settings and hold in every browser. A Repo can set some daemon s
 Every Settings action is the operator's own. The agent's only reach here is `read_theme` and `set_theme`, which read and
 write theme files in the data folder, run in every Access mode with no Approval and log each `set_theme` to the Action
 Log. The daemon fetches from Open VSX only when the operator searches or imports there. Account secrets stay in the
-Keychain and are masked wherever they would reach the operator (ADR 0004).
+Keychain, and no API answer returns one (ADR 0004).
 
 ## Database
 

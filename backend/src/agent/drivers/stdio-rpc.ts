@@ -3,7 +3,6 @@ import { createInterface } from 'node:readline';
 import { z } from 'zod';
 import { pastProxy } from '../../common/outbound-http';
 import { spawnProgram } from '../../common/platform';
-import { maskSecrets } from '../../secrets/secret-values';
 
 /** One line from the server: a response to the console's request, a request of its own, or a notification. */
 const incomingSchema = z.object({
@@ -54,8 +53,7 @@ export class StdioRpc {
     private readonly versioned: boolean,
   ) {
     child.stderr.on('data', (chunk: Buffer) => {
-      // Masked before the cut: a mask misses a secret that was cut short.
-      this.stderr = maskSecrets(this.stderr + chunk.toString('utf8')).slice(-STDERR_KEPT);
+      this.stderr = (this.stderr + chunk.toString('utf8')).slice(-STDERR_KEPT);
     });
     this.exited = new Promise((resolve) => {
       child.once('close', () => {

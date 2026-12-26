@@ -2133,7 +2133,7 @@ const keyEnv = (id: ConnectorId): string =>
 function pastedKey(id: ConnectorId, input: ConnectInput): string {
   const noun = id === ConnectorId.Render ? 'API key' : 'API token';
   if (input.api_key === undefined) throw validationFailed(`an ${noun} is required`);
-  // A shorter value is no key, and scrubbing it from an error would hide every letter it holds.
+  // A shorter value is no key.
   if (input.api_key.length < 8) throw validationFailed(`that is too short to be a ${CONNECTOR_NAMES[id]} ${noun}`);
   return input.api_key;
 }

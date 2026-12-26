@@ -2,7 +2,6 @@ import type { IncomingMessage, Server } from 'node:http';
 import type { Duplex } from 'node:stream';
 import { WS_PATH, WS_PROTOCOL, type WsEvent } from '@ops-console/shared';
 import { WebSocket } from 'ws';
-import { maskJsonText } from '../secrets/secret-values';
 import { refusal } from './http-guard';
 import type { Session } from './session';
 import { socketServer } from './socket-heartbeat';
@@ -79,8 +78,7 @@ export class WsHub {
 
   publish(event: WsEvent): void {
     for (const listener of this.listeners) listener(event);
-    // Listeners keep the event as it happened; browsers get it with the secret values masked.
-    const message = maskJsonText(JSON.stringify(event));
+    const message = JSON.stringify(event);
     const key = replaceKey(event);
     for (const client of this.server.clients) {
       if (client.readyState !== WebSocket.OPEN) continue;

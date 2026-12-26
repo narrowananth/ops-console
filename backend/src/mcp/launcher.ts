@@ -156,7 +156,7 @@ export const basicEnv = (name: string, user: string, secret: string, prefix = 'B
 });
 
 /** The env a server is started with: each mark filled in from the `@secret` entry, and the entry gone. */
-export function withSecret({ [SECRET_ENTRY]: secret, ...env }: Record<string, string>): Record<string, string> {
+function withSecret({ [SECRET_ENTRY]: secret, ...env }: Record<string, string>): Record<string, string> {
   if (secret === undefined) return env;
   const fill = (_mark: string, form: string | undefined, user: string) => {
     if (form === 'url') return encodeURIComponent(secret);

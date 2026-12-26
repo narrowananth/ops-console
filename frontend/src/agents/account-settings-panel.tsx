@@ -644,7 +644,7 @@ function EnvironmentPart({ account, settings }: { account: ClaudeAccount; settin
   return (
     <Part
       title="Environment"
-      sub="Variables every process of this account gets: its runs, sign-in, sign-out and checks. A secret goes to the Keychain and is masked wherever it would show."
+      sub="Variables every process of this account gets: its runs, sign-in, sign-out and checks. A secret goes to the Keychain."
       error={put.error ?? settings.deleteVariable.error}
     >
       {variables.length === 0 ? (

@@ -5,7 +5,7 @@
 
 How one agent run starts, what it is given, how it streams and ends, and how it carries on after a limit, a failure or
 a restart. Runs are never blocked and never ask on the console's account: they run as the operator, with no sandbox,
-and the only rule the console holds over them is that a stored secret is masked wherever it would reach the operator.
+and what they print is shown as it is.
 The Activity page and the Running tray show how each run goes and why it ended, and Insights shows what the agents did
 over a range.
 
@@ -102,7 +102,7 @@ over a range.
     tool asks as Cursor's own permission request does (Behavior 20).
 23. `run_integration` runs any command of the five CLIs in the daemon, as the operator, in the Session's output folder,
     with an argument list and no shell. The CLI gets its home folder, PATH and, with Administrator access on,
-    `SUDO_ASKPASS`; its output has stored secrets masked and is cut at 100,000 characters.
+    `SUDO_ASKPASS`; its output is cut at 100,000 characters.
 24. Agent questions and the Masked field of `request_secret` wait for the operator in every mode.
 
 ### Action Log and Approvals
@@ -115,12 +115,8 @@ over a range.
     Kind: `git …` is `git`, `gh pr …` and `glab mr …` are `pr`, any other command is `shell`, a Slack tool `message`, an
     Atlassian issue tool `ticket`, a Skill load `skill`, any other MCP tool `query`. File reads and edits in the working
     folder are not logged; the diff shows them. WebFetch and WebSearch are not logged.
-26. Commands are masked before they are stored. The Action Log has no update or delete route and is never pruned. A
-    stored secret of 6 characters or more is masked as it is, with the line ends a terminal prints, inside JSON text up
-    to four deep (with the escapes of `JSON.stringify`, Go, Gson, Python, PHP or .NET), encoded for a URL or a form, and
-    in base64 or base64url, on its own or inside a longer text. Of a secret of several lines, each line of 20 or more
-    key characters is masked on its own too. Text that is cut, such as a title or a search snippet, is masked before the
-    cut, so no part of a secret is left at its end.
+26. The Action Log has no update or delete route and is never pruned. A row keeps its command as it ran, and the
+    transcript, tool output and errors read as they were printed, a secret in them included.
 27. An Approval is only one of Claude Code's (or Codex's, Cursor's) own `command` or `edit` prompts. It sets the Session
     `waiting_approval`; Approve lets that one call run, Deny sets the row `denied` and tells the agent no. Deciding one
     that is not `pending` is `invalid_state`. No Approval offers "Don't ask again". `prod_write` and `crucial` stay in
@@ -128,11 +124,9 @@ over a range.
     outside the Session's, the file of an edit, the access Codex asks for (network, paths to read or write), the host a
     Codex command reaches, that Codex sends input to a command already running, or a tool's name and input. An edit on
     Cursor shows each file's path with the removed and added lines, and says how many unchanged lines it leaves out. A
-    tool of another MCP Server shows its name alone, since its input may hold a secret the console does not know.
-    Secrets in a card are masked before any line is left out, and a card with a masked part says that part is hidden and
-    runs as written. Nothing on a card is out of sight: a character that is invisible or turns the text around shows as
-    its code (`\u202e`), and more than 3 blank lines or 80 blanks on a line show as `[200 blank lines]` or
-    `[3000 spaces]`.
+    tool of another MCP Server shows its name alone, since its input may hold a secret. Nothing on a card is out of
+    sight: a character that is invisible or turns the text around shows as its code (`\u202e`), and more than 3 blank
+    lines or 80 blanks on a line show as `[200 blank lines]` or `[3000 spaces]`.
 
 ### Streaming and ending
 
@@ -248,7 +242,7 @@ over a range.
     up" with Resume now and Don't resume. The footer has Dismiss all ended.
 50. Failed runs lists every failed run and failed subagent kept (90 days), newest first, 25 at a time with Show more:
     when, the Session (or "Deleted Session" with its old title in a tooltip), account, Failure class badge, first line
-    of the error (opening to the whole, kept masked and cut to 500 characters), failed tool, subagent, retryable and
+    of the error (opening to the whole, cut to 500 characters), failed tool, subagent, retryable and
     reset. Filters: range (Today, 7, 30, 90 days; 7 by default), account (each, CLIProxy, Not attributed), class (one or
     several, or Any error), subagent type as a chip.
 51. The Failure class is read from the outcome, then the error code, then the error's words, then the last failed step.
@@ -280,8 +274,7 @@ over a range.
 ## Settled
 
 - **No sandbox, no asks**: restrictions may come back only as a decision of their own (ADR 0006).
-- **Masking is the one rule**: a stored secret reads `[redacted]` wherever it would reach the operator, and never
-  blocks a call (ADR 0004).
+- **Output as it is**: the console does not look for secrets in what a run prints or in what it posts (ADR 0004).
 - **Default Access mode**: Full, for a new Session and in `session_defaults`.
 - **Resume prompt over re-sending the message**: the transcript already holds it; sending it again restarts the work.
 - **The resume flag after a stop only**: a turn that ended on a refused request is not re-run by Claude Code.
@@ -295,8 +288,6 @@ over a range.
 
 - **Waiting through a restart**: an Approval expires; the run carries on only as Behavior 38 says.
 - **Pausing one command**: Stop ends the run.
-- **Masking pictures, binaries and data at rest**, a value under 6 characters, a value the daemon has not read, and a
-  call the agent makes itself (a `curl`, its own `gh` comment).
 - **Cache poisoning**: a run can write a package cache; nothing checks it.
 - **Per-subagent checkpoints**: a subagent resumes from its own transcript through the agent.
 - **Effort per run**: Insights shows the Session's effort now.
@@ -309,9 +300,9 @@ A run steered by text it read can do what the operator can, and with Administrat
 administrator can: merge, push, write a Connection its Access Level allows, sign in or out, change a credential, delete
 the console's data, read the session token and call the console's API. What stays: the console pushes and opens pull
 requests and posts Rounds (ADR 0002); a Connection with Access Level none is out of every run; a Trigger run gets only
-its skills (`skills-and-triggers.md`); every outside action has an Action Log row first; a stored secret reads
-`[redacted]` wherever it would reach the operator; the daemon's own `git` runs no hook. The safety lines are the guard
-against steering, and nothing enforces them.
+its skills (`skills-and-triggers.md`); every outside action has an Action Log row first; the daemon's own
+`git` runs no hook. The safety lines are the guard against steering, and nothing enforces them. A stored secret a run
+prints or writes down shows in plain text wherever that text goes, a public repository included.
 
 ## Database
 
@@ -365,9 +356,8 @@ WebSocket: `session.output`, `session.finished` (`status`, `state`, `error_code`
 
 - `backend/test/agent-sessions.test.ts`: 1 to 3, 25 to 32. `run-options.test.ts`: 4 to 7, 17 to 19.
 - `agent-guards.test.ts`: 12, 14, 18, 22, 23, 25, 27, 40. `claude-mode-limits.test.ts`: 21. `codex-driver.test.ts`: 7,
-  25, 27. `cursor-driver.test.ts`, `console-tools-bridge.test.ts`: 25, 27. `secret-mask.test.ts`,
-  `session-delegation.test.ts`: 26. `agent-pages.test.ts`: 25 (an MCP app's call). `plain.test.ts`,
-  `frontend/e2e/composer-rich.spec.ts`: 27 (nothing out of sight).
+  25, 27. `cursor-driver.test.ts`, `console-tools-bridge.test.ts`: 25, 27. `agent-pages.test.ts`: 25 (an MCP app's
+  call). `plain.test.ts`, `frontend/e2e/composer-rich.spec.ts`: 27 (nothing out of sight).
 - `run-recovery.test.ts`: 32, 36 to 38. `resume-at-reset.test.ts`: 35. `agent-accounts.test.ts`: 33, 34.
 - `run-insight.test.ts`, `run-time.test.ts`: 42 to 47. `agent-runs-insights.test.ts`, `run-analytics.test.ts`: 48,
   50 to 56.
@@ -378,7 +368,7 @@ WebSocket: `session.output`, `session.finished` (`status`, `state`, `error_code`
 
 - **The Run sandbox**, on or as an opt-in Setting: it tied runs to macOS and kept Keychain-held CLIs out (ADR 0006).
 - **Crucial and PROD Approvals, merge denials, `run_integration` lists**: an ask stops a run as surely as a refusal.
-- **Blocking a command that prints a secret**: masking alone keeps it off the operator's screens.
+- **Blocking a command that prints a secret, or masking the secret** (ADR 0004).
 - **Retrying each subagent from the console**: the SDK has no call to resume one from outside the agent.
 - **No cap on automatic resumes**: a usage read that is wrong would send one run round every account.
 - **A separate Failures page, a native select for its filters, sorting tables by cost**.

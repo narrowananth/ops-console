@@ -104,13 +104,3 @@ export function resolveEndpoint(env: OtlpEnvironment, signal: OtlpSignal, saved:
   if (saved === null) return null;
   return { url: saved, headers: {}, source: OtlpSource.Settings, variable: null };
 }
-
-/** The URL with its user name, password and every query value replaced by `REDACTED`, for showing. */
-export function redactUrl(text: string): string {
-  if (!URL.canParse(text)) return 'REDACTED';
-  const url = new URL(text);
-  if (url.username !== '') url.username = 'REDACTED';
-  if (url.password !== '') url.password = 'REDACTED';
-  for (const name of [...new Set(url.searchParams.keys())]) url.searchParams.set(name, 'REDACTED');
-  return url.toString();
-}

@@ -22,12 +22,10 @@ import { type AccountRow, AccountsService } from '../../accounts/accounts.servic
 import { ConsoleRelay } from '../../accounts/console-relay';
 import { ActionLogService } from '../../action-log/action-log.service';
 import { classifyCall } from '../../action-log/classify';
-import { redact } from '../../action-log/redact';
 import { DATA_DIR, RUNTIME_FILE } from '../../common/data-dir';
 import { alerts, cursorTurns } from '../../db/schema';
 import { STORE, type Store } from '../../db/store';
 import { defaultLauncher, helperArgv } from '../../mcp/launcher';
-import { maskSecrets } from '../../secrets/secret-values';
 import { AGENT_CONFIG, type AgentConfig } from '../agent-config';
 import { CONSOLE_BRIDGE_COMMAND, CONSOLE_BRIDGE_ENV, CONSOLE_TOOLS_SERVER } from '../console-tools-bridge';
 import { type CallRecorder, ConsoleToolsBridges } from '../console-tools-bridges';
@@ -544,7 +542,7 @@ export class CursorDriver implements AgentDriver {
         run.toolRows.delete(id);
         if (!row) return;
         if (error === null) this.actionLog.finish(row, ActionOutcome.Ok);
-        else this.actionLog.finish(row, ActionOutcome.Failed, redact(maskSecrets(error)).slice(0, 500));
+        else this.actionLog.finish(row, ActionOutcome.Failed, error.slice(0, 500));
       };
     };
   }

@@ -18,7 +18,6 @@ import { isServerInternal } from '../common/server-internal';
 import { repos } from '../db/schema';
 import { STORE, type Store } from '../db/store';
 import { GIT, Git } from '../repos/git';
-import { maskedStart } from '../secrets/secret-values';
 import { WorkspaceSessionsService } from './workspace-sessions.service';
 
 /** Rows the menu returns: enough to scroll, few enough to render at once. */
@@ -104,7 +103,7 @@ export class FileMenuService {
     const internal = await this.internalIn(folder);
     const shown = found.filter((match) => !internal(match.path));
     return {
-      matches: shown.slice(0, SEARCH_LIMIT).map((match) => ({ ...match, text: maskedStart(match.text, LINE_CHARS) })),
+      matches: shown.slice(0, SEARCH_LIMIT).map((match) => ({ ...match, text: match.text.slice(0, LINE_CHARS) })),
       truncated: shown.length > SEARCH_LIMIT,
     };
   }

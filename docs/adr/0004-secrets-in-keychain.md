@@ -1,16 +1,11 @@
-# Secrets in the OS secret store, masked wherever shown
+# Secrets in the OS secret store
 
-A password or credential the console stores in the Keychain is never shown in plain text. Wherever it would reach the
-operator, on a page, in the transcript, in a tool's output, in the Action Log, in the Terminals dock's output, in a log
-or in text the console posts to a Git host, it is replaced by `[redacted]`. A field that holds one of the console's own
-fixed words keeps it: a Connection's type, Access Level and status, a Connector's id and a Session's Interaction mode are never secrets, though a
-stored secret may be the same word, as `postgres` often is for a local Postgres. An MCP Server env var that holds a
-setting word, such as `MDB_MCP_TELEMETRY=disabled` or `true`, is a setting, not a secret, and is not masked anywhere. A field's name, such as
-`secret_stored`, is never masked either. Masking never blocks: the call that holds
-the value runs, and only what is shown changes. It is the one rule the console holds over an agent run
-([ADR 0002](0002-console-pushes-and-opens-pull-requests.md), [ADR 0006](0006-agent-runs-are-not-sandboxed.md)).
-Screenshots and page content in the Browser panel, binary files, and data at rest (Claude Code's transcripts and
-`state.db`) are not masked.
+The console keeps a password or credential in the Keychain. Its API never returns a secret field, it puts no secret on a
+command line, and the agent that sets up a Connection or a server works with Secret placeholders. What a run, a process
+or a service prints is shown, kept and posted as it is, and the console does not look for secrets in it. So a stored
+secret that a command prints shows in plain text in the Session, the Terminals dock, the Action Log and the daemon log,
+and in a commit message, a pull request or a comment the console sends to a Git host. A trace export URL set in the
+daemon's environment is not a stored secret, so Diagnostics shows it as it is set, a login in it included.
 
 The console keeps secrets in the OS's own secret store, through one adapter on `@napi-rs/keyring`, and calls it the
 Keychain on every OS: the login Keychain on macOS, the Secret Service (GNOME Keyring or KWallet) on Linux and Credential
@@ -28,16 +23,15 @@ daemon with and the address of the daemon's runtime file, never a token ([ADR 00
 `connection:new_relic_logs` ([ADR 0005](0005-claude-code-is-the-integration-layer.md)); the CLIProxy API key is `cliproxy:api-key`; and while Administrator access is on, on Linux and macOS, the operator's
 sudo password is `admin:sudo-password`, which the daemon checks with `sudo` before it stores it, and which only the askpass
 helper of the console's `sudo` reads, to hand to `sudo` ([ADR 0015](0015-administrator-access-by-default.md)). It is a
-stored secret like the rest, masked wherever it would show. `state.db` holds only the Connection's non-secret fields. Secrets are read at the moment of use and never reach the database,
-logs, WebSocket payloads or the browser.
+stored secret like the rest. `state.db` holds only the Connection's non-secret fields. Secrets are read at the moment of
+use, and the console itself writes none to the database, the logs, WebSocket payloads or the browser.
 
 Any of these items, or any string inside an item that holds JSON, may be a Secret reference instead of the secret:
 `op://<vault>/<item>/<field>` for 1Password. The item keeps the reference. Every reader of the Keychain (the daemon,
 the MCP launcher and the askpass helper) gets the secret, read through 1Password's `op` CLI at that moment: `op read`
 for one reference, `op inject` for several, so a Connection with three references asks the operator once. A read
-secret is kept in the daemon's memory for five minutes, never written to disk, and masked like a stored secret from
-the moment it is read. The reference is not masked, since it says where a secret is and not what it is. 1Password
-decides who may read; it may ask for Touch ID or the operator's password. `op` reads from 1Password's default account.
+secret is kept in the daemon's memory for five minutes and never written to disk. 1Password decides who may read; it may
+ask for Touch ID or the operator's password. `op` reads from 1Password's default account.
 
 The handover below is macOS only. On Linux and Windows an item belongs to the user, not to an app, so a new version
 reads it with no handover and no prompt.
@@ -99,12 +93,14 @@ file, so that file is the one copy that stays current. A run's commands can read
 
 ## Considered Options
 
-- **A command that prints a Keychain password asks first**: the previous design, part of the Crucial operation check,
-  which asked in every Access mode before a `security` command that printed a password or a call that used the session
-  token. It lost because the operator wants runs never blocked and never stopped on the console's account; masking
-  keeps a stored secret off the screen while the run goes on.
-- **Masking and blocking a command that would print a stored secret**: two layers. It lost for the same reason: a
-  block stops a run, and masking alone keeps the value from the operator's screens.
+- **Masking**: the previous design. Every stored secret read `[redacted]` on the pages, in the transcript, tool output,
+  the Action Log, Terminals and logs, and in the text the console posted, and a Sample's secret-looking and body values
+  read the same. It lost because the operator wants text shown and sent as it is. It also missed secrets:
+  a value under 6 characters, one in an encoding it did not know, or one the run's own `curl` sent went out anyway, and
+  an ordinary word that was also a stored secret was hidden wherever it stood.
+- **A command that prints a Keychain password asks first**, or is blocked: part of the Crucial operation check, which
+  asked in every Access mode before a `security` command that printed a password or a call that used the session token.
+  It lost because the operator wants runs never blocked and never stopped on the console's account.
 - **Files in `~/.ops-console/secrets` with mode 600**, as the design shows: simple, but any process
   running as the operator can read them, and they end up in backups.
 - **Encrypted column in `state.db`**: puts the key next to the data it protects.

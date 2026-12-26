@@ -1,7 +1,6 @@
 import { createHash } from 'node:crypto';
 import { AGENT_MODELS, Agent, type AgentModel, agentOf, Effort, Model } from '@ops-console/shared';
 import { z } from 'zod';
-import { maskedStart } from '../../secrets/secret-values';
 import type { ProviderTokens, SignInEndpoints } from '../sign-in/provider-sign-in';
 import { type AnthropicEvent, estimateTokens, type Json, parseJson, rec, str } from './anthropic';
 import { DEFAULT_LIMIT_MS, type HarnessRoute, type RouteAnswer, type RouteFailure, retryAfter } from './harness-route';
@@ -154,7 +153,7 @@ export class GrokRoute implements HarnessRoute {
 function classify(status: number, headers: Headers, text: string): RouteFailure {
   const body = rec(parseJson(text));
   const error = rec(body.error);
-  const said = maskedStart(str(error.message) || str(body.error) || str(body.message), 160);
+  const said = (str(error.message) || str(body.error) || str(body.message)).slice(0, 160);
   const reason = `xAI answered ${status}${said ? `: ${said}` : ''}`;
   if (status === 429) {
     const code = `${str(body.code)} ${str(error.code)} ${said}`.toLowerCase();

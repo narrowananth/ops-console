@@ -161,7 +161,6 @@ operator's databases through Connections and hand rows back as tables.
     800). A crop Chrome does not give within 6 seconds is left out and the pick completes.
 41. The capture holds no input value, typed text, editable text, script or style content, cookie, storage or DOM beyond
     the element. `value` and `checked` are dropped from its HTML. A field, or an element holding one, gets no crop.
-    Secret-looking text is replaced with `[redacted]` by the Action Log's redaction.
 42. Each pick reaches the message box as a chip (crop thumbnail, label such as `button#sign-in: Sign in`, ×), in order; a
     repeated label gets ` (2)`. The crop is attached as an image. Picks stay with the Session through a reload until sent
     or removed, and picks alone can be sent; such a first message is titled "Picked element".
@@ -237,7 +236,7 @@ operator's databases through Connections and hand rows back as tables.
     says.
 61. A process runs until stopped, the Session is deleted, or the daemon exits. One that exits stays listed with its code
     and output until removed. Restart starts the same command. Any number run at once.
-62. The daemon keeps the last 256 KB of each process's output, with secret values masked, and replays it to a viewer that
+62. The daemon keeps the last 256 KB of each process's output and replays it to a viewer that
     opens late. Output reaches `terminal-history/<process id>` in the data folder at most once a second, so a terminal
     shows what it printed after a daemon restart. A viewer more than 1 MB behind pauses the process until it catches up.
 63. A daemon exit stops every process: SIGHUP to the shell, SIGTERM to what it started, SIGKILL after 1.5 seconds (0.5 on
@@ -275,7 +274,7 @@ operator's databases through Connections and hand rows back as tables.
     Each call is an Action Log row; a `browser_evaluate` row holds its script. `browser_snapshot` returns an
     accessibility tree with a reference per element, capped at 100,000 characters; click, type and press take a
     reference and wait 10 seconds at most. `browser_screenshot` returns a JPEG at the page's CSS size. `browser_console`
-    and `browser_network` return the tab's last 200 entries, redacted, with none from a page or frame the agent may not
+    and `browser_network` return the tab's last 200 entries, with none from a page or frame the agent may not
     read. While a page holds an outside frame, `browser_console` also leaves out the page's workers.
 71. Where a tool acts on the page, the panel draws the agent's pointer with a ripple for a click and the action's name,
     and "Agent is using this tab"; a tab the agent starts on comes forward. The operator's input goes through at once.
@@ -401,7 +400,7 @@ import tools. The catalog, the engines, the Setup tools and what a run reaches a
 - **Read-only is enforced at launch**, never only a label. Keychain keys: `connection:<id>` for the secret, `mcp:<name>`
   for the env vars its server reads; an `@file:<name>` key is written to a private folder (700, file 600) for the
   server's life.
-- **Setup tools read anywhere with no ask**: the agent sees only masked text from them.
+- **Setup tools read anywhere with no ask**: the agent sees placeholders for the secrets in what they read.
 - **T3 Code**: the browser follows T3 Code's web mode (MIT); no code is copied.
 
 ## Not required
@@ -433,10 +432,11 @@ import tools. The catalog, the engines, the Setup tools and what a run reaches a
 - The Inspector has the operator's DevTools reach on the page and reads the token from local storage on the console's
   origin (ADR 0007). The relay refuses what drives the tab or reads files.
 - Every route and socket listens on `127.0.0.1` and takes the session token (ADR 0003). Chrome has no debugging port.
-- Terminal output and the Inspector relay mask stored secret values (ADR 0004).
+- Terminal output, the Inspector and the agent's browser tools show a secret as it was printed (ADR 0004).
 - A Connection at `none` is not registered. Secrets live in the Keychain and, while a Session holds one as a Secret
-  placeholder, in daemon memory; never in `state.db`, Claude's config, transcripts, logs or events.
-- A secret in a shape the masking does not know, or under a name ending in a setting word, reaches the agent.
+  placeholder, in daemon memory. The console writes them to no `state.db` row, Claude config, transcript, log or event;
+  what a command or a service prints is kept as it is.
+- A secret in a shape the Setup tools do not know, or under a name ending in a setting word, reaches the agent.
   `fetch_url` runs from the daemon, so it reaches hosts on the operator's network.
 
 ## Database
@@ -544,5 +544,5 @@ Errors: 404 `not_found` (Session, tab, process, port not the Session's), 409 `br
 - **Reading MCP tool results in the console**: each server answers in its own shape.
 - **A render tool the agent calls for tables**: an Action Log row for a table the reply already holds.
 - **A merged table only**: hides which Connection said what.
-- **The password in chat, masked on screen**: the transcript would hold it.
+- **The password in chat**: the transcript would hold it.
 - **Registering `none` Connections and filtering per Session**: one missed filter exposes the database.

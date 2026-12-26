@@ -18,7 +18,6 @@ import {
   createMcpServerSchema,
   ErrorCode,
   HealthStatus,
-  isSecretReference,
   McpAuth,
   type McpOAuthClient,
   McpScope,
@@ -47,10 +46,7 @@ import { STORE, type Store } from '../db/store';
 import { KEYCHAIN_HANDOVER, type KeychainHandoverTracker } from '../keychain/handover-state';
 import { KEYCHAIN, type Keychain } from '../keychain/keychain';
 import { ReposService } from '../repos/repos.service';
-import { headerSecrets } from '../secrets/header-secrets';
-import { rememberKeychainValue } from '../secrets/keychain-secrets';
 import { storedText } from '../secrets/secret-references';
-import { scrubValues } from '../secrets/secret-values';
 import {
   configFile,
   type RegisteredServer,
@@ -75,7 +71,6 @@ import {
   SECRET_ENTRY,
   secretsKey,
   unwrapLauncher,
-  withSecret,
 } from './launcher';
 import { onDemandPlaces, readStartList, writeStartList } from './on-demand';
 import { PROBE, type Probe, type ProbedServer, RETRY_WAIT_MS } from './probe';
@@ -1525,16 +1520,6 @@ export class McpServersService implements OnApplicationBootstrap, OnModuleDestro
     await this.keychain.set(secretsKey(name), JSON.stringify(env));
     await this.keychain.set(argvKey(name), JSON.stringify(argv));
     this.envs.set(name, env);
-    if (Object.values(env).some(isSecretReference)) {
-      await this.maskReferences(name).catch(() => {
-        // The server's own start reads the same reference, and its status says why it cannot.
-      });
-    }
-  }
-
-  /** Reads the secrets behind an env's references, so they and the values the launcher makes of them are masked. */
-  private async maskReferences(name: string): Promise<void> {
-    rememberKeychainValue(secretsKey(name), JSON.stringify(withSecret(await this.envOf(name))));
   }
 
   /** A launcher server with no values: only its command is kept, so `canonical` copies it into every folder. */
@@ -1562,7 +1547,6 @@ export class McpServersService implements OnApplicationBootstrap, OnModuleDestro
   async storedEnv(name: string): Promise<Record<string, string>> {
     const kept = this.envs.get(name);
     if (kept) return kept;
-    await this.maskReferences(name);
     const env = parseEnv((await storedText(this.keychain, secretsKey(name))) ?? '');
     this.envs.set(name, env);
     return env;
@@ -1812,7 +1796,7 @@ export class McpServersService implements OnApplicationBootstrap, OnModuleDestro
       if (generation !== this.generation) return result;
       const before = this.probes.get(key);
       this.probes.set(key, result);
-      await this.announce(before, result, names);
+      this.announce(before, result, names);
       return result;
     })().finally(() => {
       if (this.probing.get(key) === run) this.probing.delete(key);
@@ -1822,17 +1806,13 @@ export class McpServersService implements OnApplicationBootstrap, OnModuleDestro
   }
 
   /** `connection.checked` for each server whose reading moved, so an open list reads again. */
-  private async announce(before: Probed | undefined, after: Probed, names: string[]): Promise<void> {
+  private announce(before: Probed | undefined, after: Probed, names: string[]): void {
     const read = (probed: Probed | undefined, name: string) => {
       const server = probed?.servers?.get(name);
       return probed === undefined ? 'unread' : `${probed.servers === null}|${server?.status}|${server?.tools.length}`;
     };
     const moved = names.filter((name) => read(before, name) !== read(after, name));
     if (moved.length === 0) return;
-    // The keys are read from the Keychain, not the in-memory copy: after a restart that copy is empty until first used.
-    const secrets = new Map(
-      await Promise.all(moved.map(async (name) => [name, envSecrets(await this.storedEnv(name))] as const)),
-    );
     this.store.write((_tx, emit) => {
       for (const name of moved) {
         const server = after.servers?.get(name);
@@ -1845,7 +1825,7 @@ export class McpServersService implements OnApplicationBootstrap, OnModuleDestro
               : server?.status === 'needs-auth'
                 ? HealthStatus.Auth
                 : HealthStatus.Fail,
-          detail: server?.error ? scrubValues(server.error, secrets.get(name) ?? []) : null,
+          detail: server?.error || null,
           latency_ms: null,
         });
       }
@@ -1950,7 +1930,6 @@ export class McpServersService implements OnApplicationBootstrap, OnModuleDestro
         states[0] ?? { status: HealthStatus.Fail, detail: 'no signed-in Claude account', tools: [] as string[] };
       const enabled = !disabled.has(name);
       const onDemand = unwrapped !== null && !bridged && entry.transport === McpTransport.Stdio;
-      const secrets = [...Object.values(entry.headers), ...envSecrets(unwrapped ? await this.storedEnv(name) : {})];
       const hasHeaders = Object.keys(entry.headers).length > 0;
       const signIn: McpSignIn | null = bridged
         ? {
@@ -1977,13 +1956,13 @@ export class McpServersService implements OnApplicationBootstrap, OnModuleDestro
         scope: projectItem ? McpScope.Project : entry.scope,
         repo_id: projectItem?.repoId ?? null,
         transport,
-        target: scrubValues(target, secrets),
+        target,
         config_file: projectItem
           ? projectItem.file
           : configFile((owner as NonNullable<typeof owner>).account.configDir),
         auth: hasHeaders ? McpAuth.Headers : transport === McpTransport.Stdio ? McpAuth.None : McpAuth.Oauth,
         status: enabled ? reading.status : HealthStatus.Off,
-        status_detail: enabled && reading.detail !== null ? scrubValues(reading.detail, secrets) : null,
+        status_detail: enabled ? reading.detail : null,
         tools: enabled && reading.status === HealthStatus.Ok ? reading.tools : [],
         tool_count: enabled && reading.status === HealthStatus.Ok ? reading.tools.length : 0,
         env_keys: envKeys,
@@ -2122,12 +2101,6 @@ const shownEnvKeys = (env: Record<string, string>): string[] =>
   Object.keys(env)
     .filter((key) => key !== SECRET_ENTRY)
     .sort();
-
-/** The env var values to scrub, and the parts of a credential value a server may echo by itself. A Secret reference is no secret. */
-function envSecrets(env: Record<string, string>): string[] {
-  const values = Object.values(env).filter((value) => !isSecretReference(value));
-  return [...values, ...values.flatMap(headerSecrets)];
-}
 
 /** An address without its closing slash, so `https://host/mcp` and `https://host/mcp/` read as one. */
 function trimSlash(address: string): string {

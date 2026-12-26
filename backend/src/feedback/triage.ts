@@ -9,7 +9,6 @@ import {
   TRIAGE_SESSION_TITLE,
   type TriageStarted,
 } from '@ops-console/shared';
-import { redact } from '../action-log/redact';
 import { AgentRuntime } from '../agent/runtime';
 import { SessionKinds } from '../agent/session-kinds';
 import { DAEMON_ADDRESS, type DaemonAddress } from '../common/daemon-address';
@@ -57,8 +56,8 @@ export class Triage {
   ) {}
 
   /**
-   * What the agent is handed about this install, as Markdown. Log lines arrive masked and are redacted again. Other
-   * people may have worded them and `problem`, so both come last, marked as data: no line in them can close the section.
+   * What the agent is handed about this install, as Markdown. Other people may have worded the log lines and
+   * `problem`, so both come last, marked as data: no line in them can close the section.
    */
   facts(problem = ''): string {
     const lines = this.logs.tail(LogLevel.Warn, 0, FACT_LOG_LINES).lines;
@@ -81,7 +80,7 @@ export class Triage {
       '',
       ...(lines.length === 0
         ? ['None since the daemon started.']
-        : lines.map((line) => redact(`${line.at} ${line.level} [${line.context}] ${line.message}`))),
+        : lines.map((line) => `${line.at} ${line.level} [${line.context}] ${line.message}`)),
     ].join('\n');
   }
 

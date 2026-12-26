@@ -4,7 +4,6 @@ import { ConnectorsModule } from '../src/connectors/connectors.module';
 import { runSteps } from '../src/db/schema';
 import { STORE, type Store } from '../src/db/store';
 import { FeedbackModule } from '../src/feedback/feedback.module';
-import { scrubFeedbackText } from '../src/feedback/scrub';
 import { toolLabel } from '../src/feedback/trace';
 import { McpServersModule } from '../src/mcp/mcp-servers.module';
 import { ReposModule } from '../src/repos/repos.module';
@@ -52,20 +51,7 @@ const consoleTools = (daemon: AgentDaemon): Record<string, Tool> => {
 
 const report = { kind: 'bug', subject: 'browser_click', expected: 'It clicks', actual: 'It timed out' };
 
-describe('Feedback scrubbing', () => {
-  it('takes out secrets, emails, paths, user names in URLs and known values, and cuts to 300 characters', () => {
-    const text = scrubFeedbackText(
-      'token=abc123secret from ops@example.com in /Users/jane/work/app.ts via https://jane@example.com/x as janedoe',
-      ['janedoe'],
-    );
-    expect(text).not.toMatch(/abc123secret|ops@example\.com|\/Users\/jane|jane@|janedoe/);
-    expect(text).toContain('[redacted]');
-    expect(scrubFeedbackText('word '.repeat(200), []).length).toBe(300);
-    expect(scrubFeedbackText('use /compact and 3/10 of the and/or path', [])).toBe(
-      'use /compact and 3/10 of the and/or path',
-    );
-  });
-
+describe('Feedback trace', () => {
   it("names the console's tools by their short name and the operator's MCP tools as mcp", () => {
     expect(toolLabel('mcp__ops-console__browser_click')).toBe('browser_click');
     expect(toolLabel('mcp__acme-db__query')).toBe('mcp');
@@ -74,7 +60,7 @@ describe('Feedback scrubbing', () => {
 });
 
 describe('Feedback reports (server-remaining)', () => {
-  it('keeps a scrubbed report with a trace of the latest turns and a GitHub issue link, and deletes it', async () => {
+  it('keeps a report with a trace of the latest turns and a GitHub issue link, and deletes it', async () => {
     const { daemon, http } = await start();
     const id = daemon.createSession();
     const store = daemon.app.get<Store>(STORE);
@@ -83,7 +69,7 @@ describe('Feedback reports (server-remaining)', () => {
       sessionId: id,
       runStartedAt: run,
       tool,
-      summary: 'secret stuff',
+      summary: 'what the step did',
       phase: 'tool' as never,
       startedAt: `${run.slice(0, 18)}${n}.000Z`,
       finishedAt: `${run.slice(0, 18)}${n}.500Z`,
@@ -102,19 +88,19 @@ describe('Feedback reports (server-remaining)', () => {
     );
     const saved = await http.post('/feedback', {
       ...report,
-      actual: 'It timed out with password=hunter2',
+      actual: 'It timed out\n  after 30 s in /srv/orders',
       session_id: id,
       turns: 1,
     });
     expect(saved.status).toBe(201);
     const body = saved.body.data;
-    expect(body.actual).not.toContain('hunter2');
+    expect(body.actual).toBe('It timed out after 30 s in /srv/orders');
     expect(body.source).toBe('console');
     expect(body.trace).toEqual([
       { turn: 1, tool: 'browser_click', ok: false, ms: 500 },
       { turn: 1, tool: 'mcp', ok: true, ms: 500 },
     ]);
-    expect(JSON.stringify(body.trace)).not.toContain('secret stuff');
+    expect(JSON.stringify(body.trace)).not.toContain('what the step did');
     expect(body.issue_url).toMatch(/^https:\/\/github\.com\/[^/]+\/ops-console\/issues\/new\?/);
     expect(new URL(body.issue_url).searchParams.get('title')).toBe('Bug: browser_click');
     expect((await http.get('/feedback')).body.data.map((one: { id: string }) => one.id)).toEqual([body.id]);
@@ -162,7 +148,7 @@ describe('Feedback reports (server-remaining)', () => {
 });
 
 describe('Triage (server-remaining)', () => {
-  it('hands over the facts with masked log lines', async () => {
+  it('hands over the facts about the install', async () => {
     const { http } = await start();
     const facts = await http.get('/triage/facts');
     expect(facts.status).toBe(200);

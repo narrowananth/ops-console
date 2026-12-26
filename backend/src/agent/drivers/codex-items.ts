@@ -98,7 +98,7 @@ const asRecord = (value: unknown): Record<string, unknown> =>
 /** The name the console's steps, classifier and Action Log give an MCP tool, as Claude Code names it. */
 export const mcpToolName = (server: string, tool: string) => `mcp__${server}__${tool}`;
 
-/** A command's step text: the command line, secrets hidden. */
+/** A command's step text: the command line. */
 export const commandText = (command: string) => stepText('Bash', { command });
 
 /** The step text of an MCP tool call. */

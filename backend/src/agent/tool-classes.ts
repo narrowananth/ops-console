@@ -1,7 +1,5 @@
 import { CONNECTOR_SERVERS, ConnectorId } from '@ops-console/shared';
 import { mcpTool } from '../action-log/classify';
-import { redact } from '../action-log/redact';
-import { maskSecrets } from '../secrets/secret-values';
 
 /**
  * The Connector servers whose calls carry page content: a page, a story, a document. The Action Log records each call
@@ -145,7 +143,7 @@ const SERVERS: Record<string, ClassedServer> = {
   [serverOf(ConnectorId.Cloudflare)]: {
     service: 'Cloudflare',
     alias: /^(claude_ai_cloudflare(_\w+)?|plugin_cloudflare_cloudflare)$/i,
-    // The code says what the call does; it is capped and redacted as any input is.
+    // The code says what the call does; it is capped as any input is.
     shown: (tool) => (tool === 'execute' ? ['code', 'account_id'] : null),
   },
   [serverOf(ConnectorId.Stripe)]: {
@@ -163,7 +161,7 @@ const SERVERS: Record<string, ClassedServer> = {
     shown: () => ['jobFullName', 'jobName', 'parentFullName', 'buildNumber', 'id', 'parameters', 'pattern', 'scmUrl'],
   },
   // AWS's hosted server, also when added by hand as `aws-mcp` or through a plugin. A script shows its first 120
-  // characters, capped and redacted as any input is; its other inputs never show, as they can hold secrets.
+  // characters, capped as any input is; its other inputs never show, as they can hold secrets.
   [serverOf(ConnectorId.Aws)]: {
     service: 'AWS',
     alias: /^(?:aws[_-]mcp|claude_ai_aws(?:_\w+)?|plugin_[\w-]*_aws(?:[_-]mcp)?)$/i,
@@ -226,11 +224,7 @@ const MAIN_INPUT =
   /^(?:.*_ids?|.*[a-z]Ids?|ids?|.*_name|run_type|title|name|text|content|new_str|comment|rich_text|query|sql|command|archived|archive)$/;
 const IS_ID = /(?:^|_)ids?$|[a-z]Ids?$/;
 
-/** Masked, then cut: a cut first could leave half a secret. */
-const cap = (text: string) => {
-  const safe = redact(maskSecrets(text));
-  return safe.length > CAP ? `${safe.slice(0, CAP)}…` : safe;
-};
+const cap = (text: string) => (text.length > CAP ? `${text.slice(0, CAP)}…` : text);
 
 /** The names of a list of `{ key, value }` pairs, such as environment variables; null for any other value. */
 function pairNames(value: unknown): string[] | null {
@@ -244,7 +238,7 @@ function pairNames(value: unknown): string[] | null {
   return names;
 }
 
-/** One input as the row shows it: an id with its name, anything else quoted; capped and redacted. */
+/** One input as the row shows it: an id with its name, anything else quoted; capped. */
 const piece = (key: string, value: string | number | boolean): string =>
   IS_ID.test(key) ? `${key} ${cap(String(value))}` : `"${cap(String(value))}"`;
 
@@ -263,7 +257,7 @@ function mainInputs(value: unknown, key: string, depth: number, out: string[]): 
   }
 }
 
-/** The tool and its main inputs for the Action Log: capped and redacted, never the whole call. */
+/** The tool and its main inputs for the Action Log: capped, never the whole call. */
 export function callSummary(server: string, tool: string, input: Record<string, unknown>): string {
   const classed = serverFor(server);
   if (classed?.pieces) return [tool, ...classed.pieces(input)].join(', ');

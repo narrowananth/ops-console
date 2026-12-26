@@ -2,10 +2,8 @@ import type { McpSdkServerConfigWithInstance } from '@anthropic-ai/claude-agent-
 import { Inject, Injectable } from '@nestjs/common';
 import { AccessMode, ActionKind, FeedbackMode, type LogSource, RunPurpose } from '@ops-console/shared';
 import { eq } from 'drizzle-orm';
-import { redact } from '../../action-log/redact';
 import { sessions } from '../../db/schema';
 import { STORE, type Store } from '../../db/store';
-import { maskSecrets } from '../../secrets/secret-values';
 import {
   ANSWER_SESSION_QUESTION_TOOL,
   CANCEL_SESSIONS_TOOL,
@@ -226,7 +224,7 @@ export class ConsoleTools {
         ? {
             kind: ActionKind.Message,
             target: `session ${parsed.data.session_id}`,
-            command: `send_to_session ${parsed.data.session_id}: ${redact(maskSecrets(parsed.data.text)).slice(0, 500)}`,
+            command: `send_to_session ${parsed.data.session_id}: ${parsed.data.text.slice(0, 500)}`,
           }
         : null;
     }
@@ -293,7 +291,7 @@ export class ConsoleTools {
       const { cli, args } = parsed.data;
       // The CLI runs in the output folder: make sure it is still there.
       this.outputs.ensure(run.sessionId);
-      const command = redact(`${cli} ${args.map((arg) => (/[\s"']/.test(arg) ? JSON.stringify(arg) : arg)).join(' ')}`);
+      const command = `${cli} ${args.map((arg) => (/[\s"']/.test(arg) ? JSON.stringify(arg) : arg)).join(' ')}`;
       return { kind: ActionKind.Shell, target: cli, command: `in the console: ${command}` };
     }
     if (toolName === START_PROCESS_TOOL) {
@@ -308,12 +306,12 @@ export class ConsoleTools {
         ? {
             kind: ActionKind.Query,
             target: 'session browser',
-            command: `browser_evaluate ${redact(maskSecrets(parsed.data.script)).slice(0, 500)}`,
+            command: `browser_evaluate ${parsed.data.script.slice(0, 500)}`,
           }
         : null;
     }
     if (toolName === NEW_RELIC_QUERY_TOOL) {
-      return { kind: ActionKind.Query, target: 'New Relic', command: `NRQL ${redact(String(toolInput.nrql ?? ''))}` };
+      return { kind: ActionKind.Query, target: 'New Relic', command: `NRQL ${String(toolInput.nrql ?? '')}` };
     }
     if (toolName === PROCESS_OUTPUT_TOOL || toolName === STOP_PROCESS_TOOL) {
       return { kind: ActionKind.Query, target: 'session process', command: stepText(toolName, toolInput) };

@@ -5,8 +5,7 @@ const ID = /^[\w-]+$/;
 
 /**
  * Each Session process's kept output as a file of its own in the data folder, `terminal-history/<process id>`, so a
- * terminal shows what it printed after the daemon restarts. The text is the replay buffer, its secret values already
- * masked.
+ * terminal shows what it printed after the daemon restarts. The text is the replay buffer.
  */
 export class TerminalHistory {
   private readonly folder: string;

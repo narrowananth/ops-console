@@ -22,12 +22,11 @@ Session changed from one Diff source, and lets the operator comment on picked li
    up to date". The menu lists all six, each disabled with its reason.
 3. Commit and the chains that start with it open the commit dialog: the uncommitted files, each ticked, and an optional
    message. Only ticked files are committed (`file_paths`). A blank message becomes `Update a.ts, b.ts and N more`.
-   A typed message stays in the dialog until its commit is made. A stored secret in it is masked in the commit and in
-   the name of a new branch.
+   A typed message stays in the dialog until its commit is made.
 4. Commit, push & PR with no `pull_request` text writes the title and description as Create PR's form does (Behavior
    12) and opens without stopping. Create PR from the menu opens the form.
 5. A commit runs the checkout's `pre-commit`, `prepare-commit-msg`, `commit-msg` and `post-commit` hooks from
-   `core.hooksPath` or `.git/hooks`, in the operator's login environment, with output streamed line by line, masked. A
+   `core.hooksPath` or `.git/hooks`, in the operator's login environment, with output streamed line by line. A
    hook that fails stops the action with `hook_failed` and nothing is committed.
 6. Before the commit, a checkout with a `package.json`, no `node_modules`, and a hook tool (husky, lint-staged,
    lefthook, simple-git-hooks, `@commitlint/cli`, yorkie or pre-commit in its dependencies, a `lint-staged` or
@@ -36,7 +35,7 @@ Session changed from one Diff source, and lets the operator comment on picked li
    minutes. A failed install stops the action with `hook_failed`.
 7. A push runs the Repo's `pre-push` hook only once the operator approved that hook's exact text: the SHA-256 over its
    files' paths and text, one approval per Repo. An unapproved or changed hook stops before anything runs with
-   `push_hooks_unapproved`; the panel shows the files (masked, with nothing out of sight, as on an Approval card) and
+   `push_hooks_unapproved`; the panel shows the files (with nothing out of sight, as on an Approval card) and
    Approve and push. Scripts and programs the hook starts are outside the approval: they run as they are at each push, a
    change in them asks nothing, and the panel says so. A push with its hook gets an hour, a commit 15 minutes.
 8. A push is never forced. A branch that moved on origin is rebased onto it and pushed again, up to 3 times; a rebase
@@ -141,7 +140,7 @@ A Git action runs the Repo's hooks and, when they need it, its package install, 
 A push hook runs only after the operator approved its exact text, which leaves out the scripts it starts. A diff the
 console reads runs no external diff or textconv program, so a file with a textconv shows as its raw lines, or as binary.
 A branch name that starts with a dash is refused, and a checkout takes its name as a branch or a commit, never as a
-file. Output is masked. The Diff panel's reads write nothing; opening a file runs the editor on a path inside the folder
+file. The Diff panel's reads write nothing; opening a file runs the editor on a path inside the folder
 only.
 
 ## Database

@@ -6,7 +6,6 @@ import { afterEach, describe, expect, it } from 'vitest';
 import { ClaudeTasks, withBackgroundOutput } from '../src/agent/claude-tasks';
 import { todosOfPlan } from '../src/agent/drivers/codex-items';
 import { toMessages } from '../src/agent/parts';
-import { forgetSecrets, rememberSecret } from '../src/secrets/secret-values';
 
 const entry = (type: 'user' | 'assistant', uuid: string, content: unknown) => ({
   type,
@@ -26,7 +25,6 @@ async function folder(): Promise<string> {
   return made;
 }
 afterEach(async () => {
-  forgetSecrets();
   await Promise.all(folders.splice(0).map((one) => rm(one, { recursive: true, force: true })));
 });
 
@@ -165,25 +163,6 @@ describe('ClaudeTasks while a run goes', () => {
     await tasks.ended(live, { task_id: 'b1', status: 'failed' });
     expect(live.parts[0]).toMatchObject({ output: 'PASS one\nFAIL two\n', status: 'failed' });
     expect(changes.length).toBeGreaterThan(2);
-    tasks.stop(live);
-  });
-
-  it('holds back the first half of a stored secret until the rest prints', async () => {
-    rememberSecret('dummy-stored-secret');
-    const file = path.join(await folder(), 'b1.output');
-    await writeFile(file, 'key: dummy-sto');
-    const live = run();
-    const tasks = new ClaudeTasks(() => {}, 5);
-    const output = () => (live.parts[0]?.kind === 'background' ? live.parts[0].output : '');
-    tasks.toolResult(live, 't1', backgroundResult('b1', file));
-    await until(() => output() !== '');
-    expect(output()).toBe('key: ');
-    await appendFile(file, 'red-secret\nnext: dummy-st');
-    await until(() => output().includes('next'));
-    expect(output()).toBe('key: [redacted]\nnext: ');
-    // The task ends on words that only began like the secret.
-    await tasks.ended(live, { task_id: 'b1', status: 'completed' });
-    expect(output()).toBe('key: [redacted]\nnext: dummy-st');
     tasks.stop(live);
   });
 

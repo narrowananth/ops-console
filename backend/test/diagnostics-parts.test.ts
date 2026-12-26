@@ -2,7 +2,7 @@ import { mkdir, readFile, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { OtlpSignal, ProcessKind } from '@ops-console/shared';
 import { describe, expect, it } from 'vitest';
-import { otlpEnvironment, parseHeaders, redactUrl, resolveEndpoint } from '../src/diagnostics/otlp-config';
+import { otlpEnvironment, parseHeaders, resolveEndpoint } from '../src/diagnostics/otlp-config';
 import {
   type ProcessReading,
   parseCimResources,
@@ -470,10 +470,7 @@ describe('OTLP environment', () => {
     ).toBeNull();
   });
 
-  it('redacts credentials and query values', () => {
-    expect(redactUrl('https://u:p@collector.example.com/v1/logs?key=abc&x=1')).toBe(
-      'https://REDACTED:REDACTED@collector.example.com/v1/logs?key=REDACTED&x=REDACTED',
-    );
+  it('skips a header with no name or no value', () => {
     expect(parseHeaders('no-equals,=x,k=v')).toEqual({ k: 'v' });
   });
 });

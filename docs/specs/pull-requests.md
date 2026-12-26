@@ -61,8 +61,7 @@ and Viewed ticks on hosts that keep none.
 14. Posting a comment, a reply, a resolve or a delete goes to the host and, on success, into the kept list and detail.
     An inline comment attaches to the current head commit. Resolve takes a thread's first comment (a reply is
     `invalid_state`). Delete and Edit take only an `is_mine` comment (the operator's or the agent's), else `invalid_state`
-    before the host is asked; an unknown id is `not_found`. A stored secret in what the operator writes goes to the host
-    masked: in a comment, a reply, a review with its line comments, and an edit of a comment, title or description.
+    before the host is asked; an unknown id is `not_found`. What the operator writes goes to the host as typed.
 15. A review (`POST .../reviews`) needs a body unless it approves or carries pending comments. Approve and request changes
     on the operator's own pull request are `invalid_state`. With `expected_head_sha` a moved head is `head_moved`.
     Pending line comments go with the review in one batch on a host with batch review, else one by one before it.
@@ -96,7 +95,7 @@ and Viewed ticks on hosts that keep none.
     ("Reading the commits…") until filled from the branch's commits beyond the base: the first commit's subject, and its
     body for one commit or one `- subject` line per commit for several. No agent runs.
 22. Confirming pushes the branch (with the approved `pre-push` hook, as a Git action) and checks the base on origin side
-    by side, then opens the pull request through the adapter. Title and description are masked. A pull request already
+    by side, then opens the pull request through the adapter. A pull request already
     open for the branch is returned (200) and not opened twice; two confirms at once share one opening. The new one is
     placed in the kept list at once.
 23. A chat run in a `repo` Session's own worktree on a supported host has `open_pull_request` (`title`, `description`,

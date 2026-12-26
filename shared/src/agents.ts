@@ -455,7 +455,7 @@ export const toolCallSchema = z.object({
   id: z.string(),
   name: z.string(),
   kind: z.enum(ToolCallKind),
-  /** The command line, secrets hidden (`command`). */
+  /** The command line (`command`). */
   command: z.string().optional(),
   /** The file or folder it read or searched. */
   path: z.string().optional(),
@@ -1013,7 +1013,7 @@ export type RunResume = z.infer<typeof runResumeSchema>;
 /** Why a run ended badly, as its Run outcome keeps it: the exact error with its Failure class. */
 const runReasonSchema = z.object({
   failure_class: z.enum(FailureClass),
-  /** The exact error, redacted, at most 500 characters; null when neither the SDK nor a step gave one. */
+  /** The exact error, at most 500 characters; null when neither the SDK nor a step gave one. */
   message: z.string().nullable(),
   code: z.string().nullable(),
   /** Whether a Retry may work with nothing changed; null when the console cannot tell. */
@@ -2228,7 +2228,7 @@ export const runFailureSchema = z.object({
   /** How the run ended; null for a subagent. */
   outcome: z.enum(RunOutcome).nullable(),
   failure_class: z.enum(FailureClass),
-  /** The exact error, redacted, at most 500 characters; null when neither the SDK nor a step gave one. */
+  /** The exact error, at most 500 characters; null when neither the SDK nor a step gave one. */
   message: z.string().nullable(),
   /** The SDK's error code or result subtype, or the console's own error code. */
   code: z.string().nullable(),

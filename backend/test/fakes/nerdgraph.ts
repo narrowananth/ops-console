@@ -2,15 +2,7 @@ import { createServer, type IncomingMessage, type Server, type ServerResponse } 
 import type { AddressInfo } from 'node:net';
 import { type Event, NrqlError, runNrql } from './new-relic-logs';
 
-type Behavior =
-  | 'throttle'
-  | 'unauthorized'
-  | 'forbidden'
-  | 'graphqlError'
-  | 'leakyError'
-  | 'unreadable'
-  | 'hang'
-  | null;
+type Behavior = 'throttle' | 'unauthorized' | 'forbidden' | 'graphqlError' | 'unreadable' | 'hang' | null;
 
 /** One request the fake received: the `API-Key` header and the GraphQL document with its variables. */
 export type NerdGraphCall = {
@@ -120,8 +112,6 @@ export class FakeNerdGraph {
     if (typeof key !== 'string' || !this.keys.has(key)) return send(401, { error: 'Invalid API key' });
     if (this.behavior === 'unreadable') return send(200, 'this is not what the API answers');
     if (this.behavior === 'graphqlError') return send(200, { errors: [{ message: 'Something went wrong' }] });
-    // An API that echoes the credential it was given, which the console must not repeat.
-    if (this.behavior === 'leakyError') return send(200, { errors: [{ message: `Bad request from ${key}` }] });
     if (/\bnrql\b/.test(body.query ?? '')) {
       const account = Number(body.variables?.id);
       if (this.only !== null && account !== this.only) {

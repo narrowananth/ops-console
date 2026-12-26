@@ -16,7 +16,6 @@ import {
 } from '@ops-console/shared';
 import { and, eq, isNull } from 'drizzle-orm';
 import { z } from 'zod';
-import { redact } from '../action-log/redact';
 import { failedBecause, type RunSummary } from '../agent/runs';
 import { AgentRuntime } from '../agent/runtime';
 import { parseAgentJson } from '../common/agent-json';
@@ -26,7 +25,6 @@ import { alerts, fixes, reports, repos, reviews, routes, services, sessions } fr
 import { type Emit, STORE, type Store, type Tx } from '../db/store';
 import { type CodeBase, cloneUrl, codeBaseStep, GIT, Git, GitFailed, parseRemote } from '../repos/git';
 import { everyMinutes, Scheduler } from '../scheduler/scheduler';
-import { maskedStart } from '../secrets/secret-values';
 import { followSkill, triggerLines } from '../triggers/trigger-lines';
 import { type CopiedSkill, parseCopiedSkill, skillCopies, TriggersService } from '../triggers/triggers.service';
 import { AnonymousSessionsService } from '../workspace/anonymous-sessions.service';
@@ -460,7 +458,7 @@ ${context.recheckLine}\n${rule}`;
       const base = await this.base(context, place.dir, place.fallback);
       if ((await this.git.commitsAhead(place.dir, base.branch, branch)) === 0) {
         const said = summary.text.trim();
-        throw new StageFailed(written === null && said ? redact(said) : `the agent made no commit on ${branch}`);
+        throw new StageFailed(written === null && said ? said : `the agent made no commit on ${branch}`);
       }
       if (!written) throw new StageFailed('the agent did not answer as asked');
       const opened = await this.publish(context, place, base, branch, context.alert.title, written.description);
@@ -564,7 +562,7 @@ Links:
         .update(fixes)
         .set({
           status: FixStatus.Failed,
-          errorMessage: maskedStart(message, 500),
+          errorMessage: message.slice(0, 500),
           finishedAt: new Date().toISOString(),
         })
         .where(eq(fixes.id, fixId))

@@ -27,7 +27,6 @@ import {
   WINDOW_HOURS,
 } from '@ops-console/shared';
 import { and, desc, eq, inArray, isNull, lt, max } from 'drizzle-orm';
-import { redact } from '../action-log/redact';
 import { ApiError, validationFailed } from '../common/errors';
 import { StartupRecovery } from '../common/recovery';
 import { ConnectorsService } from '../connectors/connectors.service';
@@ -107,28 +106,6 @@ export function latestSlot(time: string, stepHours: number, at: Date): Date {
 function globMatch(pattern: string, path: string): boolean {
   const escaped = pattern.replace(/[.+?^${}()|[\]\\]/g, '\\$&').replaceAll('*', '.*');
   return new RegExp(`^${escaped}$`).test(path);
-}
-
-const SECRET_KEY = /pass(?:word|wd)?|secret|token|api[_-]?key|authorization|credential|cookie|session/i;
-/** The last part of a dotted key counts: OpenTelemetry names it `http.request.body`. */
-const BODY_KEY = /(?:^|\.)(?:body|request_body|response_body|payload|data)$/i;
-
-function redactValue(value: unknown, key = ''): unknown {
-  if (SECRET_KEY.test(key) || BODY_KEY.test(key)) return '[redacted]';
-  if (typeof value === 'string') return redact(value);
-  if (Array.isArray(value)) return value.map((item) => redactValue(item, key));
-  if (value !== null && typeof value === 'object') {
-    return Object.fromEntries(Object.entries(value).map(([k, v]) => [k, redactValue(v, k)]));
-  }
-  return value;
-}
-
-function redactSample(sample: Sample): Sample {
-  return {
-    ...sample,
-    message: redact(sample.message),
-    attributes: redactValue(sample.attributes) as Record<string, unknown>,
-  };
 }
 
 /** Existing Samples and new ones, newest first, one per id, at most 25. */
@@ -697,7 +674,7 @@ export class ScansService {
     read: LogGroup,
     now: string,
   ): string {
-    const fresh = read.samples.map(redactSample);
+    const fresh = read.samples;
     const print = fingerprint(
       service.id,
       route.method,

@@ -1,5 +1,5 @@
 import { type DynamicModule, Module } from '@nestjs/common';
-import { APP_FILTER, APP_INTERCEPTOR } from '@nestjs/core';
+import { APP_FILTER } from '@nestjs/core';
 import { ActionLogService } from './action-log/action-log.service';
 import { AuthModule } from './auth/auth.module';
 import { ClaudeCliModule } from './claude-cli/claude-cli.module';
@@ -22,7 +22,6 @@ import type { KeychainWaitTracker } from './keychain/keychain-wait';
 import { ManagedPolicy } from './policy/managed-policy';
 import { PolicyController } from './policy/policy.controller';
 import { SchedulerModule } from './scheduler/scheduler.module';
-import { MaskSecretsInterceptor } from './secrets/mask-secrets.interceptor';
 import { SettingsModule } from './settings/settings.module';
 
 export type AppParts = {
@@ -73,7 +72,6 @@ export class AppModule {
         ActionLogService,
         { provide: StartupQueue, useValue: parts.startup },
         { provide: APP_FILTER, useClass: ErrorFilter },
-        { provide: APP_INTERCEPTOR, useClass: MaskSecretsInterceptor },
       ],
       exports: [
         ManagedPolicy,

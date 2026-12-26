@@ -2,7 +2,6 @@ import { ErrorCode, isSecretReference } from '@ops-console/shared';
 import { ApiError } from '../common/errors';
 import type { Keychain } from '../keychain/keychain';
 import { OnePassword } from './onepassword';
-import { rememberSecret } from './secret-values';
 
 /** A Secret provider: reads the secrets its references name, in order. */
 export interface SecretSource {
@@ -52,8 +51,8 @@ function substitute(value: string, secrets: ReadonlyMap<string, string>): string
 }
 
 /**
- * Reads the secrets Secret references name, through the provider each one's prefix picks. A read secret is masked from
- * then on (ADR 0004) and kept in memory for five minutes; nothing writes it to disk.
+ * Reads the secrets Secret references name, through the provider each one's prefix picks. A read secret is kept in
+ * memory for five minutes; nothing writes it to disk.
  */
 export class SecretResolver {
   private readonly kept = new Map<string, { value: string; until: number }>();
@@ -90,7 +89,6 @@ export class SecretResolver {
       }
       mine.forEach((reference, at) => {
         const value = values[at] ?? '';
-        rememberSecret(value);
         this.kept.set(reference, { value, until: now + KEEP_MS });
         secrets.set(reference, value);
       });
@@ -129,14 +127,6 @@ export class ResolvingKeychain implements Keychain {
 
   delete(key: string): Promise<void> {
     return this.inner.delete(key);
-  }
-
-  manifest(): string[] | null {
-    return this.inner.manifest?.() ?? null;
-  }
-
-  watchValues(listener: (key: string, value: string) => void): void {
-    this.inner.watchValues?.(listener);
   }
 }
 

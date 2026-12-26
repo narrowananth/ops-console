@@ -417,6 +417,21 @@ describe('a secret never reaches the agent', () => {
     expect(ctx.keychain.values.get(`connection:${saved.id}`)).toBe('op://Dev/db/password');
   });
 
+  it('answers a check whose error repeats a typed secret with its placeholder', async () => {
+    const ctx = await start();
+    const id = await ctx.session();
+    await ctx.http.post(`/sessions/${id}/pasted-secrets`, { value: 'pasted/pw@789' });
+    const detail = 'no login with pasted/pw@789 at postgres://ops:pasted%2Fpw%40789@db';
+    ctx.tester.next = { status: HealthStatus.Auth, latency_ms: null, detail };
+    for (const [tool, input] of [
+      ['test_connection', PG],
+      ['save_connection', SAVE],
+    ] as const) {
+      const answer = await (await ctx.call(id, tool, { ...input, secret: '{{secret:1}}' })).run();
+      expect(answer.content[0]?.text, tool).toContain('no login with {{secret:1}} at postgres://ops:{{secret:1}}@db');
+    }
+  });
+
   it('masks the secrets of a file and a page it reads, and a test still gets the real one', async () => {
     const dir = await mkdtemp(path.join(tmpdir(), 'local-source-'));
     const file = path.join(dir, 'connections.json');

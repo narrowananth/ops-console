@@ -14,9 +14,7 @@ import { ApiError } from '../common/errors';
 import { afterCursor, toPage } from '../common/pagination';
 import { actionLog, approvals, nowIso } from '../db/schema';
 import { STORE, type Store } from '../db/store';
-import { maskSecrets } from '../secrets/secret-values';
 import { ActionLogService } from './action-log.service';
-import { redact } from './redact';
 
 const SEQ = sql<number>`"approvals"."rowid"`;
 
@@ -38,49 +36,26 @@ export type ApprovalRequest = {
   subagentId?: string | null;
 };
 
-const HIDDEN_TEXT_WARNING =
-  'Part of this is hidden as a secret, and it runs as written. Deny it unless you know what the hidden part is.';
-
 const linesOf = (text: string) => (text === '' ? [] : text.split('\n'));
 
-/**
- * An edit as `-` and `+` lines, masked, without the lines both texts start and end with, whose number it gives. The
- * texts are compared as they are: a changed line that reads the same once masked is shown. Every line is shown when a
- * mask took a line break with it, since the masked lines are then no longer the ones compared.
- */
-function changedLines(before: string, after: string, mask: (text: string) => string): string[] {
+/** An edit as `-` and `+` lines, without the lines both texts start and end with, whose number it gives. */
+function changedLines(before: string, after: string): string[] {
   const [old, now] = [linesOf(before), linesOf(after)];
-  const [shownOld, shownNow] = [linesOf(mask(before)), linesOf(mask(after))];
+  const shorter = Math.min(old.length, now.length);
   let head = 0;
+  while (head < shorter && old[head] === now[head]) head++;
   let tail = 0;
-  if (shownOld.length === old.length && shownNow.length === now.length) {
-    const shorter = Math.min(old.length, now.length);
-    while (head < shorter && old[head] === now[head]) head++;
-    while (tail < shorter - head && old.at(-1 - tail) === now.at(-1 - tail)) tail++;
-  }
+  while (tail < shorter - head && old.at(-1 - tail) === now.at(-1 - tail)) tail++;
   return [
-    ...shownOld.slice(head, shownOld.length - tail).map((line) => `- ${line}`),
-    ...shownNow.slice(head, shownNow.length - tail).map((line) => `+ ${line}`),
+    ...old.slice(head, old.length - tail).map((line) => `- ${line}`),
+    ...now.slice(head, now.length - tail).map((line) => `+ ${line}`),
     ...(head + tail === 0 ? [] : [`Lines that stay the same and are not shown: ${head + tail}`]),
   ];
 }
 
-/**
- * The summary and the changes with their secrets masked, before any line is left out. A mask can hide a script inside a
- * secret-looking value: say so.
- */
+/** The summary, then each changed file with its changed lines. */
 function shownSummary(summary: string, changes: FileChange[]): string {
-  let hidden = false;
-  const mask = (text: string) => {
-    const shown = redact(maskSecrets(text));
-    hidden ||= shown !== text;
-    return shown;
-  };
-  const lines = [
-    mask(summary),
-    ...changes.flatMap((one) => [mask(one.path), ...changedLines(one.before ?? '', one.after, mask)]),
-  ];
-  return [...lines, ...(hidden ? [HIDDEN_TEXT_WARNING] : [])].join('\n');
+  return [summary, ...changes.flatMap((one) => [one.path, ...changedLines(one.before ?? '', one.after)])].join('\n');
 }
 
 @Injectable()

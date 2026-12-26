@@ -24,7 +24,6 @@ import { feedbackReports } from '../db/schema';
 import { STORE, type Store } from '../db/store';
 import { SettingsRegistry } from '../settings/settings.registry';
 import { SettingsService } from '../settings/settings.service';
-import { scrubFeedbackText } from './scrub';
 import { feedbackTrace } from './trace';
 
 export const FEEDBACK_SETTING = 'feedback';
@@ -35,12 +34,14 @@ const KEPT_REPORTS = 200;
 type Row = typeof feedbackReports.$inferSelect;
 const traceSchema = z.array(feedbackTraceEntrySchema);
 
+const onOneLine = (text: string) => text.replace(/\s+/g, ' ').trim();
+
 /** Who files a report and about what: the Session it is about, and how many of its latest turns the trace covers. */
 export type FeedbackFrom = { source: FeedbackSource; sessionId: string | null; turns: number };
 
 /**
- * Feedback reports: kept on this machine, never sent (PRIVACY.md). Each is scrubbed before it is stored, carries a
- * content-free trace of its Session's latest turns, and opens as a pre-filled GitHub issue the operator may file.
+ * Feedback reports: kept on this machine, never sent (PRIVACY.md). Each carries a content-free trace of its Session's
+ * latest turns and opens as a pre-filled GitHub issue the operator may file.
  */
 @Injectable()
 export class FeedbackReports {
@@ -118,10 +119,10 @@ export class FeedbackReports {
       source: from.source,
       sessionId: from.sessionId,
       kind: input.kind,
-      subject: scrubFeedbackText(input.subject).slice(0, 100),
-      expected: scrubFeedbackText(input.expected),
-      actual: scrubFeedbackText(input.actual),
-      workaround: scrubFeedbackText(input.workaround ?? ''),
+      subject: onOneLine(input.subject),
+      expected: onOneLine(input.expected),
+      actual: onOneLine(input.actual),
+      workaround: onOneLine(input.workaround ?? ''),
       version: this.session.version,
       platform: `${process.platform} ${os.release()} ${process.arch}`,
       trace: JSON.stringify(trace),

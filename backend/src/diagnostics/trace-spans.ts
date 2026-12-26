@@ -8,7 +8,6 @@ import {
   type TraceSummary,
 } from '@ops-console/shared';
 import type { z } from 'zod';
-import { maskSecrets } from '../secrets/secret-values';
 
 /** Spans kept for the Diagnostics tab. */
 export const KEPT_SPANS = 5000;
@@ -23,7 +22,7 @@ const FAILURE_LIMIT = 50;
 
 export { SpanKind };
 
-/** One timed piece of the daemon's work. `failure` is the cause when it failed, masked. */
+/** One timed piece of the daemon's work. `failure` is the cause when it failed. */
 export type Span = {
   name: string;
   kind: SpanKind;
@@ -49,7 +48,6 @@ export class TraceSpans {
       ...input,
       traceId: randomBytes(16).toString('hex'),
       spanId: randomBytes(8).toString('hex'),
-      failure: input.failure === null ? null : maskSecrets(input.failure),
     };
     this.spans.push(span);
     if (this.spans.length > KEPT_SPANS * 1.25) this.spans.splice(0, this.spans.length - KEPT_SPANS);

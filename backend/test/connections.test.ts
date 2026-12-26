@@ -1,6 +1,6 @@
 import { readFile, rm, writeFile } from 'node:fs/promises';
 import path from 'node:path';
-import { AccessLevel, connectionListSchema, FirebaseService, type WsEvent } from '@ops-console/shared';
+import { AccessLevel, FirebaseService, type WsEvent } from '@ops-console/shared';
 import { afterEach, describe, expect, it } from 'vitest';
 import { ConnectionsModule } from '../src/connections/connections.module';
 import { ConnectionsService } from '../src/connections/connections.service';
@@ -13,7 +13,6 @@ import { McpServersService } from '../src/mcp/mcp-servers.service';
 import { NpmPackages } from '../src/mcp/npm-packages';
 import { onDemandPlaces } from '../src/mcp/on-demand';
 import { ResolvingKeychain, resolvingKeychain, SecretResolver } from '../src/secrets/secret-references';
-import { forgetSecrets, rememberSecret } from '../src/secrets/secret-values';
 import { type AgentDaemon, api, listen, signIn, startAgentDaemon, until } from './agent-fixtures';
 import { FakeConnectionTester } from './fakes/connection-tester';
 import { FakeKeychain } from './fakes/keychain';
@@ -545,7 +544,6 @@ describe('Secret references', () => {
   const OP = fakeProgram(path.resolve(import.meta.dirname, 'fakes/op.mjs'));
   const REFERENCE = 'op://Dev/db/password';
   const SECRET = 's3cr3t-pass-1';
-  afterEach(() => forgetSecrets());
 
   it('stay in the Keychain through a rename, an edit and a restart, and the server signs in with the secret', async () => {
     const stored = new FakeKeychain();
@@ -679,23 +677,6 @@ describe('MCP servers list', () => {
 });
 
 describe('secrets', () => {
-  it('lists a Postgres Connection whose password is the word postgres, as the page reads it, with the password masked', async () => {
-    const ctx = await start();
-    const created = await api(ctx.daemon).post('/connections', {
-      ...PG,
-      config: { ...PG.config, user: 'postgres' },
-      secret: 'postgres',
-    });
-    expect(created.status).toBe(201);
-    rememberSecret('postgres');
-    try {
-      const [listed] = connectionListSchema.parse((await api(ctx.daemon).get('/connections')).body).data;
-      expect(listed).toMatchObject({ type: 'postgres', config: { user: '[redacted]' } });
-    } finally {
-      forgetSecrets();
-    }
-  });
-
   it('shows no secret in a response, an event, the log or the registered config', async () => {
     const ctx = await start();
     const { events, close } = await listen(ctx.daemon);

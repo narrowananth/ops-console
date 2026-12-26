@@ -7,7 +7,6 @@ import { McpError } from '@modelcontextprotocol/sdk/types.js';
 import { ErrorCode } from '@ops-console/shared';
 import type { z } from 'zod';
 import { ApiError } from '../common/errors';
-import { maskedStart } from '../secrets/secret-values';
 
 /** The hosted server refused the sign-in: a 401, or a token it will not refresh. */
 export class HostedAuthError extends Error {}
@@ -176,7 +175,7 @@ export function readFailure(error: unknown, source: string): ApiError {
     return new ApiError(
       502,
       ErrorCode.UpstreamFailed,
-      `${source} answered with an error: ${maskedStart(error.message, 300)}`,
+      `${source} answered with an error: ${error.message.slice(0, 300)}`,
     );
   }
   if (error instanceof HostedUnreadable)

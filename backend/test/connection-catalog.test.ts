@@ -19,7 +19,6 @@ import { joinCommand, splitCommand } from '../src/mcp/command-line';
 import { materialize, parseEnv } from '../src/mcp/launcher';
 import { McpServersModule } from '../src/mcp/mcp-servers.module';
 import { resolvingKeychain } from '../src/secrets/secret-references';
-import { forgetSecrets } from '../src/secrets/secret-values';
 import { type AgentDaemon, api, listen, startAgentDaemon, until } from './agent-fixtures';
 import { FakeConnectionTester } from './fakes/connection-tester';
 import { FakeKeychain } from './fakes/keychain';
@@ -368,8 +367,6 @@ const KEY = JSON.stringify({ project_id: 'demo', client_email: 'reader@demo.iam.
 const TOOLBOX = 'npx -y @toolbox-sdk/server@latest --stdio --disable-version-check';
 
 describe('a secret kept in 1Password', () => {
-  afterEach(() => forgetSecrets());
-
   /** What the server of `type` is started with, its files included, from a launch whose env the Keychain holds. */
   async function startedWith(type: ConnectionType, secret: string) {
     const config = type === 'kafka' ? { ...SAMPLES.kafka, sasl_user: 'svc' } : SAMPLES[type];

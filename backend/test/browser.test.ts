@@ -48,7 +48,7 @@ const PAGE = `<!doctype html><html><head><title>Dev app</title>
 const APP_JS = `
 document.getElementById('js').textContent = 'ran';
 document.getElementById('btn').addEventListener('click', () => { document.getElementById('out').textContent = 'clicked'; });
-console.log('hello token=abc123secretvalue');
+console.log('hello');
 fetch('http://example.invalid/data').then(() => {}, () => { document.getElementById('fetch').textContent = 'handled'; });`;
 
 /** Two columns that sit at percentages of the window, so a window of another width puts them elsewhere. */
@@ -1592,7 +1592,7 @@ describe.skipIf(!chromePath)('Session browser in a real Chrome', () => {
       expect(bad.status).toBe(400);
     });
 
-    it('take a screenshot, cap a script result and keep redacted console and network logs', async () => {
+    it('take a screenshot, cap a script result and keep console and network logs', async () => {
       const { tab_id: tabId } = await h.tools.open(session, `${dev.url}/`);
       const shot = await h.tools.screenshot(session, tabId);
       expect(shot.mimeType).toBe('image/jpeg');
@@ -1607,7 +1607,7 @@ describe.skipIf(!chromePath)('Session browser in a real Chrome', () => {
         (entries) => entries.length > 0,
         'the console entry',
       );
-      expect(logs).toContainEqual({ type: 'log', text: 'hello token=[redacted]' });
+      expect(logs).toContainEqual({ type: 'log', text: 'hello' });
       const network = await until(
         () => h.tools.networkEntries(session, 50, tabId),
         (entries) => entries.some((e) => e.url.includes('example.invalid')),

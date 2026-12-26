@@ -6,7 +6,6 @@ import { type Options, query, type SDKUserMessage } from '@anthropic-ai/claude-a
 import { claudeEnv } from '../claude-cli/claude-cli';
 import { gitPool } from '../common/spawn-pool';
 import { NO_PROGRAMS } from '../repos/git';
-import { maskSecrets } from '../secrets/secret-values';
 import { START_NOW_ENV } from './on-demand';
 
 const exec = promisify(execFile);
@@ -179,7 +178,7 @@ export class SdkProbe implements Probe {
           return servers.map((server) => ({
             name: server.name,
             status: server.status,
-            error: server.error ? maskSecrets(server.error).split('\n', 1).join('').slice(0, 200) : null,
+            error: server.error ? server.error.split('\n', 1).join('').slice(0, 200) : null,
             tools: (server.tools ?? []).map((tool) => tool.name),
           }));
         }

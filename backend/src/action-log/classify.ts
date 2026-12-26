@@ -41,7 +41,7 @@ function field(input: Record<string, unknown>, ...keys: string[]): string | null
 }
 
 /**
- * The Action Log row for a tool call, before redaction: every shell command, every MCP tool call and every Skill load.
+ * The Action Log row for a tool call: every shell command, every MCP tool call and every Skill load.
  * Other tools (reads, edits inside the working directory, web fetches) return `null` and are not logged. `known` says
  * whether a name is an MCP server's (`mcpTool`).
  */

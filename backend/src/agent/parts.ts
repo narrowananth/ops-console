@@ -12,8 +12,6 @@ import {
 } from '@ops-console/shared';
 import { z } from 'zod';
 import { mcpTool, shellCommand } from '../action-log/classify';
-import { redact } from '../action-log/redact';
-import { maskSecrets } from '../secrets/secret-values';
 import { backgroundStartOf, taskNotificationOf } from './claude-tasks';
 import { CONSOLE_TOOLS_SERVER } from './console-tools-bridge';
 import { isGoalAcknowledgement } from './goals';
@@ -89,8 +87,7 @@ const compareBlockSchema = z.object({
 function cell(value: unknown): Cell {
   if (value === null || value === undefined) return null;
   if (typeof value === 'number' || typeof value === 'boolean') return value;
-  // Masked before the cut: a mask misses a secret that was cut short.
-  return maskSecrets(typeof value === 'string' ? value : JSON.stringify(value)).slice(0, MAX_CELL);
+  return (typeof value === 'string' ? value : JSON.stringify(value)).slice(0, MAX_CELL);
 }
 
 function nonEmpty(value: unknown): string | null {
@@ -162,7 +159,7 @@ export type ServerLabel = (server: string) => string | null;
 
 export function stepText(name: string, input: Record<string, unknown>, label?: ServerLabel | null): string {
   const command = shellCommand(name, input);
-  if (command !== null) return `$ ${redact(command)}`;
+  if (command !== null) return `$ ${command}`;
   if (name === 'Skill' && typeof input.skill === 'string') return `Skill ${skillNameOf(input.skill)}`;
   const mcp = mcpTool(name, (server) => (label?.(server) ?? null) !== null);
   if (mcp) return `${label?.(mcp.server) ?? mcp.server}: ${mcp.tool}`;
@@ -195,7 +192,7 @@ export function toolCallOf(name: string, input: Record<string, unknown>, id: str
     return {
       ...base,
       kind: ToolCallKind.Command,
-      command: redact(command),
+      command,
       description: word(input.description),
     };
   }
@@ -260,12 +257,8 @@ export function resultText(content: unknown): string {
   return resultOf(content).text;
 }
 
-/**
- * `text` cut to `TOOL_OUTPUT_LIMIT`: a command keeps its end, where the result and the error are. Secrets are masked
- * before the cut, as a mask misses one that was cut short.
- */
-export function keptOutput(kind: ToolCallKind, text: string): { output: string; truncated?: true } {
-  const output = maskSecrets(text);
+/** `output` cut to `TOOL_OUTPUT_LIMIT`: a command keeps its end, where the result and the error are. */
+export function keptOutput(kind: ToolCallKind, output: string): { output: string; truncated?: true } {
   if (output.length <= TOOL_OUTPUT_LIMIT) return { output };
   return kind === ToolCallKind.Command
     ? { output: output.slice(output.length - TOOL_OUTPUT_LIMIT), truncated: true }
@@ -426,7 +419,7 @@ function notificationStep(text: string): string | null {
   if (!NOTIFICATION.test(text)) return null;
   const summary = /<summary>([\s\S]*?)<\/summary>/.exec(text)?.[1] ?? '';
   const plain = summary.replace(/&(?:amp|lt|gt|quot|#39);/g, (entity) => ENTITIES[entity] ?? entity).trim();
-  const line = maskSecrets(plain.replace(/\s+/g, ' '));
+  const line = plain.replace(/\s+/g, ' ');
   if (!line) return 'Background task finished';
   return line.length > STEP_LIMIT ? `${line.slice(0, STEP_LIMIT - 1)}…` : line;
 }

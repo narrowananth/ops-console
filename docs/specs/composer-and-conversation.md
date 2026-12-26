@@ -373,7 +373,7 @@ operator rewind any prompt, with the files, from Turn checkpoints.
     else a quarter of the window, at least 16,000, at most half). Tokens are UTF-8 bytes / 4; a model's window is the
     last one a run reported, else 128,000. A move that keeps the Harness hands nothing over.
 97. `read_session` reads this Session's conversation, or another's by `session_id`, every store in time order as the page
-    shows it, masked: `item_id`, `after`, `limit` (1 to 100, 20), `max_chars` (up to 20,000, 4,000), `text_offset`. An
+    shows it: `item_id`, `after`, `limit` (1 to 100, 20), `max_chars` (up to 20,000, 4,000), `text_offset`. An
     unknown Session answers "Could not read that Session: …" as a tool error.
 
 ## Settled
@@ -419,7 +419,7 @@ connects to the address it checked, and it does not use the system's own proxy. 
 there reaches a local or private address, also when a redirect leads to it, the name changes its address or it is an
 IPv4 address written as IPv6. The page cannot leave for another one. An MCP app's request to call a tool or send a
 message waits in a dialog for the operator, and the dialog says when the console would read the message as a command or
-as an Alert's confirmation. The tool call has an Action Log row (`agent-runs.md` 25). `read_session` passes Masking.
+as an Alert's confirmation. The tool call has an Action Log row (`agent-runs.md` 25).
 
 ## Database
 

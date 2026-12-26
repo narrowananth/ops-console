@@ -1,6 +1,4 @@
 import { ErrorCode, FailureClass, RunOutcome } from '@ops-console/shared';
-import { redact } from '../action-log/redact';
-import { maskSecrets } from '../secrets/secret-values';
 import { contentSchema } from './parts';
 
 /** The exact error a run ended on: the SDK's words or what was thrown, and the code that came with it. */
@@ -80,8 +78,8 @@ export function saidIn(content: unknown): string {
   return parsed.data.flatMap((block) => ('text' in block && block.type === 'text' ? [block.text] : [])).join('\n');
 }
 
-/** Masked, then cut, as a step's error is kept: a cut first could leave half a secret. */
-export const keptError = (text: string): string => redact(maskSecrets(text)).slice(0, 500);
+/** Cut, as a step's error is kept. */
+export const keptError = (text: string): string => text.slice(0, 500);
 
 /**
  * Why a run that ended with `outcome` failed; null for a run that did not fail. The outcome decides first, then the

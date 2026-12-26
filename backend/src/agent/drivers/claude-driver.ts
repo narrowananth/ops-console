@@ -48,7 +48,6 @@ import { CliProxyService, viaCliProxy } from '../../accounts/cliproxy.service';
 import { ConsoleRelay } from '../../accounts/console-relay';
 import { ActionLogService } from '../../action-log/action-log.service';
 import { classifyCall, mcpTool } from '../../action-log/classify';
-import { redact } from '../../action-log/redact';
 import { claudeEnv } from '../../claude-cli/claude-cli';
 import { DATA_DIR } from '../../common/data-dir';
 import { pastProxy } from '../../common/outbound-http';
@@ -58,7 +57,6 @@ import { KEYCHAIN, type Keychain } from '../../keychain/keychain';
 import { storedEnvVar } from '../../mcp/launcher';
 import { SIGN_IN_CHECKS, type SignInChecks } from '../../mcp/sign-in-checks';
 import { lokiLogsConfig } from '../../monitor/log-source-config';
-import { maskSecrets } from '../../secrets/secret-values';
 import { TriggersService } from '../../triggers/triggers.service';
 import { AGENT_CONFIG, type AgentConfig } from '../agent-config';
 import { Attachments } from '../attachments';
@@ -900,9 +898,7 @@ export class ClaudeDriver implements AgentDriver, OnModuleDestroy {
       return {
         agent_id: one.agentId,
         model: one.model,
-        ...(subagent
-          ? { agent_type: subagent.type, agent_description: maskSecrets(subagent.description).slice(0, 120) }
-          : {}),
+        ...(subagent ? { agent_type: subagent.type, agent_description: subagent.description.slice(0, 120) } : {}),
         ...one.tokens,
       };
     });
@@ -1212,7 +1208,7 @@ export class ClaudeDriver implements AgentDriver, OnModuleDestroy {
       const row = run.toolRows.get(input.tool_use_id);
       if (!row) return {};
       if (input.hook_event_name === 'PostToolUse') this.actionLog.finish(row, ActionOutcome.Ok);
-      else this.actionLog.finish(row, ActionOutcome.Failed, redact(maskSecrets(input.error)).slice(0, 500));
+      else this.actionLog.finish(row, ActionOutcome.Failed, input.error.slice(0, 500));
       return {};
     };
   }

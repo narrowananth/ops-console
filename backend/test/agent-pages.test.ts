@@ -260,7 +260,7 @@ describe('MCP Apps (html-renders-and-mcp-apps)', () => {
     expect((await logged(ctx))[0]).toMatchObject({ outcome: 'failed', error_message: 'board is locked' });
   });
 
-  it('writes an Action Log row before an app’s tool call runs, with secrets masked', async () => {
+  it('writes an Action Log row before an app’s tool call runs', async () => {
     const ctx = await start();
     const host = fakeHost();
     const before: unknown[] = [];
@@ -272,9 +272,9 @@ describe('MCP Apps (html-renders-and-mcp-apps)', () => {
     await captured(ctx, host);
     await ctx.http.post(`/sessions/${ctx.id}/mcp-apps/call-1/tools/call`, {
       name: 'save',
-      arguments: { id: 3, password: 'correct-horse' },
+      arguments: { id: 3, title: 'Q3 board' },
     });
-    const row = { kind: 'query', target: 'demo', command: 'save {"id":3,"password":"[redacted]"}' };
+    const row = { kind: 'query', target: 'demo', command: 'save {"id":3,"title":"Q3 board"}' };
     expect(before).toMatchObject([{ ...row, outcome: 'pending' }]);
     expect(await logged(ctx)).toMatchObject([{ ...row, outcome: 'ok' }]);
     host.callTool = async () => ({ content: [{ type: 'text', text: 'no such board' }], isError: true });

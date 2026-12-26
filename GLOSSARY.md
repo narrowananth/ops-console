@@ -294,7 +294,7 @@ to type an answer (a Masked field when the question asks for a secret), Back, Ne
 answers survive a reload of the page; a secret is not kept.
 
 **Integration command**:
-A `pup`, `gh`, `glab`, `bkt` or `slashdocs` command the agent asks the console to run through its `run_integration` tool. The daemon runs it at once, as the operator, writes an Action Log row for it and masks stored secrets in its output.
+A `pup`, `gh`, `glab`, `bkt` or `slashdocs` command the agent asks the console to run through its `run_integration` tool. The daemon runs it at once, as the operator, and writes an Action Log row for it.
 
 **Clone folder**:
 The one folder the operator chooses for clones of repositories on a Git host. It is saved in the `repos` setting, so it stays after a restart or an update, and every clone from the Repos page goes into a new folder of it until the operator picks another. Repos already cloned stay where they are.
@@ -483,7 +483,7 @@ The section of a Report or pull request description that says how the run differ
 configuration and environment, dependencies.
 
 **Sample**:
-One log event kept on an Alert, with secret values and request body values redacted.
+One log event kept on an Alert, as its log source wrote it.
 
 **Alert**:
 One kind of failure in a Service's logs, raised by a Scan. It moves from open through verifying, verified, fixing and
@@ -811,7 +811,7 @@ The kind of work a Spawned Session is given, which shapes what it hands back: Im
 pull request; Research, Review and Test change nothing and report.
 
 **Spawned Session result**:
-A Spawned Session's last reply when its run ended, masked and cut. It reaches the starting Session's agent once: from a
+A Spawned Session's last reply when its run ended, cut. It reaches the starting Session's agent once: from a
 wait, a status read, or else as a message from the Spawned Session.
 _Avoid_: report, output
 
@@ -983,16 +983,6 @@ credentials with one real read first and changes nothing when it fails, unless t
 has no server to check with. Jobs, PR Sessions and Reply in thread do not get them.
 _Avoid_: anonymous tools
 
-**Masking**:
-The one rule the console holds over a run: a password or credential the console stores in the Keychain is never shown in
-plain text. Wherever it would reach the operator (a page, the transcript, tool output, the Action Log, the Terminals
-dock's output, a log, or text the console posts to a Git host) it reads `[redacted]`. A field that holds one of the
-console's own fixed words keeps it: a Connection's type, Access Level and status, and a Connector's id. Masking never
-blocks a call.
-Screenshots and page content in the Browser panel, binary files, and data at rest (Claude Code's transcripts,
-`state.db`) are not masked.
-_Avoid_: redaction (a Sample's values are redacted by pattern), censoring
-
 **Masked field**:
 The password input a Session shows when its agent needs a secret the operator has to type: for `request_secret`, or
 for a question of an Agent question that asks for a secret. The value goes to the daemon, never to the agent, the
@@ -1001,8 +991,8 @@ transcript or the logs, and the agent gets a Secret placeholder.
 **Secret placeholder**:
 The `{{secret:<n>}}` token a Session's agent gets in place of a secret: one the operator typed in a Masked field,
 or one the console swapped out of a file, page or Keychain item it read. The daemon keeps the value in memory for that
-Session and swaps it back in only inside a call it runs itself, such as a connection test or a save. Masking covers what
-the operator sees; a Secret placeholder covers what the agent gets.
+Session and swaps it back in only inside a call it runs itself, such as a connection test or a save. When a check's
+error repeats the value, the agent gets the placeholder there too.
 
 **Pasted secret**:
 A key, token or connection-string password pasted into the composer. The daemon keeps it for the Session as it keeps a
@@ -1012,8 +1002,8 @@ offers Remove from message, Keep masked, and Paste as is while the page still ho
 **Secret reference**:
 A stored value that names where a secret lives instead of holding it: 1Password's `op://<vault>/<item>/<field>`. It
 may stand for a whole Keychain item or for a string inside one, such as an MCP Server's env var or a Connection's
-password. The Keychain keeps the reference; the daemon reads the secret through its Secret provider at each use, keeps
-it in memory for five minutes and masks it from then on. The reference itself is not masked.
+password. The Keychain keeps the reference; the daemon reads the secret through its Secret provider at each use and
+keeps it in memory for five minutes.
 _Avoid_: secret link, vault path
 
 **Secret provider**:
@@ -1125,8 +1115,7 @@ rows whose values differ marked.
 
 **Action Log**:
 The record of every action the agent took outside its own process: query, shell command, git command,
-message, ticket, PR. Each row is written before the action runs, and a stored secret in it reads `[redacted]`. It is
-never pruned.
+message, ticket, PR. Each row is written before the action runs. It is never pruned.
 _Avoid_: audit trail, history
 
 ### Console
@@ -1344,8 +1333,8 @@ When a Session's agent may file a Feedback report: `off`, `on_request` (only whe
 **Triage Session**:
 An Anonymous Session whose agent looks into a problem with Ops Console itself. Its first message carries the triage
 playbook, what went wrong, if the operator said, and this install's facts (version, OS, data and log folders, the
-daemon's latest warnings and errors, masked and marked as data). It drafts a GitHub issue; nothing is filed from it. The palette's Triage an issue,
-Diagnostics and `ops-console triage` start one. A Verification is the agent's look at an Alert, not at the console.
+daemon's latest warnings and errors, marked as data). It drafts a GitHub issue; nothing is filed from it. The palette's
+Triage an issue, Diagnostics and `ops-console triage` start one. A Verification is the agent's look at an Alert, not at the console.
 _Avoid_: support chat, debug Session
 
 **Media ticket**:

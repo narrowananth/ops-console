@@ -3,7 +3,6 @@ import { z } from 'zod';
 import { ApiError } from '../common/errors';
 import { execProgram, programCommand, spawnProgram } from '../common/platform';
 import { loadPty } from '../common/pty';
-import { maskSecrets } from '../secrets/secret-values';
 
 const run = execProgram;
 
@@ -174,7 +173,7 @@ export class ClaudeCli {
     // Only the last few lines are kept, for the reason a sign-in failed; earlier ones hold the sign-in URL.
     let tail = '';
     login.onData((data) => {
-      tail = maskSecrets(tail + data).slice(-2000);
+      tail = (tail + data).slice(-2000);
     });
     const exitCode = await new Promise<number>((resolve) => login.onExit((event) => resolve(event.exitCode)));
     clearTimeout(timer);
@@ -226,7 +225,7 @@ export class ClaudeCli {
     });
     const link = new Promise<string>((resolve, reject) => {
       const read = (data: Buffer) => {
-        output = maskSecrets(output + data.toString()).slice(-4000);
+        output = (output + data.toString()).slice(-4000);
         const url = /visit: (https:\/\/\S+)/.exec(output)?.[1];
         if (url) resolve(url);
       };

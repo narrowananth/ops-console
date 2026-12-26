@@ -4,7 +4,6 @@ import { AccessMode, type LocalTool, type WsEvent } from '@ops-console/shared';
 import { afterEach, describe, expect, it } from 'vitest';
 import { type LocalToolsHost, MachineHost } from '../src/machine/local-tools';
 import { MachineModule } from '../src/machine/machine.module';
-import { rememberSecret } from '../src/secrets/secret-values';
 import { type AgentDaemon, api, converse, gate, listen, startAgentDaemon, until } from './agent-fixtures';
 import { mac } from './fakes/mac-host';
 import { tempDir, writeProgram } from './helpers';
@@ -381,11 +380,10 @@ describe('Local tools on this Mac', () => {
       ]);
     });
 
-    it('streams Homebrew’s last lines, masked, to the row while it installs, over the socket and in the list', async () => {
-      rememberSecret('ghp_installsecret0123456789');
+    it('streams Homebrew’s last lines to the row while it installs, over the socket and in the list', async () => {
       const held = gate();
       const { host } = await mac({}, ['brew'], async (_bin, _args, say) => {
-        say('==> Fetching helm\nusing token ghp_installsecret0123456789\n');
+        say('==> Fetching helm\n');
         for (let n = 1; n <= 20; n++) say(`line ${n}\n`);
         say('==> Pouring helm');
         say('--3.16.0.bottle.tar.gz\n');
@@ -414,8 +412,6 @@ describe('Local tools on this Mac', () => {
       const live = sent(socket.events, 'helm');
       expect(live.every((tool) => tool.installing)).toBe(true);
       expect(live.some((tool) => tool.output.includes('==> Fetching helm'))).toBe(true);
-      expect(live.some((tool) => tool.output.includes('using token [redacted]'))).toBe(true);
-      expect(JSON.stringify(live)).not.toContain('ghp_installsecret');
       held.open();
       await until(
         async () => row(await listOf(daemon), 'helm'),
@@ -538,26 +534,6 @@ describe('Local tools on this Mac', () => {
       expect(row(await listOf(daemon), 'helm')?.output).not.toContain('printed late');
       const synced = await api(daemon).post('/machine/local-tools/refresh', {});
       expect(row(synced.body.data, 'helm')).toMatchObject({ install_failed: false, detail: null, output: [] });
-    });
-
-    it('masks a stored secret at the cut of a long line Homebrew has not ended yet', async () => {
-      const token = 'dummyA1-dummyB2-dummyC3-dummyD4';
-      rememberSecret(token);
-      const { host } = await mac({}, ['brew'], async (_bin, _args, say) => {
-        say(`${'x'.repeat(280)} ${token}`);
-        say('\n');
-        throw new Error('brew exited with code 1');
-      });
-      const daemon = await start(host);
-      await api(daemon).post('/machine/local-tools/install', { ids: ['helm'] });
-      const failed = await until(
-        async () => row(await listOf(daemon), 'helm'),
-        (tool) => tool?.installing === false,
-        'the failure',
-      );
-      expect(failed?.output).toHaveLength(1);
-      expect(failed?.output[0]).toContain('xxxx');
-      expect(failed?.output[0]).not.toContain('dummyA1');
     });
 
     it('names Homebrew’s last Error line even when more than eight lines follow it', async () => {

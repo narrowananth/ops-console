@@ -24,7 +24,6 @@ import { pushHookApprovals } from '../db/schema';
 import { STORE, type Store } from '../db/store';
 import { GIT, Git, GitFailed, HookFailed } from '../repos/git';
 import type { OutputLine } from '../repos/stream-process';
-import { maskSecrets } from '../secrets/secret-values';
 import { HookCommits, type GitRun as Run } from './hook-commits';
 import { type Published, type PublishInput, PullRequestOpeningService } from './pull-request-opening.service';
 import { type Checkout, WorkspaceSessionsService } from './workspace-sessions.service';
@@ -132,7 +131,7 @@ export class GitActionsService {
       repo_id: checkout.repo.id,
       digest: hooks.digest,
       approved: this.approvedDigest(checkout.repo.id) === hooks.digest,
-      files: hooks.files.map((file) => ({ path: file.path, text: maskSecrets(file.text) })),
+      files: hooks.files,
     };
   }
 
@@ -250,7 +249,7 @@ export class GitActionsService {
     let branch = checkout.branch ?? repo.defaultBranch;
     // A blank message is written from the file names.
     this.phase(run, Phase.Commit, 'Committing');
-    const message = maskSecrets(typed || commitMessage(wanted));
+    const message = typed || commitMessage(wanted);
     if (input.new_branch) {
       const target = await this.newBranchName(dir, slugOf(message));
       this.phase(run, Phase.Branch, `Making branch ${target}`);

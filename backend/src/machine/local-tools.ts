@@ -22,7 +22,6 @@ import { readListeners } from '../common/listeners';
 import { defaultShell, execProgram, findOnPath, killTree, spawnProgram } from '../common/platform';
 import { STORE, type Store } from '../db/store';
 import { powershell } from '../processes/powershell';
-import { maskedStart } from '../secrets/secret-values';
 import { installAwsCli } from './aws-cli';
 import {
   download,
@@ -706,7 +705,7 @@ export class LocalToolsService implements OnApplicationBootstrap {
     this.changed(id);
   }
 
-  /** Sends the program's row to the pages; the hub masks secret values on the way out. */
+  /** Sends the program's row to the pages. */
   private changed(id: LocalToolId): void {
     const tool = this.view(this.tools ?? []).find((one) => one.id === id);
     if (tool) this.store.emit('local_tool.changed', { tool });
@@ -738,7 +737,7 @@ class OutputTail {
   add(text: string): boolean {
     if (this.ended) return false;
     const pieces = (this.partial + text).split(/\r\n|\r|\n/);
-    this.partial = maskedStart(pieces.pop() ?? '', OUTPUT_LINE_CHARS);
+    this.partial = (pieces.pop() ?? '').slice(0, OUTPUT_LINE_CHARS);
     return this.keep(pieces);
   }
 
@@ -749,9 +748,7 @@ class OutputTail {
   }
 
   private keep(pieces: string[]): boolean {
-    const added = pieces
-      .filter((line) => line.trim() !== '')
-      .map((line) => maskedStart(line.trimEnd(), OUTPUT_LINE_CHARS));
+    const added = pieces.filter((line) => line.trim() !== '').map((line) => line.trimEnd().slice(0, OUTPUT_LINE_CHARS));
     if (added.length === 0) return false;
     this.lastError = added.findLast((line) => line.startsWith('Error:')) ?? this.lastError;
     this.lines = [...this.lines, ...added].slice(-OUTPUT_LINES);

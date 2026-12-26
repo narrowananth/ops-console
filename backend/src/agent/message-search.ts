@@ -5,7 +5,6 @@ import { parseInput } from '../common/errors';
 import { mapLimit } from '../common/map-limit';
 import { sessions } from '../db/schema';
 import { STORE, type Store } from '../db/store';
-import { maskSecrets } from '../secrets/secret-values';
 import { AgentRuntime } from './runtime';
 
 /** The most recently active Sessions whose transcripts a search reads. */
@@ -16,10 +15,10 @@ const MATCH_LIMIT = 10;
 const BEFORE = 40;
 const SNIPPET = 160;
 
-/** The words a message shows, its secrets masked: its text, steers, code, questions and plans, as the find bar reads them. */
+/** The words a message shows: its text, steers, code, questions and plans, as the find bar reads them. */
 function textOf(message: Message): string {
   const text = message.parts.map((part) => ('text' in part && typeof part.text === 'string' ? part.text : ''));
-  return maskSecrets(text.join('\n'));
+  return text.join('\n');
 }
 
 /** The match with some text around it, on one line. */

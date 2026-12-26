@@ -1,10 +1,8 @@
 import { Inject, Injectable, type OnModuleDestroy } from '@nestjs/common';
 import { RunOutcome, type RunPurpose, type Subagent, SubagentStatus } from '@ops-console/shared';
 import { and, desc, eq, gte, inArray, isNull, notInArray, or, sql } from 'drizzle-orm';
-import { redact } from '../action-log/redact';
 import { runAgents, runOutcomes, runSteps, runUsage, sessions } from '../db/schema';
 import { type Db, STORE, type Store, type Tx } from '../db/store';
-import { maskedStart, maskSecrets } from '../secrets/secret-values';
 import { mergeLines, sumTokens, type UsageLine } from './pricing';
 import { failureOf, keptError, type RunError } from './run-failure';
 import { phaseOf, type StepFacts } from './run-insight';
@@ -94,7 +92,7 @@ export class RunStepsLog implements OnModuleDestroy {
           taskId: agent.id,
           parentId: agent.parent_id,
           type: agent.type,
-          description: redact(maskSecrets(agent.description)).slice(0, 200),
+          description: agent.description.slice(0, 200),
           status: SubagentStatus.Working,
           startedAt: agent.started_at,
           toolUseId,
@@ -200,7 +198,7 @@ export class RunStepsLog implements OnModuleDestroy {
       runStartedAt: run.createdAt,
       agentId: step.agentId,
       tool: step.tool,
-      summary: redact(maskSecrets(step.summary)).slice(0, 300),
+      summary: step.summary.slice(0, 300),
       phase: phaseOf(step.tool),
       startedAt: new Date().toISOString(),
     };
@@ -587,7 +585,7 @@ function linked(row: UsageRow, links: Map<string, Link>): UsageRow {
       ...line,
       agent_id: link.taskId,
       agent_type: link.type,
-      agent_description: line.agent_description ?? maskedStart(link.description, 120),
+      agent_description: line.agent_description ?? link.description.slice(0, 120),
     };
   });
   return { ...row, lines: mergeLines(lines) };

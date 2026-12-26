@@ -5,7 +5,6 @@ import { openExternal } from '../common/platform';
 import { HostedAuthError, HostedFailed, type HostedToolInfo, hostedMcp } from '../connectors/hosted-mcp';
 import { STORE, type Store } from '../db/store';
 import { KEYCHAIN, type Keychain } from '../keychain/keychain';
-import { maskedStart } from '../secrets/secret-values';
 import { SettingsRegistry } from '../settings/settings.registry';
 import { SettingsService } from '../settings/settings.service';
 import { KeychainSignIn, openable } from './hosted-sign-in';
@@ -171,7 +170,7 @@ export class HostedSignIns {
       if (error instanceof HostedFailed) {
         return {
           result: 'not_checked',
-          detail: `${label} answered the check with an error: ${maskedStart(error.message, 200)}`,
+          detail: `${label} answered the check with an error: ${error.message.slice(0, 200)}`,
         };
       }
       throw error;

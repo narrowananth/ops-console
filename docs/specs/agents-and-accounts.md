@@ -30,8 +30,7 @@ sign-ins, so an integration signed in once serves every account.
    (ADR 0013). A harness agent's run is a Claude Code run, or a Codex run, whose model requests the Console relay sends
    to the agent's provider, translated (ADR 0012).
 5. The console's own tools reach Claude Code in process, and reach Codex and Cursor through the Console tools bridge, a
-   stdio MCP server the daemon serves for that run only, proving itself with a per-run key. Its answers pass the
-   daemon's masking.
+   stdio MCP server the daemon serves for that run only, proving itself with a per-run key.
 6. Every MCP server a Claude run of the same kind would get is handed to Codex in the `config` of `thread/start` or
    `thread/resume`, and to Cursor in `session/new` or `session/load`. Both requests go over stdin, so a server's
    variables, headers and URL are never among the agent program's arguments.
