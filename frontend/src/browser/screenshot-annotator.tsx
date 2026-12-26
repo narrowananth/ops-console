@@ -1,4 +1,5 @@
 import { type ReactNode, type PointerEvent as ReactPointerEvent, useEffect, useRef, useState } from 'react';
+import { flushSync } from 'react-dom';
 import { Button, Spinner } from '../components/ui/button';
 import { useSaveScreenshot, useTakeScreenshot } from '../lib/browser-queries';
 import { deliverFiles } from './element-picks';
@@ -130,8 +131,9 @@ export function useScreenshotMarkup(
       error={save.error?.message ?? null}
       onAdd={(png) => {
         const stamp = new Date().toISOString().slice(0, 19).replace(/[:T]/g, '-');
+        // Off the page before the file goes: under an open modal dialog the message box takes no focus, so no chip.
+        flushSync(close);
         deliverFiles(sessionId, [new File([png], `screenshot-${stamp}.png`, { type: 'image/png' })]);
-        close();
         onAdded?.();
       }}
       onSave={(png) => save.mutate({ tabId: shot.tabId, png }, { onSuccess: close })}
