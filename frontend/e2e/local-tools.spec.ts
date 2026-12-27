@@ -210,6 +210,9 @@ test('A failed install shows its reason and Homebrew’s last lines on the row, 
       output: ['==> Tapping hashicorp/tap', 'Error: tap hashicorp/tap is not reachable'],
     },
   });
+  await page.route('**/api/machine/local-tools/install', (route) =>
+    route.fulfill({ status: 202, json: { data: failed } }),
+  );
   const { row } = await openIntegrations(page, () => failed);
 
   await expect(row('terraform')).toContainText('install failed: Error: tap hashicorp/tap is not reachable');

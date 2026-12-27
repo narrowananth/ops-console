@@ -23,7 +23,9 @@ function updateText(state: DesktopUpdateState): string {
     case 'downloading':
       return `Downloading ${state.available_version} (${state.progress ?? 0}%).`;
     case 'downloaded':
-      return `${state.available_version} is ready. Restart to install it.`;
+      return state.error
+        ? `${state.available_version} is ready, but installing it failed: ${state.error}`
+        : `${state.available_version} is ready. Restart to install it.`;
     case 'error':
       return `Could not check for updates: ${state.error ?? ''}`;
     case 'up_to_date':

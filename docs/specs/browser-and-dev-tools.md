@@ -197,7 +197,8 @@ operator's databases through Connections and hand rows back as tables.
 52. One Chrome per Session, on the folder of its cookie profile. A Session's Chrome with no viewer and no agent call for
     10 minutes closes with its tabs; closing the last tab leaves it running until then. Deleting a Session closes its
     tabs, stops its processes and removes its profile folders. The daemon exiting kills Chrome; at start it ends any
-    process whose command line names a profile under the data folder's `browser/`.
+    process whose command line names a profile under the data folder's `browser/`. The port opens without waiting for
+    that; a Session's Chrome starts after it.
 
 ### Local servers
 
@@ -246,6 +247,9 @@ operator's databases through Connections and hand rows back as tables.
 65. A terminal's right-click offers Add to chat, Copy, Paste, Select all, Find, Clear and Jump to latest. Cmd-click opens
     an address in the Browser panel or a printed file path in the operator's editor at its line, read from the folder the
     shell is in now. `terminal.find` (mod+F) and `terminal.clear` (Cmd+K on macOS) work while the terminal has focus.
+    A terminal on show draws on the graphics chip, through WebGL. It draws as text on a machine without a chip, while it
+    is hidden, and after the browser drops its drawing until it is next shown. Moved to a screen of another density, it
+    fits its columns and rows again.
 66. A terminal the operator types in names the program its shell runs in front (`vim`, a test run) in its row of the
     process list, the dock's bar and its Delete prompt ("It is still running <program>: deleting stops it."), read from
     the pty once a second. Windows reports no such program, so there the name stays.
@@ -382,6 +386,9 @@ import tools. The catalog, the engines, the Setup tools and what a run reaches a
 - **No page blocking, agent on loopback**: the page may call any host; the agent opens, reads and acts on loopback pages
   only.
 - **Processes as the operator** with the login environment and a life past the run (ADR 0007).
+- **WebGL only on a real chip, and only on show**: with an Apple M5, Chrome used 33 to 47% less CPU for a terminal's
+  output than with text, and 6% less for an agent's spinner. Without a chip WebGL runs on the CPU and the spinner cost
+  more. Chrome keeps 16 WebGL drawings and drops the oldest, so hidden terminals hold none.
 - **Streams of their own**: `/browser/:tabId` for frames and input, `/browser/:tabId/devtools` for the Inspector,
   `/processes/:id` for a terminal; `/ws` stays server to client.
 - **Sharp frames**: `--force-device-scale-factor=2` with each tab's own device scale, so a page still lays out at its CSS

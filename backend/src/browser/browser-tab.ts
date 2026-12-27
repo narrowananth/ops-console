@@ -44,6 +44,8 @@ const ACK_WAIT_MS = 250;
 const STILL_WAIT_MS = 3000;
 /** A page whose script waits on a dialog does not say whose it is. */
 const OWNER_WAIT_MS = 1000;
+/** A page that is busy or crashed answers nothing, and must not hold the load that shows it. */
+const PAGE_WAIT_MS = 3000;
 /** After a size change, Chrome sends a frame of the new size within a few tens of ms; the next size waits this long for it. */
 const FRAME_WAIT_MS = 100;
 /** A page that sent no frame of its newest size this long after it was set gets a screenshot of it. */
@@ -632,7 +634,7 @@ export class BrowserTab {
     const dialog = this.pendingDialog;
     this.pendingDialog = null;
     if (this.state.dialog) this.set({ dialog: null });
-    if (dialog) await dialog.dismiss().catch(() => {});
+    if (dialog) await within(PAGE_WAIT_MS, dialog.dismiss()).catch(() => {});
   }
 
   /** Navigates and answers the failure the operator reads, or null. Never throws. */
@@ -664,7 +666,7 @@ export class BrowserTab {
         url === 'about:blank' ? this.goBlank(timeout) : this.page.goto(url, { waitUntil: 'domcontentloaded', timeout });
       loaded.catch(() => {});
       await Promise.race([loaded, dialog]);
-      await this.read().catch(() => {});
+      await within(PAGE_WAIT_MS, this.read()).catch(() => {});
       return null;
     } catch (error) {
       if (shown) return null;

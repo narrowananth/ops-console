@@ -184,7 +184,6 @@ export function Shell() {
                 <Page
                   title="Settings"
                   sub="How the console looks and behaves, the agents' accounts and defaults, worktrees and storage"
-                  width="full"
                 >
                   <Loading>
                     <SettingsPage />
@@ -197,11 +196,7 @@ export function Shell() {
             <Route
               path="/integrations"
               element={
-                <Page
-                  title="Integrations"
-                  sub="Connectors sign in to a service. MCP servers give the agent tools."
-                  width="wide"
-                >
+                <Page title="Integrations" sub="Connectors sign in to a service. MCP servers give the agent tools.">
                   <Loading>
                     <IntegrationsTab />
                   </Loading>

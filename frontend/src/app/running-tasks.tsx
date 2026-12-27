@@ -11,12 +11,12 @@ const NEEDS_YOU: SessionState[] = [SessionState.WaitingInput, SessionState.Waiti
 function ActivityIcon() {
   return (
     <svg
-      width="15"
-      height="15"
+      width="18"
+      height="18"
       viewBox="0 0 24 24"
       fill="none"
       stroke="currentColor"
-      strokeWidth="2.2"
+      strokeWidth="2"
       strokeLinecap="round"
       strokeLinejoin="round"
       aria-hidden
@@ -73,7 +73,7 @@ export function RunningTasks({ collapsed }: { collapsed: boolean }) {
   const tile = (
     <span
       aria-hidden
-      className={`relative grid size-7 flex-none place-items-center rounded-md transition-colors ${
+      className={`relative grid size-6 flex-none place-items-center rounded-md transition-colors [&>svg]:size-4 ${
         waiting > 0
           ? 'bg-accent text-on-fill'
           : live
@@ -104,25 +104,27 @@ export function RunningTasks({ collapsed }: { collapsed: boolean }) {
         : 'border-line bg-card text-text hover:border-divider';
   return (
     <div ref={box} className="relative">
-      <div className={`group flex w-full items-stretch rounded-lg border text-xs shadow-sm transition-colors ${tone}`}>
+      <div
+        className={`group flex items-stretch rounded-lg border text-xs shadow-sm transition-colors ${collapsed ? 'mx-auto size-9' : 'w-full'} ${tone}`}
+      >
         <NavLink
           to={lastAddress('/activity')}
           aria-label={`Activity: ${label}`}
           title={`Open Activity. ${label}`}
-          className={`flex min-w-0 flex-1 items-center gap-2.5 rounded-lg text-left text-inherit no-underline hover:text-inherit ${
+          className={`relative flex min-w-0 flex-1 items-center gap-2 rounded-lg text-left text-inherit no-underline hover:text-inherit ${
             waiting > 0 ? 'hover:bg-accent-200' : 'hover:bg-neutral-100'
-          } ${collapsed ? 'flex-col justify-center gap-0.5 py-1.5' : 'px-2.5 py-2'}`}
+          } ${collapsed ? 'justify-center' : 'px-2 py-2'}`}
         >
           {collapsed ? (
             <>
               <span className={live || waiting > 0 ? 'text-accent' : 'text-neutral-600'}>
                 <ActivityIcon />
               </span>
-              <span
-                className={`font-mono text-[11px] leading-4 font-semibold ${live ? 'text-accent-700' : 'text-neutral-700'}`}
-              >
-                {going.length}
-              </span>
+              {live && (
+                <span className="absolute -top-1.5 -right-1.5 h-4 min-w-4 rounded-full bg-accent px-0.75 text-center font-mono text-[9.5px] leading-4 font-bold text-on-fill shadow-[0_0_0_2px_var(--color-surface)]">
+                  {going.length}
+                </span>
+              )}
             </>
           ) : (
             <>

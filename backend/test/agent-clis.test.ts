@@ -168,7 +168,7 @@ describe('how an agent CLI was installed', () => {
     );
     expect(
       how(AgentCliId.Claude, 'C:\\Users\\me\\AppData\\Local\\Microsoft\\WinGet\\Links\\claude.exe', 'win32').manual,
-    ).toBe('winget upgrade claude-code');
+    ).toBe('winget upgrade --id Anthropic.ClaudeCode --exact');
   });
 
   it('reads a version from what --version prints', () => {

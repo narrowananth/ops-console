@@ -38,7 +38,8 @@ export function useFollowLatest() {
   const scrollToEnd = useCallback(() => {
     if (!scroller) return;
     following.current = true;
-    scroller.scrollTo({ top: scroller.scrollHeight, behavior: 'smooth' });
+    // At once, not smooth: the rows on the way get their real heights as they draw, and that stops a smooth scroll.
+    scroller.scrollTop = scroller.scrollHeight;
   }, [scroller]);
   /** The operator jumps elsewhere: a message that changes size on the way must not pull the view back to the end. */
   const release = useCallback(() => {

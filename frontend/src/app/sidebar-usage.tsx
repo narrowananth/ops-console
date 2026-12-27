@@ -472,31 +472,28 @@ export function SidebarUsage({ collapsed }: { collapsed: boolean }) {
   return (
     <div ref={box} className="relative">
       <div
-        className={`group relative flex w-full items-stretch rounded-lg border bg-card text-xs text-text shadow-sm transition-colors ${
-          open ? 'border-divider' : 'border-line hover:border-divider'
-        }`}
+        className={`group relative flex items-stretch rounded-lg border bg-card text-xs text-text shadow-sm transition-colors ${
+          collapsed ? 'mx-auto size-9' : 'w-full'
+        } ${open ? 'border-divider' : 'border-line hover:border-divider'}`}
       >
         <NavLink
           to={lastAddress('/usage')}
           aria-label="Usage"
           title={`Open Usage. ${title}`}
-          className={`relative flex min-w-0 flex-1 items-center gap-2.5 rounded-lg text-left text-inherit no-underline hover:bg-neutral-100 hover:text-inherit ${
-            collapsed ? 'h-10 justify-center' : 'px-2.5 py-2.5'
+          className={`relative flex min-w-0 flex-1 items-center gap-2 rounded-lg text-left text-inherit no-underline hover:bg-neutral-100 hover:text-inherit ${
+            collapsed ? 'justify-center' : 'px-2 py-2.5'
           }`}
         >
           {collapsed ? (
             <>
               <GaugeIcon />
-              <span
-                aria-hidden
-                className={`absolute top-1.5 right-2.5 size-2 rounded-full ring-2 ring-card ${level}`}
-              />
+              <span aria-hidden className={`absolute top-1 right-1 size-2 rounded-full ring-2 ring-card ${level}`} />
             </>
           ) : (
             <>
               <span
                 aria-hidden
-                className={`grid size-7 flex-none place-items-center self-start rounded-full text-[12px] font-extrabold uppercase ${
+                className={`grid size-6 flex-none place-items-center self-start rounded-full text-[11px] font-extrabold uppercase ${
                   level === 'bg-accent'
                     ? 'bg-accent text-on-fill'
                     : level === 'bg-text'

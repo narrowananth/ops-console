@@ -216,6 +216,7 @@ describe('PATH of the daemon', () => {
     const windows = pathWithUsualFolders('win32', { PATH: 'C:\\Windows', LOCALAPPDATA: local })?.split(';') ?? [];
     expect(windows[0]).toBe('C:\\Windows');
     expect(windows).toContain(`${local}\\Microsoft\\WinGet\\Links`);
+    expect(windows).toContain('C:\\Program Files\\WinGet\\Links');
     expect(pathWithUsualFolders('darwin', { PATH: '/usr/bin' })).toBe('/usr/bin');
   });
 });

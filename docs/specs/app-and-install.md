@@ -39,8 +39,9 @@ optional window onto that daemon.
    it. `OPS_CONSOLE_DESKTOP=1` installs the Desktop app without asking, `OPS_CONSOLE_NO_DESKTOP` never asks and
    `OPS_CONSOLE_NO_OPEN` leaves it closed. The Desktop app is checked against `checksums.txt` too: macOS copies it to
    `~/Applications/Ops Console.app`, Linux saves the AppImage in `~/Applications` with a `.desktop` entry that handles
-   `ops-console://`. The app is named Ops Console on every OS (`Ops Console.app`, `Ops Console.exe`, the
-   Linux menu entry); only its download files and the Linux program are `ops-console-desktop`.
+   `ops-console://`. The release also has a `.deb` for Debian and Ubuntu, which installs to `/opt/Ops Console`; the
+   script leaves it to the operator, since it needs sudo. The app is named Ops Console on every OS (`Ops Console.app`,
+   `Ops Console.exe`, the Linux menu entry); only its download files and the Linux program are `ops-console-desktop`.
 8. `irm <install url>/install.ps1 | iex` installs on Windows x64 or arm64 (arm64 takes its own build): the zip is
    checked against `checksums.txt`, unpacked to `%LOCALAPPDATA%\ops-console\versions\<version>`, `current` is a
    directory junction, and `%LOCALAPPDATA%\ops-console\bin` (holding `ops-console.cmd`) joins the user's PATH. It hashes
@@ -249,8 +250,9 @@ optional window onto that daemon.
 53. Claude Code's sign-in is read from its Keychain item on macOS and from `<config dir>/.credentials.json` on Linux and
     Windows. Programs that exist only as `.cmd` run through `cmd.exe /d /s /c` with each argument escaped; MCP helpers
     on Windows are registered as the bundled `node.exe` on the script.
-54. Local tools and Connector programs install with Homebrew (macOS, Linux when present) or winget, else from the
-    program's own release checked against its checksum, else `npm install -g`; with none it shows the manual way and no
+54. Local tools and Connector programs install with Homebrew (macOS, Linux when present) or winget. Where neither has
+    the program, or winget fails, they come from the program's own release checked against its checksum, but not when the
+    operator cancelled winget or a policy blocks it; else from `npm install -g`. With none it shows the manual way and no
     Install. Linux with Administrator access on and no Homebrew uses `apt-get` or `dnf`.
 55. Listeners come from `ss -ltnp`, `lsof` or `/proc/net/tcp` on Linux and `Get-NetTCPConnection` on Windows; the
     process tree on Windows from the CIM table. `list_keychain_items` and `read_keychain_secret` read the Secret Service
@@ -349,8 +351,9 @@ optional window onto that daemon.
     download waits 24 hours once. Restart installs. An install that has not taken five minutes after its restart is
     flagged. The track (Stable or Nightly) is chosen per device; moving to the other track checks at once.
 78. A copy that cannot update never checks in the background and says why: a development run,
-    `OPS_CONSOLE_DISABLE_AUTO_UPDATE`, a Linux build not run from its AppImage, an unsigned macOS build, or a Managed
-    policy that turned updates off.
+    `OPS_CONSOLE_DISABLE_AUTO_UPDATE`, a Linux build that is neither the AppImage nor installed from the `.deb`, an
+    unsigned macOS build, or a Managed policy that turned updates off. An update of the `.deb` asks for the password
+    once; without it the update stays ready and Settings › About shows the error.
 79. The app reports its update state to `PUT /api/desktop-app` every 5 seconds and on each change. Settings › About in a
     browser on this machine shows "Desktop app on <machine>" while a report is under 15 seconds old, with Check,
     Download or Restart; the app runs each action on its next report.
@@ -385,11 +388,14 @@ optional window onto that daemon.
     "Run `ops-console open` to sign in."; with no daemon answering, "The console daemon is not running. Run `ops-console
     start`.". The page reloads when the daemon's version changes.
 86. The sidebar's top row has the logo and the name, or the logo alone with icons only. In the Desktop app on macOS the
-    traffic lights come first: the logo sits after them, or under them with icons only. In full screen macOS hides them
-    and the row is the same as in a browser. Below it the sidebar groups Work (Sessions, Pull requests, Monitor) and
-    Set up (Repos, Integrations, Skills), with the Resource notice, the Update card, Running, the account usage card,
-    Settings, the theme and collapse buttons and the version line at its foot. A page link opens the address it had when
-    last left; `/` opens the last page visited.
+    traffic lights have a strip of their own above that row; in full screen macOS hides them and the strip goes. Every
+    row of the sidebar is 36 px high with an 18 px icon, the icons in one column under the logo and the names in one
+    under its name; with icons only, the logo and every row are 36 px squares. Below it the sidebar groups Work
+    (Sessions, Pull requests, Monitor) and Set up (Repos, Integrations, Skills), with the Resource notice, the Update
+    card, Running, the account usage card, Settings, the theme and collapse buttons and the version line at its foot. A
+    page link opens the address it had when last left; `/` opens the last page visited. Every page's top row has one
+    height and one line under it. In the Desktop app on Windows and Linux the window buttons sit at the right end of that
+    row, the page's own buttons stop before them, and the line runs on under them.
 87. The Update card shows when an update is due and auto-update is off, waiting, installing or failed: Update and What's
     new, Update now while waiting, Updating to vX, the error with Try again. The version line opens the version panel:
     installed and latest, last check with Check now, notes, Update automatically and Update ("Update to vX when idle"
@@ -409,9 +415,10 @@ optional window onto that daemon.
     Only the jobs that publish the release or push a branch can write to the repository, and every action runs at a
     pinned commit. Nothing else starts a build by itself: running the workflow by hand is a dry run, or with `nightly`
     set publishes a nightly from that commit. The Desktop installers (dmg and zip per Mac architecture, NSIS for Windows
-    x64 and arm64, AppImage for Linux x64 and arm64) and electron-updater's feed join the same release; signing comes
-    from the environment, else macOS is signed ad hoc. The `MAC_CSC_LINK` and `MAC_CSC_KEY_PASSWORD` secrets sign the
-    macOS app with a Developer ID under the hardened runtime; `APPLE_ID`, `APPLE_APP_SPECIFIC_PASSWORD` and
+    x64 and arm64, a deb and an AppImage for Linux x64 and arm64) and electron-updater's feed join the same release;
+    signing comes from the environment, else macOS is signed ad hoc. The AppImage carries its own FUSE library, so it
+    needs only `fusermount3`, which desktop distributions have. The `MAC_CSC_LINK` and `MAC_CSC_KEY_PASSWORD` secrets sign
+    the macOS app with a Developer ID under the hardened runtime; `APPLE_ID`, `APPLE_APP_SPECIFIC_PASSWORD` and
     `APPLE_TEAM_ID` beside them notarize it; `WIN_CSC_LINK` and `WIN_CSC_KEY_PASSWORD` sign the Windows installers. Each
     of these secrets reaches only the step that signs, on the OS it signs for. The job checks what it signed. When the
     only failed jobs of a tag's run are ones GitHub found no runner for, `release-retry.yml` re-runs them, up to the
@@ -423,7 +430,8 @@ optional window onto that daemon.
     launchd GUI domain and no login keychain, so there the arm64 smoke unlocks the job's keychain and starts the
     installed daemon directly, without launchd or admin access.
 90. Before publishing, each Windows installer is checked for its architecture, feed size and sha512 (and signature when
-    signed), installed silently, run 15 seconds and uninstalled.
+    signed), installed silently, run 15 seconds and uninstalled. On Ubuntu 26.04 of each architecture apt installs the
+    deb with nothing else, the installed app and the AppImage each show a window for 15 seconds, and apt removes the deb.
 91. After publishing, the job renders the formula (four tarballs), the Desktop cask and both Scoop manifests, installs
     the formula from a local tap, runs `brew audit --strict`, `brew style` and its test, then commits them to `main`. A
     failure fails that job and leaves the release up. npm and AUR publish only when their token or key exists.
@@ -446,6 +454,8 @@ optional window onto that daemon.
   `["ops-console", "<token>"]` as subprotocols so it stays out of URLs.
 - **Install folder**: `~/.ops-console` (`%LOCALAPPDATA%\ops-console` on Windows) with `versions/<version>` and `current`.
   The tarball carries its own Node 24, native modules built for it, the built backend and frontend and the launcher.
+  It leaves out what the daemon never reads: source maps, type declarations, debug symbols, native modules' sources and
+  their builds for other systems.
   The system Node is never used.
 - **Store**: one SQLite file, WAL, `foreign_keys`, `busy_timeout` 5000, `STRICT` tables, uuid text ids, ISO UTC times,
   enums in `shared/` only (ADR 0001).

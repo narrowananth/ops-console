@@ -165,6 +165,12 @@ class DevServer {
           'text/html',
           '<title>Later</title><select id="s" aria-label="Size"><option value="s">Small</option><option value="l">Large</option></select><script>setTimeout(() => { const p = document.createElement("p"); p.id = "late"; p.textContent = "arrived"; document.body.append(p); }, 600);</script>',
         );
+      case '/busy':
+        // Its script runs without a rest for 8 s once the page is parsed, and answers nothing meanwhile.
+        return send(
+          'text/html',
+          '<title>Busy</title><script>addEventListener("DOMContentLoaded", () => setTimeout(() => { const end = Date.now() + 8000; while (Date.now() < end); }));</script>',
+        );
       case '/file.bin':
         return send('application/octet-stream', 'bytes', { 'content-disposition': 'attachment; filename="file.bin"' });
       case '/outside':
@@ -1618,6 +1624,12 @@ describe.skipIf(!chromePath)('Session browser in a real Chrome', () => {
       expect(await h.tools.consoleEntries(session, 1, tabId)).toHaveLength(1);
     });
 
+    it('open a page whose script never rests without waiting for it', async () => {
+      const started = Date.now();
+      expect((await h.tools.open(session, `${dev.url}/busy`)).url).toBe(`${dev.url}/busy`);
+      expect(Date.now() - started).toBeLessThan(7000);
+    });
+
     it('wait for text, list and size tabs, answer a dialog, pick a select option, and close a tab', async () => {
       const { tab_id: tabId } = await h.tools.open(session, `${dev.url}/later`);
       const waited = await h.tools.waitFor(session, { text: 'arrived' }, tabId);
@@ -1625,6 +1637,12 @@ describe.skipIf(!chromePath)('Session browser in a real Chrome', () => {
       await h.tools.waitFor(session, { selector: '#late' }, tabId);
       const late = await rejection(h.tools.waitFor(session, { text: 'never here', timeout_ms: 300 }, tabId));
       expect(late.status).toBe(408);
+      const elsewhere = await rejection(h.tools.waitFor(session, { url: '/never', timeout_ms: 300 }, tabId));
+      expect(elsewhere.status).toBe(408);
+      expect(elsewhere.message).toContain('The address did not hold /never');
+      expect((await h.tools.waitFor(session, { url: '/later' }, tabId)).url).toBe(`${dev.url}/later`);
+      const stayed = await rejection(h.tools.waitFor(session, { url: '/later', gone: true, timeout_ms: 300 }, tabId));
+      expect(stayed.message).toContain('The address still held /later');
 
       const { snapshot } = await h.tools.snapshot(session, tabId);
       const ref = /combobox "Size"[^\n]*\[ref=(\w+)\]/.exec(snapshot)?.[1] as string;

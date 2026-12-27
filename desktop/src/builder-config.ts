@@ -48,7 +48,7 @@ export function withoutBlankSigning(env: Env): Env {
 const artifact = 'ops-console-desktop-${os}-${arch}.${ext}';
 
 /** electron-builder's configuration for this OS's installers: a dmg and zip on macOS, NSIS for x64 and arm64 on
- * Windows, an AppImage on Linux. */
+ * Windows, a deb and an AppImage on Linux. */
 export function builderConfig(env: Env, platform: NodeJS.Platform, version: string): Configuration {
   const { signed, notarize } = signing(env, platform);
   return {
@@ -69,6 +69,8 @@ export function builderConfig(env: Env, platform: NodeJS.Platform, version: stri
       name: 'Ops Console',
       // Linux matches a window to the `.desktop` entry install.sh writes by this, and takes the app's name from it.
       desktopName: 'ops-console-desktop.desktop',
+      // A deb names its project's page.
+      homepage: 'https://opsconsole.org',
     },
     // http and https make the app a browser macOS can set as the default one; with the HTML document type below.
     protocols: [
@@ -117,8 +119,32 @@ export function builderConfig(env: Env, platform: NodeJS.Platform, version: stri
       executableName: 'ops-console-desktop',
       // Only the Desktop link scheme: Linux picks its default browser elsewhere.
       protocols: [{ name: 'Ops Console', schemes: ['ops-console'] }],
-      target: [{ target: 'AppImage', arch: ['x64', 'arm64'] }],
+      target: [
+        { target: 'deb', arch: ['x64', 'arm64'] },
+        { target: 'AppImage', arch: ['x64', 'arm64'] },
+      ],
       artifactName: artifact,
+      maintainer: 'Ops Console contributors',
     },
+    // A double-click installs it on Debian and Ubuntu, and its AppArmor profile lets Chromium's sandbox start there.
+    // electron-builder's own list leaves out the sound and graphics buffer libraries Electron 45 links to.
+    deb: {
+      packageName: 'ops-console-desktop',
+      depends: [
+        'libasound2t64 | libasound2',
+        'libatspi2.0-0',
+        'libgbm1',
+        'libgtk-3-0',
+        'libnotify4',
+        'libnss3',
+        'libsecret-1-0',
+        'libuuid1',
+        'libxss1',
+        'libxtst6',
+        'xdg-utils',
+      ],
+    },
+    // This runtime carries its own FUSE: the default one needs libfuse2, which Ubuntu no longer comes with.
+    toolsets: { appimage: '1.0.3' },
   };
 }

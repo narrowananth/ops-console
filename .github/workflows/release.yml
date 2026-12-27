@@ -418,8 +418,30 @@ jobs:
           for ($i = 0; $i -lt 30 -and (Test-Path $exe.FullName); $i++) { Start-Sleep -Seconds 1 }
           if (Test-Path $exe.FullName) { throw 'the uninstaller left the app in place' }
 
+  # Each Linux package on Ubuntu 26.04 of its own architecture: apt installs the deb, the app it installs
+  # and the AppImage each open a window and keep running for 15 seconds, and apt removes the deb.
+  desktop-linux:
+    needs: [plan, desktop]
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { arch: x64, runner: ubuntu-26.04 }
+          - { arch: arm64, runner: ubuntu-26.04-arm }
+    runs-on: ${{ matrix.runner }}
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        with:
+          name: desktop-linux
+          path: out
+      - name: Install, open and remove the ${{ matrix.arch }} packages
+        run: sh scripts/desktop/verify-linux.sh out ${{ matrix.arch }}
+
   publish:
-    needs: [plan, build, desktop, desktop-windows]
+    needs: [plan, build, desktop, desktop-windows, desktop-linux]
     # A tag or a nightly: a dry run publishes nothing.
     if: needs.plan.outputs.publish == 'true'
     runs-on: ubuntu-latest

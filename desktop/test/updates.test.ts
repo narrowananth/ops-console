@@ -1,3 +1,4 @@
+import { EventEmitter } from 'node:events';
 import {
   type DesktopUpdateState,
   parsePolicyDocument,
@@ -17,6 +18,7 @@ import {
   INSTALL_APPLY_GRACE_MS,
   type InstallRecord,
   METERED_PAUSE,
+  quitAndInstall,
   RETRY_CHECK_MS,
   type UpdateEnvironment,
   updateBlocker,
@@ -28,6 +30,7 @@ const packaged: UpdateEnvironment = {
   platform: 'darwin',
   disabledByEnv: false,
   appImage: undefined,
+  deb: false,
   signed: true,
   policy: UNMANAGED_UPDATE_POLICY,
 };
@@ -39,10 +42,11 @@ const managed = (updates: object): UpdatePolicy =>
   });
 
 describe('whether the desktop app can update itself', () => {
-  it('can as a signed macOS build, a Windows build or a Linux AppImage', () => {
+  it('can as a signed macOS build, a Windows build, a Linux AppImage or an installed deb', () => {
     expect(updateBlocker(packaged)).toBeNull();
     expect(updateBlocker({ ...packaged, platform: 'win32', signed: false })).toBeNull();
     expect(updateBlocker({ ...packaged, platform: 'linux', appImage: '/home/ada/Ops.AppImage' })).toBeNull();
+    expect(updateBlocker({ ...packaged, platform: 'linux', deb: true })).toBeNull();
   });
 
   it('cannot with the policy off, as a development run, turned off, unpacked on Linux or unsigned on macOS', () => {
@@ -151,6 +155,16 @@ function harness(
     },
   };
 }
+
+describe('Restart on a downloaded build', () => {
+  it('throws what electron-updater reports as an event, and nothing when the install went well', () => {
+    const cancelled = new EventEmitter() as EventEmitter & { quitAndInstall(): void };
+    cancelled.quitAndInstall = () => cancelled.emit('error', new Error('Command pkexec exited with code 126'));
+    expect(() => quitAndInstall(cancelled)).toThrow('Command pkexec exited with code 126');
+    const fine = Object.assign(new EventEmitter(), { quitAndInstall: () => {} });
+    expect(() => quitAndInstall(fine)).not.toThrow();
+  });
+});
 
 describe('the Desktop app updates', () => {
   it('checks 15 seconds after launch and every hour, and downloads a newer build in the background', async () => {

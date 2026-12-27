@@ -14,7 +14,8 @@ import { unzip } from './unzip';
  */
 export type InstallRoute =
   | { kind: 'brew'; args: string[] }
-  | { kind: 'winget'; id: string }
+  /** winget, and the program's own release for when winget fails. */
+  | { kind: 'winget'; id: string; release?: Release }
   | { kind: 'release'; release: Release }
   | { kind: 'npm'; pkg: string }
   /** The distribution's own package manager through the console's `sudo`, while Administrator access is on. */
@@ -85,6 +86,7 @@ const WINGET: Partial<Record<LocalToolId, string>> = {
   glab: 'GLab.GLab',
   uvx: 'astral-sh.uv',
   npx: 'OpenJS.NodeJS.LTS',
+  nginx: 'nginxinc.nginx',
 };
 
 /** Docker Desktop on Windows: shown to run, not installed by the console, since it needs WSL and a restart. */
@@ -94,8 +96,14 @@ const WINGET_BY_HAND: Partial<Record<LocalToolId, string>> = { docker: 'Docker.D
 const goArch = (arch: string, amd64 = 'x86_64') => (arch === 'x64' ? amd64 : arch === 'arm64' ? 'arm64' : null);
 const goOs = (platform: string) => (platform === 'win32' ? 'Windows' : platform === 'linux' ? 'Linux' : null);
 const archive = (platform: string) => (platform === 'win32' ? 'zip' : 'tar.gz');
-/** A Linux build named with `amd64`/`arm64`, as Kubernetes, Helm, HashiCorp, OpenTofu and GitLab name theirs. */
-const linuxArch = (platform: string, arch: string) => (platform === 'linux' ? goArch(arch, 'amd64') : null);
+/** `linux` or `windows` with `amd64` or `arm64`, as Kubernetes, Helm, HashiCorp, OpenTofu, GitLab and GitHub name theirs. */
+const goBuild = (platform: string, arch: string, separator: string) => {
+  const [o, a] = [goOs(platform)?.toLowerCase(), goArch(arch, 'amd64')];
+  return o && a ? `${o}${separator}${a}` : null;
+};
+/** For a program whose only Windows build is x86_64, which Windows on Arm runs too. */
+const x64OnWindows = (platform: string, arch: string) =>
+  goArch(arch) && platform === 'win32' ? 'x86_64' : goArch(arch);
 
 /** A version a publisher names, before it goes into an address. */
 const versionSchema = z.string().regex(/^v?\d+\.\d+\.\d+$/);
@@ -136,10 +144,10 @@ const gitlabLatestSchema = z.object({
 const hashicorpLatestSchema = z.object({ version: versionSchema, is_prerelease: z.boolean() });
 
 /**
- * Builds checked against what each publisher serves (December 2026): github-mcp-server v2.4, pup v3.2, bkt v0.43, gh
- * v2.108, uv 0.14 and OpenTofu v1.13 on GitHub; kubectl v1.38 on dl.k8s.io (`kubectl.sha256` holds the bare hash);
- * Helm v4.3 on get.helm.sh (`.sha256sum` beside each archive); Terraform 1.17 on releases.hashicorp.com (`SHA256SUMS`);
- * glab v1.140 on gitlab.com (`checksums.txt`).
+ * Builds checked against what each publisher serves for Linux and Windows (December 2026): github-mcp-server v2.4, pup
+ * v3.4, bkt v0.46, gh v2.108, uv 0.14 and OpenTofu v1.13 on GitHub; kubectl v1.38 on dl.k8s.io (its `.sha256` holds the
+ * bare hash); Helm v4.3 on get.helm.sh (`.sha256sum` beside each archive); Terraform 1.17 on releases.hashicorp.com
+ * (`SHA256SUMS`); glab v1.141 on gitlab.com (`checksums.txt`).
  */
 const RELEASES: Partial<Record<LocalToolId, Release>> = {
   'github-mcp-server': github('github/github-mcp-server', {
@@ -152,27 +160,24 @@ const RELEASES: Partial<Record<LocalToolId, Release>> = {
   }),
   pup: github('datadog-labs/pup', {
     asset: (v, platform, arch) => {
-      const [o, a] = [goOs(platform), goArch(arch)];
-      // Windows has an x86_64 build only.
-      if (!o || !a || (platform === 'win32' && a !== 'x86_64')) return null;
-      return `pup_${v}_${o}_${a}.${archive(platform)}`;
+      const [o, a] = [goOs(platform), x64OnWindows(platform, arch)];
+      return o && a ? `pup_${v}_${o}_${a}.${archive(platform)}` : null;
     },
     checksums: (v) => `pup_${v}_checksums.txt`,
     bins: ['pup'],
   }),
   bkt: github('avivsinai/bitbucket-cli', {
     asset: (v, platform, arch) => {
-      const [o, a] = [goOs(platform)?.toLowerCase(), goArch(arch)];
-      if (!o || !a || (platform === 'win32' && a !== 'x86_64')) return null;
-      return `bkt_${v}_${o}_${a}.${archive(platform)}`;
+      const [o, a] = [goOs(platform)?.toLowerCase(), x64OnWindows(platform, arch)];
+      return o && a ? `bkt_${v}_${o}_${a}.${archive(platform)}` : null;
     },
     checksums: () => 'checksums.txt',
     bins: ['bkt'],
   }),
   gh: github('cli/cli', {
     asset: (v, platform, arch) => {
-      const a = linuxArch(platform, arch);
-      return a ? `gh_${v}_linux_${a}.tar.gz` : null;
+      const build = goBuild(platform, arch, '_');
+      return build && `gh_${v}_${build}.${archive(platform)}`;
     },
     checksums: (v) => `gh_${v}_checksums.txt`,
     bins: ['gh'],
@@ -180,15 +185,17 @@ const RELEASES: Partial<Record<LocalToolId, Release>> = {
   uvx: github('astral-sh/uv', {
     asset: (_v, platform, arch) => {
       const cpu = arch === 'x64' ? 'x86_64' : arch === 'arm64' ? 'aarch64' : null;
-      return platform === 'linux' && cpu ? `uv-${cpu}-unknown-linux-gnu.tar.gz` : null;
+      if (cpu === null) return null;
+      if (platform === 'win32') return `uv-${cpu}-pc-windows-msvc.zip`;
+      return platform === 'linux' ? `uv-${cpu}-unknown-linux-gnu.tar.gz` : null;
     },
     checksums: () => 'sha256.sum',
     bins: ['uv', 'uvx'],
   }),
   tofu: github('opentofu/opentofu', {
     asset: (v, platform, arch) => {
-      const a = linuxArch(platform, arch);
-      return a ? `tofu_${v}_linux_${a}.tar.gz` : null;
+      const build = goBuild(platform, arch, '_');
+      return build && `tofu_${v}_${build}.${archive(platform)}`;
     },
     checksums: (v) => `tofu_${v}_SHA256SUMS`,
     bins: ['tofu'],
@@ -197,13 +204,16 @@ const RELEASES: Partial<Record<LocalToolId, Release>> = {
     from: 'dl.k8s.io',
     latest: async (download, platform, arch) => {
       const tag = versionSchema.parse((await download('https://dl.k8s.io/release/stable.txt')).toString('utf8').trim());
-      const cpu = linuxArch(platform, arch);
+      const build = goBuild(platform, arch, '/');
       return {
         version: tag.replace(/^v/, ''),
-        url: (file) => `https://dl.k8s.io/release/${tag}/bin/linux/${cpu}/${file}`,
+        url: (file) => `https://dl.k8s.io/release/${tag}/bin/${build}/${file}`,
       };
     },
-    asset: (_v, platform, arch) => (linuxArch(platform, arch) ? 'kubectl' : null),
+    asset: (_v, platform, arch) => {
+      if (goBuild(platform, arch, '/') === null) return null;
+      return platform === 'win32' ? 'kubectl.exe' : 'kubectl';
+    },
     checksums: (_v, asset) => `${asset}.sha256`,
     bins: ['kubectl'],
   },
@@ -214,8 +224,8 @@ const RELEASES: Partial<Record<LocalToolId, Release>> = {
       return { version, url: (file) => `https://get.helm.sh/${file}` };
     },
     asset: (v, platform, arch) => {
-      const a = linuxArch(platform, arch);
-      return a ? `helm-v${v}-linux-${a}.tar.gz` : null;
+      const build = goBuild(platform, arch, '-');
+      return build && `helm-v${v}-${build}.${archive(platform)}`;
     },
     checksums: (_v, asset) => `${asset}.sha256sum`,
     bins: ['helm'],
@@ -231,8 +241,8 @@ const RELEASES: Partial<Record<LocalToolId, Release>> = {
       return { version, url: (file) => `https://releases.hashicorp.com/terraform/${version}/${file}` };
     },
     asset: (v, platform, arch) => {
-      const a = linuxArch(platform, arch);
-      return a ? `terraform_${v}_linux_${a}.zip` : null;
+      const build = goBuild(platform, arch, '_');
+      return build && `terraform_${v}_${build}.zip`;
     },
     checksums: (v) => `terraform_${v}_SHA256SUMS`,
     bins: ['terraform'],
@@ -253,8 +263,8 @@ const RELEASES: Partial<Record<LocalToolId, Release>> = {
       };
     },
     asset: (v, platform, arch) => {
-      const a = linuxArch(platform, arch);
-      return a ? `glab_${v}_linux_${a}.tar.gz` : null;
+      const build = goBuild(platform, arch, '_');
+      return build && `glab_${v}_${build}.${archive(platform)}`;
     },
     checksums: () => 'checksums.txt',
     bins: ['glab'],
@@ -305,10 +315,10 @@ export type LinuxSystem = { manager: SystemManager | null; sudo: boolean };
 const NO_LINUX: LinuxSystem = { manager: null, sudo: false };
 
 /**
- * The route for `id` on this OS. macOS: Homebrew, as always. Windows: winget, else the program's own release. Linux:
- * Homebrew on Linux only where the operator has it; else the distribution's package through the console's `sudo` while
- * Administrator access is on; else AWS's or the program's own build into the user's folders. A program with none of
- * these shows how to install it by hand.
+ * The route for `id` on this OS. macOS: Homebrew, as always. Windows: winget, with the program's own release for when
+ * winget fails, else that release alone. Linux: Homebrew on Linux only where the operator has it; else the
+ * distribution's package through the console's `sudo` while Administrator access is on; else AWS's or the program's own
+ * build into the user's folders. A program with none of these shows how to install it by hand.
  */
 export function installRoute(
   id: LocalToolId,
@@ -321,8 +331,8 @@ export function installRoute(
     kind: 'manual',
     hint: BY_HAND[id] ?? fallback ?? 'Install it by hand',
   });
-  const release = RELEASES[id];
-  const ownRelease = release !== undefined && release.asset('0.0.0', platform, arch) !== null;
+  const published = RELEASES[id];
+  const release = published?.asset('0.0.0', platform, arch) ? published : undefined;
   if (platform === 'darwin') {
     const args = MAC_BREW[id];
     if (args) return { kind: 'brew', args };
@@ -330,8 +340,8 @@ export function installRoute(
   }
   if (platform === 'win32') {
     const wingetId = WINGET[id];
-    if (wingetId) return { kind: 'winget', id: wingetId };
-    if (release && ownRelease) return { kind: 'release', release };
+    if (wingetId) return { kind: 'winget', id: wingetId, release };
+    if (release) return { kind: 'release', release };
     const pkg = NPM[id];
     if (pkg) return { kind: 'npm', pkg };
     return id === 'brew' ? byHand('Not used on Windows: the console installs with winget') : byHand();
@@ -342,7 +352,7 @@ export function installRoute(
   if (linux.manager !== null && pkgs !== undefined && linux.sudo)
     return { kind: 'system', manager: linux.manager, pkgs };
   if (id === 'aws' && awsCpu(arch) !== null) return { kind: 'aws-cli' };
-  if (release && ownRelease) return { kind: 'release', release };
+  if (release) return { kind: 'release', release };
   const pkg = NPM[id];
   if (pkg) return { kind: 'npm', pkg };
   if (id === 'brew') return byHand('Optional on Linux: the console installs every program without it');
@@ -495,6 +505,18 @@ function vendorLinux(id: LocalToolId, arch: string, manager: SystemManager | nul
   }
 }
 
+/** The vendors' own Windows steps, from cloud.google.com/sdk/docs/install and the script cursor.com/install serves. */
+const VENDOR_WINDOWS: Partial<Record<LocalToolId, LocalToolCommand>> = {
+  gcloud: {
+    label: 'Google, in PowerShell',
+    command: [
+      '(New-Object Net.WebClient).DownloadFile("https://dl.google.com/dl/cloudsdk/channels/rapid/GoogleCloudSDKInstaller.exe", "$env:Temp\\GoogleCloudSDKInstaller.exe")',
+      '& $env:Temp\\GoogleCloudSDKInstaller.exe',
+    ].join('\n'),
+  },
+  'cursor-agent': { label: 'Cursor, in PowerShell', command: "irm 'https://cursor.com/install?win32=true' | iex" },
+};
+
 /**
  * The commands that install `id` on this OS, CPU and distribution, from each vendor's own guide, for the operator to
  * run in a terminal. They are shown, never run: the console installs only by the fixed routes above.
@@ -513,7 +535,9 @@ export function installCommands(
   }
   if (platform === 'win32') {
     const wingetId = WINGET[id] ?? WINGET_BY_HAND[id];
-    return wingetId ? [{ label: 'winget', command: `winget install --id ${wingetId} --exact` }] : [];
+    const winget = wingetId ? [{ label: 'winget', command: `winget install --id ${wingetId} --exact` }] : [];
+    const vendor = VENDOR_WINDOWS[id];
+    return vendor ? [...winget, vendor] : winget;
   }
   const pkgs = manager === null ? undefined : SYSTEM[id]?.[manager];
   const distro = manager !== null && pkgs !== undefined ? [systemCommand(manager, pkgs)] : [];
@@ -540,25 +564,59 @@ export function linuxManager(osRelease: string): SystemManager | null {
 /** Runs a program and hands on what it prints as it prints it; rejects when it fails, is missing or runs too long. */
 export type Stream = (file: string, args: string[], onOutput: (text: string) => void) => Promise<void>;
 
+/** A program that ran and ended with a code other than 0. Windows writes its own codes, all above 0xffff, in hex. */
+export class ExitCodeError extends Error {
+  constructor(
+    program: string,
+    readonly code: number | null,
+  ) {
+    super(`${program} exited with code ${code !== null && code > 0xffff ? `0x${code.toString(16)}` : code}`);
+  }
+}
+
 const WINGET_BASE = ['--exact', '--silent', '--accept-package-agreements', '--accept-source-agreements'];
-/** What winget says when a package has no installer for the scope asked for. */
-const NO_USER_INSTALLER = /No applicable installer found/i;
+/** The package has no installer for the scope asked for. */
+const WINGET_NO_INSTALLER = 0x8a150010;
+/** winget refuses a portable package for the user from an elevated process, which the daemon is by default (ADR 0015). */
+const WINGET_USER_SCOPE_ELEVATED = 0x8a15007d;
+
+/** What winget's exit codes mean, from winget-cli's doc/windows/package-manager/winget/returnCodes.md. */
+const WINGET_REASONS = new Map<number | null, string>([
+  [0x8a150006, "the vendor's own installer failed"],
+  [WINGET_NO_INSTALLER, 'the package has no installer for this PC'],
+  [0x8a150011, 'the download does not match its checksum'],
+  [0x8a15002b, 'the package is installed already, but not where the console looks'],
+  [0x8a15003a, "your organization's policy blocks it"],
+  [0x8a150102, 'another install is running: try again once it ends'],
+  [0x8a150105, 'the disk is full'],
+  [0x8a150109, 'restart Windows to finish the install'],
+  [0x8a15010a, 'restart Windows, then try again'],
+  [0x8a15010c, 'the install was cancelled'],
+  [0x8a15010f, "your organization's policy blocks it"],
+]);
+/** A policy's no and the operator's: the program's own release does not go around them. */
+const WINGET_REFUSED = new Set<number | null>([0x8a15003a, 0x8a15010c, 0x8a15010f]);
+
+/** Whether winget failed because the operator or a policy said no. */
+export const wingetRefused = (error: unknown) =>
+  error instanceof Error && error.cause instanceof ExitCodeError && WINGET_REFUSED.has(error.cause.code);
 
 /**
- * `winget install` for the current user, where the package allows it; a package with only a machine-wide installer
- * is installed again without the scope, and Windows asks the operator to allow it.
+ * `winget install` for the current user, where the package allows it. A portable package goes machine-wide when the
+ * daemon is elevated, and a package with only a machine-wide installer is installed again without the scope.
  */
 export async function wingetInstall(id: string, stream: Stream, onOutput: (text: string) => void): Promise<void> {
-  let said = '';
-  const hear = (text: string) => {
-    said = (said + text).slice(-4000);
-    onOutput(text);
-  };
+  const install = (...scope: string[]) => stream('winget', ['install', '--id', id, ...WINGET_BASE, ...scope], onOutput);
   try {
-    await stream('winget', ['install', '--id', id, ...WINGET_BASE, '--scope', 'user'], hear);
+    await install('--scope', 'user').catch((error: unknown) => {
+      const code = error instanceof ExitCodeError ? error.code : null;
+      if (code === WINGET_USER_SCOPE_ELEVATED) return install('--scope', 'machine');
+      if (code === WINGET_NO_INSTALLER) return install();
+      throw error;
+    });
   } catch (error) {
-    if (!NO_USER_INSTALLER.test(said)) throw error;
-    await stream('winget', ['install', '--id', id, ...WINGET_BASE], onOutput);
+    const reason = error instanceof ExitCodeError ? WINGET_REASONS.get(error.code) : undefined;
+    throw reason === undefined ? error : new Error(`winget: ${reason}`, { cause: error });
   }
 }
 
@@ -615,8 +673,9 @@ function checksumOf(sums: string, name: string): string | undefined {
 
 /**
  * Installs a program from its publisher's latest build for this OS and CPU, checked against the SHA-256 the publisher
- * lists, and copies its programs into `binDir`. A `.tar.gz` unpacks with `tar`, as does a zip on Windows; a zip
- * elsewhere unpacks in the daemon, since Linux may lack `unzip`. Any other file is the program itself.
+ * lists, and copies its programs into `binDir`. A `.tar.gz` unpacks with `tar`; a zip unpacks in the daemon, since Linux
+ * may lack `unzip` and Git's `tar`, which reads no zip, may come first on a Windows PATH. Any other file is the program
+ * itself.
  */
 export async function installRelease(
   release: Release,
@@ -640,8 +699,8 @@ export async function installRelease(
   try {
     const unpacked = path.join(work, 'unpacked');
     await mkdir(unpacked);
-    if (name.endsWith('.zip') && platform !== 'win32') await unzip(bytes, unpacked);
-    else if (name.endsWith('.zip') || name.endsWith('.tar.gz')) {
+    if (name.endsWith('.zip')) await unzip(bytes, unpacked);
+    else if (name.endsWith('.tar.gz')) {
       const file = path.join(work, name);
       await writeFile(file, bytes);
       await execProgram('tar', ['-xf', file, '-C', unpacked], { timeout: 120_000 });

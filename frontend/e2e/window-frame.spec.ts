@@ -79,44 +79,81 @@ test('on a Mac nothing sits under the traffic lights, with the sidebar open or a
   expect(await underLights()).toEqual([]);
 });
 
-test('on a Mac the logo shows beside the traffic lights, under them as icons, and at its own place in full screen', async ({
+/** Where the sidebar's logo, icons and names sit: each icon's centre and size, each name's left edge, each row's box. */
+const sidebarRows = (page: Page) =>
+  page.evaluate(() => {
+    const sidebar = document.querySelector('[data-slot="sidebar"]');
+    if (!sidebar) throw new Error('no sidebar');
+    const left = sidebar.getBoundingClientRect().left;
+    const logo = sidebar.querySelector('[aria-label="Ops Console logo"]')?.getBoundingClientRect();
+    if (!logo) throw new Error('no logo');
+    const rows = [
+      ...sidebar.querySelectorAll('[data-slot="sidebar-row"], [aria-label="New Session"], [aria-label="Search"]'),
+    ];
+    return {
+      width: sidebar.getBoundingClientRect().width,
+      logo: { centre: logo.left + logo.width / 2 - left, top: logo.top, width: logo.width, height: logo.height },
+      name: sidebar.querySelector('[data-slot="sidebar-name"]')?.getBoundingClientRect().left ?? null,
+      rows: rows.map((row) => {
+        const box = row.getBoundingClientRect();
+        const icon = row.querySelector('svg')?.getBoundingClientRect();
+        const label = [...row.querySelectorAll('span')].find(
+          (one) => one.children.length === 0 && (one.textContent ?? '').length > 2 && !one.ariaHidden,
+        );
+        return {
+          row: row.getAttribute('aria-label') ?? row.textContent,
+          width: box.width,
+          height: box.height,
+          centre: box.left + box.width / 2 - left,
+          icon: icon ? { centre: icon.left + icon.width / 2 - left, width: icon.width } : null,
+          label: label ? label.getBoundingClientRect().left - left : null,
+        };
+      }),
+    };
+  });
+
+for (const os of ['darwin', 'win32', null] as const)
+  test(`the sidebar's logo, icons and names share two columns, and as icons every tile is one size (${os ?? 'browser'})`, async ({
+    page,
+  }) => {
+    await open(page, os);
+    const wide = await sidebarRows(page);
+    expect(wide.rows.length).toBeGreaterThanOrEqual(9);
+    for (const row of wide.rows) {
+      expect(row.height, `${row.row} height`).toBe(36);
+      expect(row.icon?.width, `${row.row} icon`).toBe(18);
+      expect(Math.abs((row.icon?.centre ?? 0) - wide.logo.centre), `${row.row} icon column`).toBeLessThanOrEqual(0.5);
+      expect(Math.abs((row.label ?? 0) - (wide.name ?? 0)), `${row.row} name column`).toBeLessThanOrEqual(0.5);
+    }
+
+    await page.keyboard.press('ControlOrMeta+b');
+    await expect.poll(async () => (await sidebarRows(page)).width).toBeLessThan(100);
+    const narrow = await sidebarRows(page);
+    expect([narrow.logo.width, narrow.logo.height]).toEqual([36, 36]);
+    for (const row of narrow.rows) {
+      expect([row.width, row.height], `${row.row} tile`).toEqual([36, 36]);
+      expect(row.icon?.width, `${row.row} icon`).toBe(18);
+      expect(Math.abs(row.centre - narrow.logo.centre), `${row.row} centre`).toBeLessThanOrEqual(0.5);
+    }
+  });
+
+test('on a Mac the logo sits under the traffic lights, and moves up to the browser’s place in full screen', async ({
   page,
 }) => {
   await open(page, 'darwin');
-  const logo = page.getByRole('img', { name: 'Ops Console logo' });
-  const name = page.locator('[data-slot="sidebar"]').getByText('Ops Console', { exact: true });
   const fullScreen = (on: boolean) =>
     page.evaluate((to) => (window as unknown as { setFullScreen: (on: boolean) => void }).setFullScreen(to), on);
-  const box = async () => {
-    const [mark, sidebar] = [await logo.boundingBox(), await page.locator('[data-slot="sidebar"]').boundingBox()];
-    if (!mark || !sidebar) throw new Error('no logo or no sidebar');
-    return {
-      ...mark,
-      right: mark.x + mark.width,
-      bottom: mark.y + mark.height,
-      offCentre: Math.abs(mark.x + mark.width / 2 - sidebar.width / 2),
-    };
-  };
-
-  const beside = await box();
-  expect(beside.x).toBeGreaterThanOrEqual(76);
-  expect(beside.bottom).toBeLessThanOrEqual(40);
-  expect((await name.boundingBox())?.x).toBeGreaterThan(beside.right);
+  const before = await sidebarRows(page);
+  expect(before.logo.top).toBeGreaterThanOrEqual(40);
 
   await fullScreen(true);
-  await expect.poll(async () => (await box()).x).toBeLessThan(30);
-  expect((await name.boundingBox())?.x).toBeLessThan(76);
-
-  await page.keyboard.press('ControlOrMeta+b');
-  await page.waitForTimeout(400);
-  const alone = await box();
-  expect(alone.bottom).toBeLessThanOrEqual(56);
-  expect(alone.offCentre).toBeLessThanOrEqual(1);
+  await expect.poll(async () => (await sidebarRows(page)).logo.top).toBeLessThan(40);
+  const full = await sidebarRows(page);
+  expect(full.logo.centre).toBe(before.logo.centre);
+  expect(full.name).toBe(before.name);
 
   await fullScreen(false);
-  await expect.poll(async () => (await box()).y).toBeGreaterThanOrEqual(34);
-  await page.waitForTimeout(400);
-  expect((await box()).offCentre).toBeLessThanOrEqual(1);
+  await expect.poll(async () => (await sidebarRows(page)).logo.top).toBe(before.logo.top);
 });
 
 test('on Windows the page keeps its buttons clear of the window buttons', async ({ page }) => {
@@ -134,6 +171,68 @@ test('on Windows the page keeps its buttons clear of the window buttons', async 
   );
   expect(under).toEqual([]);
 });
+
+/** The page's top row: its box, the line under it, where its title starts and how far its last button ends from the right. */
+const topRow = (page: Page) =>
+  page.getByRole('main').evaluate((main) => {
+    const row = main.querySelector('header');
+    const title = row?.querySelector('h1, h2')?.getBoundingClientRect();
+    const button = [...(row?.querySelectorAll('button') ?? [])].at(-1)?.getBoundingClientRect();
+    if (!row || !title) throw new Error('no top row');
+    const box = row.getBoundingClientRect();
+    return {
+      top: box.top,
+      height: box.height,
+      line: getComputedStyle(row).borderBottomWidth,
+      title: title.left - main.getBoundingClientRect().left,
+      titleCentre: title.top + title.height / 2,
+      buttonEnd: button ? window.innerWidth - button.right : null,
+    };
+  });
+
+test('on Windows every page has the same top row, its line under the window buttons and not behind them', async ({
+  page,
+}) => {
+  for (const path of ['/monitor', '/integrations', '/repos', '/skills', '/activity', '/settings']) {
+    await open(page, 'win32', path);
+    const row = await topRow(page);
+    expect({ path, ...row }).toMatchObject({ path, top: 0, height: 41, line: '1px', title: 24 });
+  }
+});
+
+/** The window's own answer to where its title bar area ends, `buttons` px from the right. */
+const windowButtons = (page: Page, buttons: number) =>
+  page.addInitScript((width) => {
+    Object.defineProperty(navigator, 'windowControlsOverlay', {
+      value: {
+        getTitlebarAreaRect: () => new DOMRect(0, 0, window.innerWidth - width, 40),
+        addEventListener: () => undefined,
+        removeEventListener: () => undefined,
+      },
+    });
+  }, buttons);
+
+for (const [says, room] of [
+  [103, 140],
+  [180, 180],
+] as const)
+  test(`on Windows a Session's buttons end before the window buttons when the window says ${says} px`, async ({
+    page,
+    request,
+  }) => {
+    const headers = { authorization: `Bearer ${daemon.token}` };
+    const made = await request.post(`${daemon.url}/api/sessions`, { headers, data: { kind: 'anonymous' } });
+    const { id } = (await made.json()).data as { id: string };
+    await windowButtons(page, says);
+    await open(page, 'win32', `/sessions?session=${id}`);
+    await expect(page.getByRole('button', { name: 'Session', exact: true })).toBeVisible();
+    const row = await topRow(page);
+    expect(row).toMatchObject({ top: 0, height: 41, line: '1px' });
+    expect(row.buttonEnd).toBeGreaterThanOrEqual(room);
+    const list = await page.getByRole('heading', { name: 'Sessions', exact: true }).last().boundingBox();
+    expect(Math.abs((list?.y ?? 0) + (list?.height ?? 0) / 2 - row.titleCentre)).toBeLessThanOrEqual(1);
+    await request.delete(`${daemon.url}/api/sessions/${id}`, { headers });
+  });
 
 test('a browser tab keeps the page as it was', async ({ page }) => {
   await open(page, null);

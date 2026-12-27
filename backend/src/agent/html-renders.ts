@@ -15,7 +15,7 @@ import {
   privateAddressesIn,
 } from '@ops-console/shared';
 import { and, asc, eq } from 'drizzle-orm';
-import { type Browser, chromium } from 'playwright-core';
+import type { Browser } from 'playwright-core';
 import { chromeSandbox, findChrome, startFailure } from '../browser/browser-options';
 import { DATA_DIR } from '../common/data-dir';
 import { ApiError } from '../common/errors';
@@ -585,6 +585,8 @@ export class HtmlRenders {
       const proxy = await startPublicProxy();
       let browser: Browser | undefined;
       try {
+        // Loaded with the first page: Playwright's code takes over 50 ms of the daemon's start to read.
+        const { chromium } = await import('playwright-core');
         browser = await chromium
           .launch({
             executablePath: executable,

@@ -9,6 +9,7 @@ import { cp, mkdir, readdir, readFile, rm, symlink, writeFile } from 'node:fs/pr
 import path from 'node:path';
 import { buildAppBundle } from './app-bundle.mjs';
 import { pinnedInstall, unpinned } from './pinned-packages.mjs';
+import { pruneApp } from './prune.mjs';
 import { addWindowsRuntime } from './windows-runtime.mjs';
 
 const repo = path.resolve(import.meta.dirname, '..');
@@ -92,6 +93,7 @@ if (strays.length > 0) throw new Error(`not the versions pnpm-lock.yaml pins: ${
 for (const file of await readdir(path.join(app, 'node_modules'))) {
   if (file.startsWith('.')) await rm(path.join(app, 'node_modules', file), { recursive: true });
 }
+await pruneApp(app, platform, arch);
 
 // This Node's own build for this OS, checked against nodejs.org's published sums.
 const nodeOs = { darwin: 'darwin', linux: 'linux', win32: 'win' }[platform];

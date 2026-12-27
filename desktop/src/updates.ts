@@ -24,14 +24,38 @@ export const METERED_PAUSE = 'Paused on a metered connection: Download fetches i
 /** An install that has not taken this long after its restart did not apply. */
 export const INSTALL_APPLY_GRACE_MS = 5 * 60_000;
 
+type Installer = {
+  quitAndInstall(silent: boolean, runAfter: boolean): void;
+  on(event: 'error', listener: (error: Error) => void): unknown;
+  off(event: 'error', listener: (error: Error) => void): unknown;
+};
+
+/**
+ * Restarts on the downloaded build. electron-updater reports an install that failed, such as one whose password prompt
+ * was cancelled, as an `error` event and returns, so this throws it.
+ */
+export function quitAndInstall(updater: Installer): void {
+  const errors: Error[] = [];
+  const note = (error: Error) => errors.push(error);
+  updater.on('error', note);
+  try {
+    updater.quitAndInstall(true, true);
+  } finally {
+    updater.off('error', note);
+  }
+  if (errors[0]) throw errors[0];
+}
+
 export type UpdateEnvironment = {
   /** A packaged build; `pnpm desktop` runs Electron on the source and never updates. */
   packaged: boolean;
   platform: NodeJS.Platform;
   /** `OPS_CONSOLE_DISABLE_AUTO_UPDATE` set to anything but empty. */
   disabledByEnv: boolean;
-  /** The AppImage file a Linux build runs from; unset for an unpacked copy. */
+  /** The AppImage file a Linux build runs from; unset for an installed deb or an unpacked copy. */
   appImage: string | undefined;
+  /** Whether a Linux build was installed from the deb, which electron-builder marks in the app's resources. */
+  deb: boolean;
   /** Whether the build was signed. macOS refuses to let an unsigned app replace itself. */
   signed: boolean;
   /** The Managed policy's `limits.updates`. */
@@ -44,8 +68,8 @@ export function updateBlocker(env: UpdateEnvironment): string | null {
   if (!env.packaged)
     return 'Automatic updates are only available in packaged builds; a development run does not update itself.';
   if (env.disabledByEnv) return 'Automatic updates are turned off by OPS_CONSOLE_DISABLE_AUTO_UPDATE.';
-  if (env.platform === 'linux' && !env.appImage) {
-    return 'Only the AppImage updates itself. If you extracted it, point your shortcut at the original AppImage, or download the new one from the releases page.';
+  if (env.platform === 'linux' && !env.appImage && !env.deb) {
+    return 'Only the .deb package and the AppImage update themselves. If you extracted it, point your shortcut at the original AppImage, or download the new one from the releases page.';
   }
   if (env.platform === 'darwin' && !env.signed) {
     return 'This build is not signed, so macOS will not let it replace itself. Download the new version from the releases page.';

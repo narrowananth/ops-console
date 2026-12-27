@@ -673,7 +673,7 @@ export function SessionView({ id, onGone, onPopOut }: { id: string; onGone: () =
         <ActionCommands sessionId={session.id} onRan={showTerminals} />
       )}
       <div className="flex h-full min-h-0 flex-col">
-        <header className="window-drag window-end flex min-h-(--window-row,0px) items-center gap-2.5 border-b border-line px-6 py-2.5">
+        <header className="window-drag window-end flex h-10 min-h-(--window-row,0px) flex-none items-center gap-2.5 border-b border-line px-6">
           <span className="flex-none text-sm text-neutral-700">{repo ? `${repo.name} /` : 'No Repo /'}</span>
           <h2 className="m-0 min-w-0 truncate text-sm font-semibold" title={session.title}>
             {session.title}

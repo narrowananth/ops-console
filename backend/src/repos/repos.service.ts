@@ -73,10 +73,9 @@ export class ReposService implements OnApplicationBootstrap {
     registry.register({ key: REPOS_SETTING, schema: reposSettingSchema, default: REPOS_SETTING_DEFAULT });
   }
 
-  /** The pull request list reads the stored host and slug, so they are right before anyone opens the Repos page. */
-  async onApplicationBootstrap(): Promise<void> {
-    this.syncedAt = Date.now();
-    await this.syncRemotes();
+  /** The pull request list reads the stored host and slug, so they are followed before anyone opens the Repos page. */
+  onApplicationBootstrap(): void {
+    this.syncInBackground();
   }
 
   /** The remotes are followed in the background, so a list waits for no git process beyond its own reads. */

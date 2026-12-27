@@ -85,7 +85,7 @@ an Anonymous Session can move into a Repo with `join_repo`.
 
 ### Repo follows its host's owner
 
-20. At start, and in the background when the list is read at most once a minute, a Repo whose `origin` now names a known
+20. In the background, at start and when the list is read, at most once a minute, a Repo whose `origin` now names a known
     host takes that host and `owner/name`. A missing folder, or an `origin` on no known host, changes nothing. The
     folder's `origin` is never edited.
 21. When an owner's pull request list holds a repository under an owner no imported Repo has, and exactly one imported

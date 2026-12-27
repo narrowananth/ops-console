@@ -2,29 +2,23 @@ import type { ReactNode } from 'react';
 import { ManagedSetting } from '../settings/managed-setting';
 import { windowOs } from './window-frame';
 
-type Width = 'full' | 'narrow' | 'wide' | 'xwide';
-
-const WIDTH: Record<Width, string> = { full: '', narrow: 'max-w-250', wide: 'max-w-280', xwide: 'max-w-350' };
-
 /**
  * A sidebar page. The sidebar already names the page, so a page with no actions has no bar: its title stays as a
  * hidden h1 and the body takes the whole height. A page with actions gets one slim bar, the title small on the left
- * (the line under it is the tooltip) and the actions on the right. A page whose body is one centered column passes
- * its width, so the bar lines up with the column. In the Desktop app on Windows and Linux every page has the bar, for
- * the window buttons at its right, unless its own top row leaves room for them (`ownTop`).
+ * (the line under it is the tooltip) and the actions on the right; the title starts at the same place on every page.
+ * In the Desktop app on Windows and Linux every page has the bar, for the window buttons at its right, unless its own
+ * top row leaves room for them (`ownTop`).
  */
 export function Page({
   title,
   sub,
   actions,
-  width = 'full',
   ownTop = false,
   children,
 }: {
   title: string;
   sub: string;
   actions?: ReactNode;
-  width?: Width;
   ownTop?: boolean;
   children: ReactNode;
 }) {
@@ -33,36 +27,17 @@ export function Page({
   return (
     <div data-slot="page" className="flex min-h-0 min-w-0 flex-1 flex-col">
       {actions || underButtons ? (
-        <header className="window-drag window-end h-10 min-h-(--window-row,0px) flex-none border-b border-line">
-          <div className={`mx-auto flex h-full w-full items-center gap-2 px-8 ${WIDTH[width]}`}>
-            <h1 title={sub} className="m-0 flex-none text-[13px] whitespace-nowrap">
-              {title}
-            </h1>
-            <span className="flex-1" />
-            <div className="flex items-center gap-2 [&>button]:py-1 [&>button]:text-[13px]">{actions}</div>
-          </div>
+        <header className="window-drag window-end flex h-10 min-h-(--window-row,0px) flex-none items-center gap-2 border-b border-line px-6">
+          <h1 title={sub} className="m-0 flex-none text-[13px] whitespace-nowrap">
+            {title}
+          </h1>
+          <span className="flex-1" />
+          <div className="flex items-center gap-2 [&>button]:py-1 [&>button]:text-[13px]">{actions}</div>
         </header>
       ) : (
         <h1 className="sr-only">{title}</h1>
       )}
       <div className="flex min-h-0 flex-1 overflow-auto">{children}</div>
-    </div>
-  );
-}
-
-/** A settings-style page body: a readable column, centered, with room around it. */
-export function PageColumn({
-  children,
-  wide = false,
-  xwide = false,
-}: {
-  children: ReactNode;
-  wide?: boolean;
-  xwide?: boolean;
-}) {
-  return (
-    <div className={`mx-auto w-full self-start px-8 py-7 ${WIDTH[xwide ? 'xwide' : wide ? 'wide' : 'narrow']}`}>
-      {children}
     </div>
   );
 }

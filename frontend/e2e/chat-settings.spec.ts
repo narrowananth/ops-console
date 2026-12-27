@@ -16,7 +16,8 @@ const daemon: { url: string; token: string } = JSON.parse(readFileSync(DAEMON_FI
 const T0 = '2026-11-06T10:00:00.000Z';
 const T1 = '2026-11-06T10:01:05.000Z';
 
-test.use({ storageState: { cookies: [], origins: [] } });
+// A settings tab slides in; a list opened on the way closes when the page also scrolls.
+test.use({ storageState: { cookies: [], origins: [] }, contextOptions: { reducedMotion: 'reduce' } });
 
 const step = (id: string, status: 'completed' | 'failed') => ({
   kind: 'step',

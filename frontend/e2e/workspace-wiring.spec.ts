@@ -206,7 +206,8 @@ test('a terminal finds, clears, adds its lines to chat, splits down and moves in
   // Add to chat puts the selected lines in the composer as a Cite naming the terminal.
   const terminal = dock.locator('[data-process]').first();
   // On macOS a right click selects the word under it, so this one lands past the end of a short printed line. In a full
-  // terminal the lines move a moment after the find bar closes, so a click that hit another line is made again.
+  // terminal the lines move a moment after the find bar closes, so a click that hit another line is made again. A right
+  // click on a blank keeps the word an earlier one selected, so a plain click clears it first.
   const addToChat = page.getByRole('menuitem', { name: 'Add to chat' });
   await expect(async () => {
     if (await addToChat.isVisible()) await page.keyboard.press('Escape');
@@ -216,6 +217,7 @@ test('a terminal finds, clears, adds its lines to chat, splits down and moves in
       .first()
       .boundingBox();
     if (!line) throw new Error('no printed line');
+    await page.mouse.click(line.x + line.width / 2, line.y + line.height / 2);
     await page.mouse.click(line.x + line.width / 2, line.y + line.height / 2, { button: 'right' });
     await expect(addToChat).toBeDisabled({ timeout: 1_000 });
   }).toPass({ timeout: 15_000 });
