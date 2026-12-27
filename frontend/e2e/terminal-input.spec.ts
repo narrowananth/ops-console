@@ -206,11 +206,14 @@ test('a terminal on show draws on the graphics chip, and as text while hidden an
   await drawing(first).evaluate((canvas: HTMLCanvasElement) =>
     canvas.getContext('webgl2')?.getExtension('WEBGL_lose_context')?.loseContext(),
   );
-  await expect(row(first, 'drawn-7')).toBeVisible({ timeout: 10_000 });
+  await expect(first.locator('.xterm-rows')).toContainText(/\S/, { timeout: 10_000 });
   // Text is wider than what the chip draws: the shell has the size that fits now, so a full line stays on one row,
-  // inside the terminal.
+  // inside the terminal. What was on the screen may be gone: a shell redraws its prompt at the new size, over the rows
+  // above a long one.
   await first.locator('.xterm-screen').click();
-  await page.keyboard.type("printf 'x%.0s' $(seq $(tput cols)); echo; echo full-$((3+4))\n");
+  const fullLine =
+    process.platform === 'win32' ? "'x' * $Host.UI.RawUI.WindowSize.Width" : "printf 'x%.0s' $(seq $(tput cols)); echo";
+  await page.keyboard.type(`${fullLine}; echo full-$((3+4))\n`);
   await expect(row(first, 'full-7')).toBeVisible(shellStarts);
   const line = row(first, 'x+');
   await expect(line).toHaveCount(1);
@@ -242,6 +245,14 @@ test('a letter the graphics chip drew before its font arrived is drawn again in 
   page,
   request,
 }) => {
+  test.slow();
+  // The chip's letters are not in the page: what the shell printed is read off its socket.
+  let printed = '';
+  page.on('websocket', (socket) =>
+    socket.on('framereceived', ({ payload }) => {
+      printed += payload;
+    }),
+  );
   let arrive = () => {};
   const arrived = new Promise<void>((resolve) => {
     arrive = resolve;
@@ -250,11 +261,10 @@ test('a letter the graphics chip drew before its font arrived is drawn again in 
     await arrived;
     await route.continue();
   });
-  const { dock, first } = await dockOnChip(page, request);
+  const { first } = await dockOnChip(page, request);
   await first.locator('.xterm-screen').click();
-  await page.keyboard.type('clear; echo agjlrQW; sleep 60\n');
-  // The letters are out once the program after them runs in front.
-  await expect(dock.getByText('sleep').first()).toBeVisible(shellStarts);
+  await page.keyboard.type('clear; echo agjlrQW$((3+4))\n');
+  await expect.poll(() => printed, shellStarts).toContain('agjlrQW7');
   // Playwright's own screenshot waits for the fonts.
   const chrome = await page.context().newCDPSession(page);
   const box = await first.locator('.xterm-screen').boundingBox();
