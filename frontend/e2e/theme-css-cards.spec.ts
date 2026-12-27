@@ -5,6 +5,10 @@ import { DAEMON_FILE } from './global-setup';
 
 const daemon: { url: string; token: string } = JSON.parse(readFileSync(DAEMON_FILE, 'utf8'));
 const NOW = '2026-11-03T09:00:00.000Z';
+
+// The words' fade from one colour to the next repaints a card's edge a shade off, and a picture here must match exactly.
+test.use({ contextOptions: { reducedMotion: 'reduce' } });
+
 const SHOTS = process.env.THEME_CARD_SHOTS;
 
 const REPO = {
