@@ -1,13 +1,13 @@
 {
-  "version": "3.1.3",
+  "version": "3.1.4",
   "description": "Desktop app for the Ops Console daemon",
   "homepage": "https://opsconsole.org",
   "license": "MIT",
   "depends": "ops-console",
   "architecture": {
     "64bit": {
-      "url": "https://github.com/narrowananth/ops-console/releases/download/v3.1.3/ops-console-desktop-win-x64.exe#/dl.7z",
-      "hash": "922942319dfc1adb2597e4ab50ae7bd906b0d56629fad913045098c17deafc09",
+      "url": "https://github.com/narrowananth/ops-console/releases/download/v3.1.4/ops-console-desktop-win-x64.exe#/dl.7z",
+      "hash": "6b2027557ca903fc1a9ac72739c6d5a52dee0023aa7e8c6d6a113d8755be8983",
       "installer": {
         "script": [
           "Expand-7zipArchive \"$dir\\$PLUGINSDIR\\app-64.7z\" \"$dir\"",
@@ -16,8 +16,8 @@
       }
     },
     "arm64": {
-      "url": "https://github.com/narrowananth/ops-console/releases/download/v3.1.3/ops-console-desktop-win-arm64.exe#/dl.7z",
-      "hash": "6dc0117ed422b95e6714a15c7724ff17907b6f03995acd70f5714d8d44f1e87b",
+      "url": "https://github.com/narrowananth/ops-console/releases/download/v3.1.4/ops-console-desktop-win-arm64.exe#/dl.7z",
+      "hash": "dd399b468024d790c3fab400926d5aa699e0b811f528e9285de15774709a4b12",
       "installer": {
         "script": [
           "Expand-7zipArchive \"$dir\\$PLUGINSDIR\\app-arm64.7z\" \"$dir\"",
