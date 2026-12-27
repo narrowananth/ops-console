@@ -37,9 +37,7 @@ Session changed from one Diff source, and lets the operator comment on picked li
    files' paths and text, one approval per Repo. An unapproved or changed hook stops before anything runs with
    `push_hooks_unapproved`; the panel shows the files (with nothing out of sight, as on an Approval card) and
    Approve and push. Scripts and programs the hook starts are outside the approval: they run as they are at each push, a
-   change in them asks nothing, and the panel says so. A push with its hook gets an hour, a commit 15 minutes. Both,
-   the install before a commit and a clone give way to the console on a full machine as an agent does
-   (`agent-runs.md` 2).
+   change in them asks nothing, and the panel says so. A push with its hook gets an hour, a commit 15 minutes.
 8. A push is never forced. A branch that moved on origin is rebased onto it and pushed again, up to 3 times; a rebase
    that conflicts is aborted with `branch_moved` and nothing pushed. The hook is compared with the approved text before
    each push. One the rebase changed stops the action with `push_hooks_unapproved` and nothing pushed; the branch stays

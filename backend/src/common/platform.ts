@@ -56,45 +56,6 @@ export function findOnPath(name: string, platform: string = process.platform, en
 }
 
 /**
- * `command` started so that the console goes first on a full machine: agents and a Repo's hooks run builds and tests
- * that take every core. What the program starts keeps its rank. macOS ranks by quality of service, behind every app the
- * operator uses, and a nice value moves nothing there; Linux by nice value, which a desktop may count only among the
- * console's own programs; Windows has no command that starts a program so and stays out of its way: `yieldRunning` ranks
- * it once it runs. A program that is not there is left as it is, so its own start fails and names it.
- */
-export function yielding(
-  command: string,
-  args: readonly string[],
-  env: Env = process.env,
-  platform: string = process.platform,
-): { command: string; args: string[] } {
-  const ranked =
-    platform === 'darwin'
-      ? ['/usr/sbin/taskpolicy', '-c', 'utility']
-      : platform === 'linux'
-        ? ['nice', '-n', '10']
-        : [];
-  const [ranker, ...rank] = ranked;
-  const found = path.isAbsolute(command) ? runnable(command, false) : findOnPath(command, platform, env) !== null;
-  return ranker === undefined || !found
-    ? { command, args: [...args] }
-    : { command: ranker, args: [...rank, command, ...args] };
-}
-
-/**
- * The Windows half of `yielding`, for the program that just started as `pid`: below normal, behind the console and every
- * app the operator uses. Windows starts what such a program starts below normal too.
- */
-export function yieldRunning(pid: number | undefined): void {
-  if (process.platform !== 'win32' || pid === undefined) return;
-  try {
-    os.setPriority(pid, os.constants.priority.PRIORITY_BELOW_NORMAL);
-  } catch {
-    // It ended already.
-  }
-}
-
-/**
  * The shell a Terminal opens: `$SHELL` on macOS and Linux, else zsh on macOS and bash on Linux. On Windows
  * PowerShell 7 (`pwsh`) when it is on the PATH, else the Windows PowerShell every Windows has.
  */

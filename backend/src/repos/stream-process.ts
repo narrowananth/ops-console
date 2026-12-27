@@ -1,5 +1,4 @@
 import { spawn } from 'node:child_process';
-import { yielding, yieldRunning } from '../common/platform';
 
 export type OutputStream = 'stdout' | 'stderr';
 
@@ -14,8 +13,7 @@ const TAIL_LINES = 40;
 /**
  * Runs `bin` with `args` in `cwd` and hands each line it prints to `onLine` as it comes; carriage-return progress
  * (`50%\r60%\r`) counts as lines too. Resolves with the exit code and the last lines, never rejects: the caller decides
- * what a code means. `timeout` kills the process tree's leader. The process ranks below the console (`yielding`): a
- * Repo's hook may run its whole test suite.
+ * what a code means. `timeout` kills the process tree's leader.
  */
 export function streamProcess(
   bin: string,
@@ -31,14 +29,12 @@ export function streamProcess(
   return new Promise((resolve) => {
     const tail: string[] = [];
     let timedOut = false;
-    const ranked = yielding(bin, args, options.env);
-    const child = spawn(ranked.command, ranked.args, {
+    const child = spawn(bin, args, {
       cwd: options.cwd,
       env: options.env,
       stdio: ['ignore', 'pipe', 'pipe'],
       ...(options.signal ? { signal: options.signal } : {}),
     });
-    yieldRunning(child.pid);
     const timer =
       options.timeout === undefined
         ? null
