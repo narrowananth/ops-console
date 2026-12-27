@@ -2,7 +2,7 @@ import { existsSync } from 'node:fs';
 import { chmod, mkdir, readFile, writeFile } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, onTestFinished } from 'vitest';
 import { ClaudeAgentSdk } from '../src/agent/agent-sdk';
 import { CodexAppServer, codexBinary, pinnedCodex } from '../src/agent/drivers/codex-app-server';
 import { cliEnv } from '../src/agent/integration-cli';
@@ -619,47 +619,45 @@ cat > /dev/null`,
     },
   );
 
-  // A suite that runs below normal itself starts everything there.
-  const belowNormal = os.constants.priority.PRIORITY_BELOW_NORMAL;
-  it.runIf(!POSIX_HOST && os.getPriority() < belowNormal)(
-    'ranks them below normal on Windows, and what each starts',
-    async () => {
-      const dir = await tempDir('rank-');
-      const rank = `require('node:child_process').execFileSync(process.execPath, ['-p', 'os.getPriority()']).toString().trim()`;
-      const answering = async (name: string, answer: string) => {
-        const file = path.join(dir, name);
-        await writeFile(
-          file,
-          `import { createRequire } from 'node:module';
+  it.runIf(!POSIX_HOST)('ranks them below normal on Windows, and what each starts', async () => {
+    const belowNormal = os.constants.priority.PRIORITY_BELOW_NORMAL;
+    const dir = await tempDir('rank-');
+    const rank = `require('node:child_process').execFileSync(process.execPath, ['-p', 'os.getPriority()']).toString().trim()`;
+    const answering = async (name: string, answer: string) => {
+      const file = path.join(dir, name);
+      await writeFile(
+        file,
+        `import { createRequire } from 'node:module';
 const require = createRequire(import.meta.url);
 process.stdin.once('data', (line) => {
   const request = JSON.parse(line);
   console.log(JSON.stringify(${answer}));
 });`,
-        );
-        return file;
-      };
-
-      const claude = await answering(
-        'claude.mjs',
-        `{ type: 'control_response', response: { subtype: 'success', request_id: request.request_id, response: { commands: [], models: [{ value: ${rank}, displayName: '', description: '' }] } } }`,
       );
-      const models = await new ClaudeAgentSdk().supportedModels(
-        { cwd: dir, pathToClaudeCodeExecutable: claude },
-        10_000,
-      );
-      expect(models.map(({ value }) => Number(value))).toEqual([belowNormal]);
+      return file;
+    };
+    // A CI runner starts its jobs below normal, and a program starts at the rank of the one that starts it.
+    const own = os.getPriority();
+    os.setPriority(os.constants.priority.PRIORITY_NORMAL);
+    onTestFinished(() => os.setPriority(own));
+    expect(os.getPriority()).toBeLessThan(belowNormal);
 
-      const codex = await answering('codex.mjs', `{ id: request.id, result: ${rank} }`);
-      const server = CodexAppServer.start({ command: process.execPath, args: [codex] }, dir, []);
-      expect(Number(await server.request('rank', {}))).toBe(belowNormal);
-      server.close();
-      await server.exited;
+    const claude = await answering(
+      'claude.mjs',
+      `{ type: 'control_response', response: { subtype: 'success', request_id: request.request_id, response: { commands: [], models: [{ value: ${rank}, displayName: '', description: '' }] } } }`,
+    );
+    const models = await new ClaudeAgentSdk().supportedModels({ cwd: dir, pathToClaudeCodeExecutable: claude }, 10_000);
+    expect(models.map(({ value }) => Number(value))).toEqual([belowNormal]);
 
-      const hook = await streamProcess(process.execPath, ['-p', rank], { cwd: dir, env: process.env });
-      expect(hook.tail.map(Number)).toEqual([belowNormal]);
-    },
-  );
+    const codex = await answering('codex.mjs', `{ id: request.id, result: ${rank} }`);
+    const server = CodexAppServer.start({ command: process.execPath, args: [codex] }, dir, []);
+    expect(Number(await server.request('rank', {}))).toBe(belowNormal);
+    server.close();
+    await server.exited;
+
+    const hook = await streamProcess(process.execPath, ['-p', rank], { cwd: dir, env: process.env });
+    expect(hook.tail.map(Number)).toEqual([belowNormal]);
+  });
 
   it.runIf(POSIX_HOST)('leaves a program that is not there to fail by its own name', async () => {
     const missing = path.join(await tempDir('rank-none-'), 'codex');
