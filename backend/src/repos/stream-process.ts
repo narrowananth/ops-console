@@ -1,5 +1,5 @@
 import { spawn } from 'node:child_process';
-import { yielding } from '../common/platform';
+import { yielding, yieldRunning } from '../common/platform';
 
 export type OutputStream = 'stdout' | 'stderr';
 
@@ -38,6 +38,7 @@ export function streamProcess(
       stdio: ['ignore', 'pipe', 'pipe'],
       ...(options.signal ? { signal: options.signal } : {}),
     });
+    yieldRunning(child.pid);
     const timer =
       options.timeout === undefined
         ? null

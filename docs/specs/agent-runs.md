@@ -18,9 +18,9 @@ over a range.
    Code's SDK session, Codex's thread, Cursor's session. A transcript deleted outside the console starts a new one.
 2. One run per Session at a time: a message while a run goes queues or steers (`composer-and-conversation.md`); deleting a
    Session or starting another run is refused with 409 `session_busy`. Runs of different Sessions go side by side.
-   On a full machine an agent's program and all it starts give way to the console, and on macOS also to its page and
-   the operator's other apps: they start under `taskpolicy -c utility` on macOS and `nice -n 10` on Linux. Windows
-   starts them as they are.
+   On a full machine an agent's program and all it starts give way to the console, and on macOS and Windows also to its
+   page and the operator's other apps: they start under `taskpolicy -c utility` on macOS and `nice -n 10` on Linux, and
+   Windows moves the program to its below-normal priority as it starts.
 3. `POST /sessions/:id/warm` starts a spare Claude Code process for the next message, where the driver supports it
    (Claude Code with a Claude model). A message that would start differently (another account, model, skill list or
    block list) closes the spare and starts its own, and an unused spare closes after a minute. A Trigger run never

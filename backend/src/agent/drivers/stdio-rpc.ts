@@ -2,7 +2,7 @@ import type { ChildProcessWithoutNullStreams } from 'node:child_process';
 import { createInterface } from 'node:readline';
 import { z } from 'zod';
 import { pastProxy } from '../../common/outbound-http';
-import { spawnProgram, yielding } from '../../common/platform';
+import { spawnProgram, yielding, yieldRunning } from '../../common/platform';
 
 /** One line from the server: a response to the console's request, a request of its own, or a notification. */
 const incomingSchema = z.object({
@@ -83,6 +83,7 @@ export class StdioRpc {
     const runEnv = pastProxy({ ...process.env, ...env });
     const ranked = yielding(command, args, runEnv);
     const child = spawnProgram(ranked.command, ranked.args, { env: runEnv, stdio: ['pipe', 'pipe', 'pipe'] });
+    yieldRunning(child.pid);
     return new StdioRpc(child, label, versioned);
   }
 

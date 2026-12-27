@@ -10,7 +10,7 @@ import {
   type WarmQuery,
 } from '@anthropic-ai/claude-agent-sdk';
 import { bundledClaudeBin } from '../claude-cli/bundled-claude';
-import { yielding } from '../common/platform';
+import { yielding, yieldRunning } from '../common/platform';
 
 /** The calls the console makes into the Claude Agent SDK. Tests replace them with a scripted fake. */
 export interface AgentSdk {
@@ -50,13 +50,17 @@ export class ClaudeAgentSdk implements AgentSdk {
   }
 }
 
+/** The SDK calls it with the pid of the Claude Code it just started; its types leave it out. */
+type SpawnHook = { onProcessSpawned: (pid: number) => void };
+
 /** `options` with Claude Code started through `yielding`: the SDK puts `executableArgs` before its own arguments. */
-function yieldingRun(options: Options): Options {
+function yieldingRun(options: Options): Options & SpawnHook {
+  const hooked = { ...options, onProcessSpawned: yieldRunning };
   const program = options.pathToClaudeCodeExecutable ?? bundledClaudeBin();
   // The SDK starts a script with Node, not as a program.
-  if (program === null || /\.(js|mjs|jsx|ts|tsx)$/.test(program)) return options;
+  if (program === null || /\.(js|mjs|jsx|ts|tsx)$/.test(program)) return hooked;
   const { command, args } = yielding(program, [], options.env);
-  return { ...options, pathToClaudeCodeExecutable: command, executableArgs: args };
+  return { ...hooked, pathToClaudeCodeExecutable: command, executableArgs: args };
 }
 
 /** Asks a Claude Code process whose prompt never arrives, so nothing reaches the model. */

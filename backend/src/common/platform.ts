@@ -59,8 +59,8 @@ export function findOnPath(name: string, platform: string = process.platform, en
  * `command` started so that the console goes first on a full machine: agents and a Repo's hooks run builds and tests
  * that take every core. What the program starts keeps its rank. macOS ranks by quality of service, behind every app the
  * operator uses, and a nice value moves nothing there; Linux by nice value, which a desktop may count only among the
- * console's own programs; Windows has no command for it. A program that is not there is left as it is, so its own start
- * fails and names it.
+ * console's own programs; Windows has no command that starts a program so and stays out of its way: `yieldRunning` ranks
+ * it once it runs. A program that is not there is left as it is, so its own start fails and names it.
  */
 export function yielding(
   command: string,
@@ -79,6 +79,19 @@ export function yielding(
   return ranker === undefined || !found
     ? { command, args: [...args] }
     : { command: ranker, args: [...rank, command, ...args] };
+}
+
+/**
+ * The Windows half of `yielding`, for the program that just started as `pid`: below normal, behind the console and every
+ * app the operator uses. Windows starts what such a program starts below normal too.
+ */
+export function yieldRunning(pid: number | undefined): void {
+  if (process.platform !== 'win32' || pid === undefined) return;
+  try {
+    os.setPriority(pid, os.constants.priority.PRIORITY_BELOW_NORMAL);
+  } catch {
+    // It ended already.
+  }
 }
 
 /**
