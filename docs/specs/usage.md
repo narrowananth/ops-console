@@ -61,13 +61,14 @@ runs is Insights, on the Activity page (`agent-runs.md`).
 14. Deleting Sessions (one, ended, all, the daily clean-up, a Repo removed with its Sessions), dismissing a run, deleting
     a prompt, a fork, clearing Leftovers and compacting the Monitor delete nothing from the Usage history or the run
     detail.
-15. Retention deletes run detail past 90 days (`run_steps`, `run_agents`, `run_usage`, `run_outcomes`, and
-    `health_checks`), oldest first, 250 rows a statement with a 25 ms pause between, each batch its own transaction. It
-    runs a minute after start and then daily, never when a run starts, and never touches the Usage history. A prune
-    that leaves 5% of the file's pages or 20 MB free rebuilds the file once no run is going; with one going the next
-    pass looks again. The same sweep deletes a transcript, a Codex thread or a Cursor conversation no Session holds
-    after 14 days with no write. The thread of a Codex subagent stays while the thread that started it is held.
-16. A removed account's runs stay, named by the email kept in `removed_claude_accounts` (its label with none), with a
+15. Retention deletes run detail past 90 days (`run_steps`, `run_agents`, then `runs`, and `health_checks`), oldest
+    first, 250 rows a statement with a 25 ms pause between, each batch its own transaction. It runs a minute after start
+    and then daily, never when a run starts, and never touches the Usage history. Each pass, whether or not it deleted
+    anything, rebuilds the file when 5% of its pages or 20 MB are free. With a run going it looks again every 10 minutes
+    until it has rebuilt; with too little disk it says so in the log and leaves it to the next daily pass. The same sweep
+    deletes a transcript, a Codex thread or a Cursor conversation no Session holds after 14 days with no write. The
+    thread of a Codex subagent stays while the thread that started it is held.
+16. A removed account's runs stay, named by the email kept in `removed_provider_accounts` (its label with none), with a
     Removed chip; an id with no account and no kept row reads "Unknown account". Adding the account back gives a new id.
 
 ### Prices
@@ -148,7 +149,7 @@ the console never writes a Claude token. A reset credit claim is the operator's 
 
 See `backend/src/db/schema.ts`. `usage_daily` is keyed by day, account (`''` none), model (`''` unsplit), purpose,
 Session kind, agent type (`''` main agent, `?` not kept) and price version; `run_daily` by day, account, purpose, kind
-and outcome (`''` for backfilled runs). `run_usage.account_id` is the account the run ended on, `cliproxy` through
+and outcome (`''` for backfilled runs). `runs.account_id` is the account the run ended on, `cliproxy` through
 CLIProxy. Settings keys `usage_prices`, `usage_model_aliases`.
 
 ## API

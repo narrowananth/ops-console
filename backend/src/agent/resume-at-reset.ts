@@ -2,9 +2,10 @@ import { Inject, Injectable, Logger, type OnApplicationBootstrap, type OnModuleD
 import { type Agent, agentOf, RunOutcome, type RunResume } from '@ops-console/shared';
 import { eq } from 'drizzle-orm';
 import { z } from 'zod';
+import { accountRow } from '../accounts/account-rows';
 import { AccountsService } from '../accounts/accounts.service';
 import { CliProxyService } from '../accounts/cliproxy.service';
-import { claudeAccounts, sessions, settings as settingRows } from '../db/schema';
+import { sessions, settings as settingRows } from '../db/schema';
 import { STORE, type Store } from '../db/store';
 import { SettingsRegistry } from '../settings/settings.registry';
 import { SettingsService } from '../settings/settings.service';
@@ -124,10 +125,7 @@ export class ResumeAtReset implements OnApplicationBootstrap, OnModuleDestroy {
     if (this.cliProxy.enabled()) return { at: null, account: null };
     const entry = this.pending()[row.id];
     if (!entry || !this.enabled() || entry.run_started_at !== row.runStartedAt) return null;
-    const account =
-      entry.account_id === null
-        ? undefined
-        : this.store.db.select().from(claudeAccounts).where(eq(claudeAccounts.id, entry.account_id)).get();
+    const account = entry.account_id === null ? undefined : accountRow(this.store.db, entry.account_id);
     return {
       at: new Date(Date.parse(entry.resets_at) + RESUME_AFTER_MS).toISOString(),
       account: account ? (account.email ?? account.label) : null,

@@ -6,7 +6,7 @@ import { Agent, AlertStatus, PRIVACY_SETTING } from '@ops-console/shared';
 import { eq } from 'drizzle-orm';
 import { afterEach, describe, expect, it } from 'vitest';
 import { AccountsService } from '../src/accounts/accounts.service';
-import { alerts, clearedConversations, routes, services, sessions } from '../src/db/schema';
+import { alertSamples, alerts, clearedConversations, routes, services, sessions } from '../src/db/schema';
 import { STORE, type Store } from '../src/db/store';
 import { PrivacyModule } from '../src/privacy/privacy.module';
 import { PrivacyService } from '../src/privacy/privacy.service';
@@ -343,11 +343,16 @@ describe('Privacy: the Monitor’s Alerts', () => {
             severity: 'low' as never,
             status: row.status,
             title: `GET /v1/items/${at}/:id fails`,
-            sourceQuery: 'status:error',
             logLine: 'NullPointerException in OrderService',
             eventCount: 3,
             firstSeenAt: row.lastSeen,
             lastSeenAt: row.lastSeen,
+          })
+          .run();
+        tx.insert(alertSamples)
+          .values({
+            alertId: id,
+            sourceQuery: 'status:error',
             samples: JSON.stringify([{ message: 'x'.repeat(2000) }]),
           })
           .run();
@@ -359,8 +364,9 @@ describe('Privacy: the Monitor’s Alerts', () => {
   const linesOf = (daemon: AgentDaemon, id: string) =>
     daemon.app
       .get<Store>(STORE)
-      .db.select({ samples: alerts.samples, logLine: alerts.logLine })
+      .db.select({ samples: alertSamples.samples, logLine: alerts.logLine })
       .from(alerts)
+      .innerJoin(alertSamples, eq(alertSamples.alertId, alerts.id))
       .where(eq(alerts.id, id))
       .get();
 
@@ -375,7 +381,7 @@ describe('Privacy: the Monitor’s Alerts', () => {
       { status: AlertStatus.Resolved, lastSeen: old },
     ]) as [string, string, string, string];
     const store = daemon.app.get<Store>(STORE);
-    store.write((tx) => tx.update(alerts).set({ samples: '[]' }).where(eq(alerts.id, lineOnly)).run());
+    store.write((tx) => tx.update(alertSamples).set({ samples: '[]' }).where(eq(alertSamples.alertId, lineOnly)).run());
     expect((await api(daemon).get('/privacy/storage')).body.data.alerts.resolved_with_samples).toBe(3);
 
     const res = await api(daemon).post('/privacy/monitor/compact', { older_than_days: 30 });

@@ -248,9 +248,10 @@ dash is refused, since git would read it as an option.
 
 - `repos.origin_slug`: what `origin` named at the last read; `remote_slug` may differ after Behavior 21.
 - `repos.removed_at`: removed with Sessions kept; hidden until imported again.
-- `repos.actions`: JSON array of the Repo's own Actions.
-- `repos.color` is `#RRGGBB`; `icon` an emoji or letters; `pinned_at`, `hidden_at`, `group_name`, `auto_pull`,
-  `default_access_mode`, `issue_tracker_url` as Behavior 14.
+- `repos.preferences` (JSON, only what is set): the Repo's own `actions` (an array), `color` (`#RRGGBB`), `icon` (an
+  emoji or letters), `pinnedAt`, `hiddenAt`, `groupName`, `autoPull`, `defaultAccessMode` and `issueTrackerUrl`, as
+  Behavior 14.
+- A Repo's own model and effort are two of its Repo overrides (`settings-and-appearance.md`).
 - `sessions.workspace_mode`: `worktree` (default) or `folder`. `sessions.extra_repo_ids`: JSON array of Opened Repo ids.
 - `session_processes.action_id`, `role` (`setup` | `settle`), `stop_on_settle`, `preview_url`, `env`.
 - `GitHost` enum (code only): `github`, `gitlab`, `bitbucket`, `azure_devops`, `forgejo`, `local`.

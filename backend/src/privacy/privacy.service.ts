@@ -23,7 +23,7 @@ import { AgentRuntime } from '../agent/runtime';
 import { SessionsService } from '../agent/sessions.service';
 import { DATA_DIR } from '../common/data-dir';
 import { diskUse } from '../common/disk-use';
-import { alerts, sessions } from '../db/schema';
+import { alertSamples, alerts, sessions } from '../db/schema';
 import { STORE, type Store } from '../db/store';
 import { everyMinutes, Scheduler } from '../scheduler/scheduler';
 import { SettingsRegistry } from '../settings/settings.registry';
@@ -41,7 +41,7 @@ const STOP_WAIT_MS = 10_000;
 const POLL_MS = 50;
 /** Alerts per statement: the driver is synchronous, so a statement holds the daemon while it runs. */
 const ALERT_BATCH = 200;
-const HOLDS_LINES = or(ne(alerts.samples, '[]'), ne(alerts.logLine, ''));
+const HOLDS_LINES = or(ne(alertSamples.samples, '[]'), ne(alerts.logLine, ''));
 
 const LABELS: Record<StorageKind, string> = {
   database: 'Database',
@@ -182,9 +182,10 @@ export class PrivacyService {
     const sampled = this.store.db
       .select({
         count: sql<number>`count(*)`,
-        bytes: sql<number>`coalesce(sum(length(${alerts.samples}) + length(${alerts.logLine})), 0)`,
+        bytes: sql<number>`coalesce(sum(length(${alertSamples.samples}) + length(${alerts.logLine})), 0)`,
       })
       .from(alerts)
+      .innerJoin(alertSamples, eq(alertSamples.alertId, alerts.id))
       .where(and(eq(alerts.status, AlertStatus.Resolved), HOLDS_LINES))
       .get();
     return {
@@ -281,10 +282,14 @@ export class PrivacyService {
         const ids = tx
           .select({ id: alerts.id })
           .from(alerts)
+          .innerJoin(alertSamples, eq(alertSamples.alertId, alerts.id))
           .where(and(eq(alerts.status, AlertStatus.Resolved), HOLDS_LINES, lt(alerts.lastSeenAt, cutoff)))
           .limit(ALERT_BATCH)
           .all();
-        for (const { id } of ids) tx.update(alerts).set({ samples: '[]', logLine: '' }).where(eq(alerts.id, id)).run();
+        for (const { id } of ids) {
+          tx.update(alerts).set({ logLine: '' }).where(eq(alerts.id, id)).run();
+          tx.update(alertSamples).set({ samples: '[]' }).where(eq(alertSamples.alertId, id)).run();
+        }
         return ids.length;
       });
       cleared += batch;

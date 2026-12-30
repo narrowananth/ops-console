@@ -67,7 +67,8 @@ export class RepoSettingsService {
     return Object.fromEntries(inForce.map((one) => [one.setting_id, one.value]));
   }
 
-  private stored(repoId: string): RepoSettingOverride[] {
+  /** Every override stored for a Repo, one the Managed policy locks included. */
+  stored(repoId: string): RepoSettingOverride[] {
     const rows = this.store.db.select().from(repoSettingOverrides).where(eq(repoSettingOverrides.repoId, repoId)).all();
     return rows.flatMap(view);
   }

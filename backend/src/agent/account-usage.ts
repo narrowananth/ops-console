@@ -16,11 +16,12 @@ import {
 } from '@ops-console/shared';
 import { and, gte, lte, min } from 'drizzle-orm';
 import { AccountsService } from '../accounts/accounts.service';
-import { runDaily, runUsage, usageDaily } from '../db/schema';
+import { runDaily, runs, usageDaily } from '../db/schema';
 import { STORE, type Store } from '../db/store';
 import { SettingsRegistry } from '../settings/settings.registry';
 import { SettingsService } from '../settings/settings.service';
 import { addTokens, noTokens, type UsageLine } from './pricing';
+import { savedUsage } from './run-rows';
 import { localDay, midnightOf, type RunDay, type UsageDay } from './usage-history';
 import { EMPTY_BOOK, type PriceBook, resolvePrice, rowCost, typeCosts } from './usage-prices';
 
@@ -335,18 +336,13 @@ export class AccountUsage {
     const { from, to } = rangeDays(query.range, now, first);
     const hourRuns =
       query.range === UsageRange.Today
-        ? this.store.db
-            .select()
-            .from(runUsage)
-            .where(gte(runUsage.finishedAt, midnightOf(to).toISOString()))
-            .all()
-            .map((run) => ({
-              finishedAt: run.finishedAt,
-              accountId: run.accountId,
-              costUsd: run.costUsd,
-              tokens: run.tokens,
-              lines: run.breakdown === null ? null : (JSON.parse(run.breakdown) as UsageLine[]),
-            }))
+        ? savedUsage(this.store.db, gte(runs.finishedAt, midnightOf(to).toISOString())).map((run) => ({
+            finishedAt: run.finishedAt,
+            accountId: run.accountId,
+            costUsd: run.costUsd,
+            tokens: run.tokens,
+            lines: run.breakdown === null ? null : (JSON.parse(run.breakdown) as UsageLine[]),
+          }))
         : undefined;
     const history = {
       usage: this.store.db

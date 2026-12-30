@@ -65,7 +65,7 @@ sign-ins, so an integration signed in once serves every account.
 
 ### Accounts
 
-15. An Agent account is a row of `claude_accounts` with an `agent`. `POST /agent-accounts { agent, display_name? }`
+15. An Agent account is a row of `provider_accounts` with an `agent`. `POST /agent-accounts { agent, display_name? }`
     adds one labelled `New account`; it takes the email its sign-in reports. An email already added for the same agent
     is signed in once only: the duplicate is signed out with `invalid_state`, and a new row is deleted.
 16. A Claude account has its own folder, `<data>/accounts/<id>`, as `CLAUDE_CONFIG_DIR` for its sign-in and usage. The
@@ -89,7 +89,7 @@ sign-ins, so an integration signed in once serves every account.
     `read_usage` off the console never reads that account's usage from its provider; runs still report theirs.
 22. Signing out (`POST /:id/logout`) runs the agent's sign-out and checks the account; a run going on it refuses with
     `invalid_state`. Removing (`DELETE /:id`) signs out, deletes the row, its folder, its Account settings and their
-    Keychain items, keeps its email in `removed_claude_accounts` for Usage, and sends `account.removed`; with a run
+    Keychain items, keeps its email in `removed_provider_accounts` for Usage, and sends `account.removed`; with a run
     going it is `invalid_state`. For every agent but Claude Code the row goes last, so an account whose Keychain item or
     folder could not be deleted stays in the list to remove again. Removing the active account hands over as in 18.
 23. `POST /agent-accounts/:id/checks` reads one account's sign-in status, `POST /agent-accounts/checks` every signed-in
@@ -311,11 +311,13 @@ sign-ins, so an integration signed in once serves every account.
 
 See `backend/src/db/schema.ts`. Not obvious from it:
 
-- `claude_accounts` holds every agent's accounts; `agent` is checked where requests come in, so a new agent needs no
-  migration. `config_dir` is set on every Claude row. `display_name`, `accent_color`, `launch_args`,
-  `endpoint_base_url`, `endpoint_auth` and `endpoint_has_key` are the Account settings; Program, Check timeout, Custom
-  models and plain variables sit in the account settings store.
-- `removed_claude_accounts`: id, email, label and `removed_at` of a removed account, so Usage still names its runs.
+- `provider_accounts` holds every agent's accounts; `agent` is checked where requests come in, so a new agent needs no
+  migration. `config_dir` is set on every Claude row. A value a query filters, sorts or joins on is a column. The rest
+  is JSON the code reads whole: `setup` holds the Account settings that differ from their default, Custom models
+  included, and `usage` the last usage read, one entry per window its provider reports. A provider with another setting
+  or window adds a key.
+- `provider_variables`: the Environment, one row per variable; a secret's value is in the Keychain.
+- `removed_provider_accounts`: id, email, label and `removed_at` of a removed account, so Usage still names its runs.
 - `sessions.agent` (fixed at a run, null before), `sessions.harness` and `sessions.last_run_harness` (the program of the
   last run, so a run on another program hands over), `sessions.codex_thread_id`, `sessions.cursor_session_id`, and
   `cursor_turns` (the turns the console kept of each Cursor run, since Cursor replays with no times).

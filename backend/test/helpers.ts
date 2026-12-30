@@ -107,6 +107,8 @@ export async function startTestDaemon(
     version?: string;
     /** A Managed policy document, as an administrator would deploy it; none by default, whatever this machine has. */
     policy?: object;
+    /** Runs the heavy reads on the read thread, as the installed daemon does; off, they run on the daemon's own. */
+    readThread?: boolean;
     /** Where 1Password's `op` is; none by default, whatever the test machine has. */
     op?: string | null;
   } = {},
@@ -126,6 +128,7 @@ export async function startTestDaemon(
     otlpEnv: options.otlpEnv ?? {},
     traceEnv: options.traceEnv ?? {},
     policy: options.policy === undefined ? UNMANAGED : testPolicy(options.policy),
+    readThread: options.readThread ?? false,
     findOp: async () => options.op ?? null,
     ...(options.keychainWait ? { keychainWait: options.keychainWait } : {}),
     ...(options.keychainHandover ? { keychainHandover: options.keychainHandover } : {}),

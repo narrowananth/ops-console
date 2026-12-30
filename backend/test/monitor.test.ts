@@ -18,6 +18,7 @@ import {
   ScanStatus,
   ScanTrigger,
   SessionState,
+  Severity,
   type WsEvent,
 } from '@ops-console/shared';
 import Database from 'better-sqlite3';
@@ -136,6 +137,7 @@ async function start(
     /** What Claude Code stored for its MCP servers. */
     claudeCredentials?: FakeClaudeCredentials;
     probe?: FakeProbe;
+    readThread?: boolean;
   } = {},
 ): Promise<Ctx> {
   const datadog = options.datadog ?? new FakeDatadog();
@@ -145,6 +147,7 @@ async function start(
     fixtureKinds: false,
     dataDir: options.dataDir,
     keychain: options.keychain,
+    readThread: options.readThread,
     modules: [
       McpServersModule.forRoot({ probe: options.probe ?? new FakeProbe(), launcher: '/opt/ops-console' }),
       ConnectorsModule.forRoot({
@@ -1856,6 +1859,23 @@ describe('Migrations of Fixes from before the Skill stage', () => {
 });
 
 describe('Alert list and retention', () => {
+  it('answers the same from the read thread, which ends before the database closes', async () => {
+    const ctx = await start({ readThread: true });
+    ctx.datadog.readings = [service('orders-api', [route('POST', '/orders', 4)])];
+    await scan(ctx);
+    const listed = await ctx.http.get('/alerts');
+    expect(listed.headers['content-type']).toContain('application/json');
+    expect(listed.body.data).toMatchObject([{ service: { name: 'orders-api' } }]);
+    expect((await ctx.http.get('/services')).body.data).toMatchObject([{ name: 'orders-api' }]);
+    expect((await ctx.http.get('/alerts/overview')).body.data).toHaveLength(1);
+    const refused = await ctx.http.get('/agent-runs/insights?range=7d&day=2001-01-01');
+    expect(refused.status).toBe(400);
+    expect(refused.body.error.code).toBe('validation_failed');
+    running.splice(running.indexOf(ctx.daemon), 1);
+    await ctx.daemon.stop();
+    expect(ctx.daemon.log.filter((line) => / ERROR /.test(line))).toEqual([]);
+  });
+
   const DAY = 86_400_000;
   const ago = (days: number) => new Date(Date.now() - days * DAY).toISOString();
   const setAlert = (ctx: Ctx, id: string, patch: Partial<typeof alerts.$inferInsert>) =>
@@ -1892,6 +1912,90 @@ describe('Alert list and retention', () => {
     expect(second.body.data.map((alert: { id: string }) => alert.id)).toEqual([all[0].id]);
     expect(second.body.meta.next_cursor).toBeNull();
     expect((await ctx.http.get('/alerts/summary')).body.data).toEqual({ open: 1 });
+  });
+
+  /** Five Alerts on two Services: one High, two Medium, two Low, seen 1 to 5 days ago in that order. */
+  async function fiveAlerts() {
+    const ctx = await start();
+    ctx.datadog.readings = [
+      service('orders-api', [
+        route('POST', '/orders', 4),
+        route('GET', '/carts', 5, { statusCode: 404 }),
+        route('GET', '/wp-login.php', 6, { statusCode: 404 }),
+      ]),
+      service('users-api', [route('GET', '/users', 3), route('GET', '/teams', 3, { statusCode: 503 })]),
+    ];
+    await scan(ctx);
+    const ids = Object.fromEntries(
+      (await alertList(ctx)).map((alert: { id: string; route: { path: string } }) => [alert.route.path, alert.id]),
+    ) as Record<string, string>;
+    const place = (path: string, severity: Severity, days: number) =>
+      setAlert(ctx, ids[path] as string, { severity, lastSeenAt: ago(days) });
+    place('/carts', Severity.High, 5);
+    place('/orders', Severity.Medium, 2);
+    place('/users', Severity.Medium, 3);
+    place('/wp-login.php', Severity.Low, 1);
+    place('/teams', Severity.Low, 4);
+    return { ctx, ids };
+  }
+  const paths = (body: { data: { route: { path: string } }[] }) => body.data.map((alert) => alert.route.path);
+
+  it('answers pages by severity then newest sighting, with the counts of the whole list', async () => {
+    const { ctx } = await fiveAlerts();
+    const counts = { high: 1, medium: 2, low: 2 };
+    const seen: string[] = [];
+    let cursor: string | null = '';
+    while (cursor !== null) {
+      const { body } = await ctx.http.get(`/alerts?limit=2${cursor && `&cursor=${cursor}`}`);
+      expect(body.meta.counts).toEqual(counts);
+      seen.push(...paths(body));
+      cursor = body.meta.next_cursor;
+    }
+    expect(seen).toEqual(['/carts', '/orders', '/users', '/wp-login.php', '/teams']);
+    const picked = (await ctx.http.get('/alerts?severity=high,medium&limit=2')).body;
+    expect(paths(picked)).toEqual(['/carts', '/orders']);
+    expect(picked.meta.counts).toEqual(counts);
+  });
+
+  it('filters the whole list by codes, Suspicious, words and scope, and counts what is left', async () => {
+    const { ctx, ids } = await fiveAlerts();
+    setAlert(ctx, ids['/users'] as string, { status: AlertStatus.PrOpen, httpStatus: null });
+    setAlert(ctx, ids['/teams'] as string, { status: AlertStatus.Resolved });
+    const read = async (query: string) => {
+      const { body } = await ctx.http.get(`/alerts?limit=1&${query}`);
+      return [paths(body)[0], body.meta.counts.high + body.meta.counts.medium + body.meta.counts.low];
+    };
+    expect(await read('codes=404,503')).toEqual(['/carts', 2]);
+    expect(await read('codes=404,503&scope=all')).toEqual(['/carts', 3]);
+    expect(await read('scope=closed')).toEqual(['/teams', 1]);
+    expect(await read('status=resolved')).toEqual(['/teams', 1]);
+    expect(await read('suspicious=true')).toEqual(['/wp-login.php', 1]);
+    expect(await read('q=suspicious%20404')).toEqual(['/wp-login.php', 1]);
+    expect(await read('q=GET%20Orders-API')).toEqual(['/carts', 2]);
+    expect(await read('q=users%20pr%20open')).toEqual(['/users', 1]);
+    expect(await read('q=no-such-word')).toEqual([undefined, 0]);
+    for (const bad of ['severity=', 'severity=huge', 'codes=200', 'suspicious=no', `q=${'x'.repeat(201)}`]) {
+      expect((await ctx.http.get(`/alerts?${bad}`)).status, bad).toBe(400);
+    }
+  });
+
+  it('sums the open Alerts of each source: counts of the codes picked, and every overdue Service', async () => {
+    const { ctx, ids } = await fiveAlerts();
+    setAlert(ctx, ids['/orders'] as string, { status: AlertStatus.Dismissed });
+    expect((await ctx.http.get('/alerts/overview')).body.data).toEqual([
+      { connector: 'datadog', counts: { high: 1, medium: 1, low: 2 }, overdue: [] },
+    ]);
+    ctx.store.write((tx) =>
+      tx
+        .update(scans)
+        .set({ finishedAt: ago(3) })
+        .run(),
+    );
+    expect((await ctx.http.get('/alerts/overview?codes=503')).body.data).toEqual([
+      { connector: 'datadog', counts: { high: 0, medium: 0, low: 1 }, overdue: ['orders-api', 'users-api'] },
+    ]);
+    ctx.store.write((tx) => tx.update(alerts).set({ status: AlertStatus.Resolved }).run());
+    expect((await ctx.http.get('/alerts/overview')).body.data).toEqual([]);
   });
 
   it('resolves an open Alert no Scan saw for 14 days, says so, and reopens it when it fails again', async () => {
@@ -2791,7 +2895,13 @@ describe('OpenTelemetry logs', () => {
       expect(db.prepare('SELECT COUNT(*) AS n FROM routes').get()).toEqual({ n: 1 });
       expect(db.prepare('SELECT COUNT(*) AS n FROM scan_route_results').get()).toEqual({ n: 1 });
       expect(db.prepare('SELECT COUNT(*) AS n FROM alert_events').get()).toEqual({ n: 1 });
-      expect(db.prepare('SELECT connector, source_query, status, severity FROM alerts').all()).toEqual([
+      expect(
+        db
+          .prepare(
+            'SELECT connector, source_query, status, severity FROM alerts JOIN alert_samples ON alert_id = alerts.id',
+          )
+          .all(),
+      ).toEqual([
         { connector: 'datadog', source_query: 'env:prod service:orders-api', status: 'open', severity: 'medium' },
       ]);
       db.close();

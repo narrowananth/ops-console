@@ -1,9 +1,9 @@
 import { mkdir, realpath } from 'node:fs/promises';
 import path from 'node:path';
 import type { LogSource } from '@ops-console/shared';
-import { disabledMcpServers } from '../db/schema';
 import type { Store } from '../db/store';
 import { readRegistered } from '../mcp/claude-config';
+import { disabledServers } from '../mcp/server-states';
 import { lokiLogsConfig } from '../monitor/log-source-config';
 import { CONSOLE_TOOLS_SERVER } from './console-tools-bridge';
 import { mcpScope } from './mcp-scope';
@@ -40,11 +40,7 @@ export async function runMcpServers(
   const scope = mcpScope(run.purpose, logSource, lokiDirect);
   if (scope.none) return [];
   const denied = new Set([
-    ...sources.store.db
-      .select()
-      .from(disabledMcpServers)
-      .all()
-      .map(({ name }) => name),
+    ...disabledServers(sources.store.db),
     ...sources.reachable.outOfReach(),
     ...scope.withoutConnectors,
   ]);

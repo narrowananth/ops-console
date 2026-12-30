@@ -1,4 +1,5 @@
 import type { Session, SessionKind } from '@ops-console/shared';
+import type { Round } from './session-rounds';
 import type { SessionRow } from './sessions.service';
 
 /** What `DELETE /sessions/:id?worktree=` asked for. */
@@ -17,9 +18,9 @@ export type SessionKindHandler = {
   refresh?: (session: SessionRow) => Promise<void>;
   /**
    * Runs after the Session is deleted, to take away what it kept. `worktree` is the operator's answer to whether the
-   * worktree goes too; undefined when nobody asked. Its errors are ignored.
+   * worktree goes too; undefined when nobody asked. `round` is the Round it had. Its errors are ignored.
    */
-  removed?: (session: SessionRow, options: RemoveOptions) => Promise<void>;
+  removed?: (session: SessionRow, options: RemoveOptions, round: Round | null) => Promise<void>;
   /** `pr_review` Sessions take no messages from the operator. */
   acceptsMessages: boolean;
   /**
@@ -77,8 +78,8 @@ export class SessionKinds {
       ...(afterRun ? { afterRun: (session, run) => afterRun(this.owner(session), run) } : {}),
       ...(removed
         ? {
-            removed: (session, options) =>
-              session.sideChatOf === null ? removed(session, options) : Promise.resolve(),
+            removed: (session, options, round) =>
+              session.sideChatOf === null ? removed(session, options, round) : Promise.resolve(),
           }
         : {}),
     });

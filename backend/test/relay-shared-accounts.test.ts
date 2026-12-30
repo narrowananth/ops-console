@@ -11,7 +11,7 @@ import { CLIPROXY_KEY } from '../src/accounts/cliproxy.service';
 import { ConsoleRelay } from '../src/accounts/console-relay';
 import { AgentSignIns } from '../src/accounts/sign-in/agent-sign-ins';
 import { SessionsService } from '../src/agent/sessions.service';
-import { runUsage } from '../src/db/schema';
+import { runs } from '../src/db/schema';
 import { STORE, type Store } from '../src/db/store';
 import { KEYCHAIN, type Keychain } from '../src/keychain/keychain';
 import { type AgentDaemon, api, converse, listen, startAgentDaemon, until } from './agent-fixtures';
@@ -93,8 +93,8 @@ const usedBy = (daemon: AgentDaemon, sessionId: string) =>
   daemon.app
     .get<Store>(STORE)
     .db.select()
-    .from(runUsage)
-    .where(eq(runUsage.sessionId, sessionId))
+    .from(runs)
+    .where(eq(runs.sessionId, sessionId))
     .all()
     .map((one) => one.accountId);
 

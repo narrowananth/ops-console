@@ -1,4 +1,18 @@
-import { Body, Controller, Delete, Get, HttpCode, Inject, Param, Patch, Post, Query, Req, Res } from '@nestjs/common';
+import {
+  Body,
+  Controller,
+  Delete,
+  Get,
+  Header,
+  HttpCode,
+  Inject,
+  Param,
+  Patch,
+  Post,
+  Query,
+  Req,
+  Res,
+} from '@nestjs/common';
 import {
   type AccessModeLimit,
   type AccountUsageReport,
@@ -31,7 +45,6 @@ import {
   type RewoundMessage,
   type RunDetail,
   type RunFailure,
-  type RunInsightsReport,
   rewindMessageSchema,
   runFailuresQuerySchema,
   runInsightsQuerySchema,
@@ -46,15 +59,16 @@ import type { Request, Response } from 'express';
 import { z } from 'zod';
 import { parseInput, validationFailed } from '../common/errors';
 import { serveFile } from '../common/serve-file';
+import { Reader } from '../reads/reader';
 import { AccountUsage } from './account-usage';
 import { Attachments } from './attachments';
 import { ClaudeModeLimits } from './claude-mode-limits';
 import { CommandReceipts } from './command-receipts';
 import { OutputFiles } from './output-files';
 import { ResumeAtReset } from './resume-at-reset';
-import { RunAnalytics } from './run-analytics';
 import { RunFailures } from './run-failures';
 import { RunInsights } from './run-insights.service';
+import { RunStepsLog } from './run-steps';
 import { RunRegistry } from './runs';
 import { AgentRuntime } from './runtime';
 import { SessionFanOut } from './session-fan-out';
@@ -96,7 +110,8 @@ export class AgentRunsController {
     @Inject(RunRegistry) private readonly registry: RunRegistry,
     @Inject(AgentRuntime) private readonly runtime: AgentRuntime,
     @Inject(RunFailures) private readonly failures: RunFailures,
-    @Inject(RunAnalytics) private readonly analytics: RunAnalytics,
+    @Inject(RunStepsLog) private readonly steps: RunStepsLog,
+    @Inject(Reader) private readonly reader: Reader,
     @Inject(ResumeAtReset) private readonly resumes: ResumeAtReset,
   ) {}
 
@@ -119,8 +134,11 @@ export class AgentRunsController {
 
   /** What the runs that ended in a range add up to: outcomes, time, cost, and by account, model, Repo, tool and subagent type. */
   @Get('insights')
-  insightsOf(@Query() query: unknown): { data: RunInsightsReport } {
-    return { data: this.analytics.read(parseInput(runInsightsQuerySchema, query, 'query')) };
+  @Header('content-type', 'application/json')
+  insightsOf(@Query() query: unknown): Promise<string> {
+    const parsed = parseInput(runInsightsQuerySchema, query, 'query');
+    this.steps.flush();
+    return this.reader.read('insights', parsed);
   }
 
   /** One run with its steps, where the time went, and why it is slow or failed. */

@@ -1,5 +1,13 @@
 import { Injectable } from '@nestjs/common';
-import { PR_ACTION_TRIGGER, SessionKind, type SkillCopy, SkillKind, SkillSource, Trigger } from '@ops-console/shared';
+import {
+  PR_ACTION_TRIGGER,
+  type PrAction,
+  SessionKind,
+  type SkillCopy,
+  SkillKind,
+  SkillSource,
+  Trigger,
+} from '@ops-console/shared';
 import { z } from 'zod';
 import type { sessions } from '../db/schema';
 import { triggerLines } from './trigger-lines';
@@ -49,13 +57,13 @@ export class TriggersService {
 
   /**
    * The console's lines and the skills of a run in this Session, read at each turn. A PR Session's turns, its Rounds and
-   * the operator's steering between them, run the Round's Trigger skill; a pull request reply Session loads no skill;
+   * the operator's steering between them, run the Trigger skill of its Round's button, `prAction`; a pull request reply Session loads no skill;
    * any other Session, an Alert's included, takes Session messages and loads no skill of its own: it sees every skill.
    * A `devtools` Session has no Trigger: its own instructions cover Connections and PROD.
    */
-  forSession(session: SessionRow): SessionRun {
-    if (session.prAction !== null) {
-      const trigger = PR_ACTION_TRIGGER[session.prAction] as SkillTrigger;
+  forSession(session: SessionRow, prAction: PrAction | null): SessionRun {
+    if (prAction !== null) {
+      const trigger = PR_ACTION_TRIGGER[prAction] as SkillTrigger;
       return { lines: triggerLines(trigger), skills: skillCopies(this.copyFor(trigger)) };
     }
     if (session.kind === SessionKind.PrReview) return { lines: triggerLines(Trigger.ThreadReply), skills: [] };

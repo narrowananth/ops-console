@@ -23,7 +23,8 @@ import {
   agentRuntimeSettingSchema,
   alertDetailSchema,
   alertEventSchema,
-  alertListItemSchema,
+  alertOverviewSchema,
+  alertPageSchema,
   alertSummarySchema,
   approvalSchema,
   awsProfileListSchema,
@@ -145,6 +146,7 @@ import {
   type SessionDefaults,
   type SessionPatch,
   SessionState,
+  type Severity,
   SignInVia,
   type SkillPatch,
   type SkillRef,
@@ -2503,26 +2505,47 @@ export function useAlertSummary() {
   });
 }
 
-/** Every Alert not yet resolved or dismissed. */
-export function useAlerts() {
-  return useQuery({
-    queryKey: [...queryKeys.monitor, 'alerts'],
-    queryFn: () => apiGet('/alerts', listOf(alertListItemSchema)).then((b) => b.data),
-  });
-}
+export type AlertFilters = {
+  source: LogSource | null;
+  /** Empty for every severity. */
+  severities: Severity[];
+  /** HTTP status codes; empty for every code and none. */
+  codes: number[];
+  suspicious: boolean;
+  /** Resolved and dismissed Alerts too. */
+  closed: boolean;
+  words: string;
+};
 
-/** Resolved and dismissed Alerts, newest sighting first, a page at a time; read once `enabled`. */
-export function useClosedAlerts(enabled: boolean) {
+/** Alerts, highest severity first and newest sighting first within one, a page at a time, with counts of the whole list. */
+export function useAlerts(filters: AlertFilters, pageSize: number) {
+  const query = new URLSearchParams({ limit: String(pageSize) });
+  if (filters.source) query.set('connector', filters.source);
+  if (filters.severities.length > 0) query.set('severity', filters.severities.join(','));
+  if (filters.codes.length > 0) query.set('codes', filters.codes.join(','));
+  if (filters.suspicious) query.set('suspicious', 'true');
+  if (filters.closed) query.set('scope', 'all');
+  if (filters.words !== '') query.set('q', filters.words);
   return useInfiniteQuery({
-    queryKey: [...queryKeys.monitor, 'alerts', 'closed'],
+    queryKey: [...queryKeys.monitor, 'alerts', query.toString()],
     queryFn: ({ pageParam }) =>
       apiGet(
-        `/alerts?scope=closed${pageParam === null ? '' : `&cursor=${encodeURIComponent(pageParam)}`}`,
-        z.object({ data: z.array(alertListItemSchema), meta: z.object({ next_cursor: z.string().nullable() }) }),
+        `/alerts?${query}${pageParam === null ? '' : `&cursor=${encodeURIComponent(pageParam)}`}`,
+        alertPageSchema,
       ),
     initialPageParam: null as string | null,
     getNextPageParam: (last) => last.meta.next_cursor,
-    enabled,
+    placeholderData: keepPreviousData,
+  });
+}
+
+/** Per log source that holds an open Alert: how many it has of these codes, and its Services no Scan has read lately. */
+export function useAlertsOverview(codes: number[]) {
+  const query = codes.length > 0 ? `?codes=${codes.join(',')}` : '';
+  return useQuery({
+    queryKey: [...queryKeys.monitor, 'alerts-overview', query],
+    queryFn: () => apiGet(`/alerts/overview${query}`, listOf(alertOverviewSchema)).then((b) => b.data),
+    placeholderData: keepPreviousData,
   });
 }
 

@@ -326,8 +326,8 @@ export class FixesService {
     if (found.fix.sessionId !== sessionId) {
       this.store.write((tx) => tx.update(fixes).set({ sessionId }).where(eq(fixes.id, fixId)).run());
     }
-    const { connector, sourceQuery } = found.alert;
-    const checked = await recheck(this.readers[connector], connector, sourceQuery);
+    const { id, connector } = found.alert;
+    const checked = await recheck(this.readers[connector], connector, this.alerts.samples(id).sourceQuery);
     return { ...found, sessionId, slug: found.report.slug ?? 'fix', recheckLine: checked.line, fresh };
   }
 

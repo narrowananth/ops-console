@@ -2,10 +2,11 @@ import { Inject, Injectable } from '@nestjs/common';
 import { FailureClass, type Page, type RunFailure, type RunFailuresQuery, SubagentStatus } from '@ops-console/shared';
 import { and, eq, gte, inArray, isNotNull } from 'drizzle-orm';
 import { afterCursor, toPage } from '../common/pagination';
-import { runAgents, runOutcomes, sessions } from '../db/schema';
+import { runAgents, runs, sessions } from '../db/schema';
 import { STORE, type Store } from '../db/store';
 import { rangeDays } from './account-usage';
 import { classOf } from './run-failure';
+import { runOutcomes, selectAgents } from './run-rows';
 import { midnightOf } from './usage-history';
 
 const DELETED_SESSION = 'Deleted Session';
@@ -24,14 +25,8 @@ export class RunFailures {
     const since = midnightOf(rangeDays(query.range, now).from).toISOString();
     const account = query.account === undefined ? undefined : query.account === 'none' ? null : query.account;
     const db = this.store.db;
-    const outcomes = db
-      .select()
-      .from(runOutcomes)
-      .where(and(isNotNull(runOutcomes.failureClass), gte(runOutcomes.endedAt, since)))
-      .all();
-    const agents = db
-      .select()
-      .from(runAgents)
+    const outcomes = runOutcomes(db, and(isNotNull(runs.failureClass), gte(runs.endedAt, since)));
+    const agents = selectAgents(db)
       .where(and(eq(runAgents.status, SubagentStatus.Failed), gte(runAgents.finishedAt, since)))
       .all();
     // A subagent takes its run's title, account and purpose from the run's outcome, once the run has ended.
@@ -39,20 +34,17 @@ export class RunFailures {
     const ended = new Map(outcomes.map((row) => [runKey(row.sessionId, row.runStartedAt), row]));
     const missing = agents.filter((row) => !ended.has(runKey(row.sessionId, row.runStartedAt)));
     if (missing.length > 0) {
-      for (const row of db
-        .select()
-        .from(runOutcomes)
-        .where(inArray(runOutcomes.sessionId, [...new Set(missing.map((one) => one.sessionId))]))
-        .all()) {
+      for (const row of runOutcomes(db, inArray(runs.sessionId, [...new Set(missing.map((one) => one.sessionId))]))) {
         ended.set(runKey(row.sessionId, row.runStartedAt), row);
       }
     }
     // The type of the subagent whose step a run failed on.
     const tasks = outcomes.flatMap((row) => (row.failedAgentId === null ? [] : [row.failedAgentId]));
     const typeOf = new Map(
-      (tasks.length === 0 ? [] : db.select().from(runAgents).where(inArray(runAgents.taskId, tasks)).all()).map(
-        (row) => [`${runKey(row.sessionId, row.runStartedAt)}\u0000${row.taskId}`, row.type],
-      ),
+      (tasks.length === 0 ? [] : selectAgents(db).where(inArray(runAgents.taskId, tasks)).all()).map((row) => [
+        `${runKey(row.sessionId, row.runStartedAt)}\u0000${row.taskId}`,
+        row.type,
+      ]),
     );
 
     const failures: RunFailure[] = [
@@ -66,7 +58,7 @@ export class RunFailures {
           run_started_at: row.runStartedAt,
           at: row.endedAt,
           account_id: row.accountId,
-          purpose: row.purpose === '' ? null : row.purpose,
+          purpose: row.purpose,
           outcome: row.outcome,
           failure_class: row.failureClass ?? FailureClass.Unknown,
           message: row.message,
@@ -93,7 +85,7 @@ export class RunFailures {
           run_started_at: row.runStartedAt,
           at: row.finishedAt ?? row.startedAt,
           account_id: run?.accountId ?? null,
-          purpose: run && run.purpose !== '' ? run.purpose : null,
+          purpose: run?.purpose ?? null,
           outcome: null,
           failure_class: sorted?.failureClass ?? FailureClass.Unknown,
           message: row.error,

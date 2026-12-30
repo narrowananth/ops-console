@@ -49,6 +49,7 @@ behavior is specified, and what the console stores. Each area's behavior lives i
     - `mcp`: [MCP servers](mcp-servers.md).
     - `browser`, `processes`, `devtools`: [browser and dev tools](browser-and-dev-tools.md).
     - `health-watch`, `diagnostics`, `feedback`: [diagnostics and health](diagnostics-and-health.md).
+    - `reads`: the read thread, item 17 below.
     - `privacy`, `maintenance`: [privacy and storage](privacy-and-storage.md).
     - `keybindings`, `themes`: [settings and appearance](settings-and-appearance.md).
 13. Frontend folders follow the same areas: `workspace` (Sessions and Pull requests pages), `monitor`, `integrations`,
@@ -65,11 +66,21 @@ behavior is specified, and what the console stores. Each area's behavior lives i
 15. Pull requests stay on the Git host. Conversations stay in each agent's own store: Claude Code's transcript, the Codex
     thread and Cursor's session, with the console's copy of Cursor turns in `cursor_turns`.
 16. Secrets stay in the OS secret store and in daemon memory only.
+17. The Services list, the Alerts list, its overview and Insights are read on a second thread, through one read-only
+    connection, so other requests, runs and terminals go on. Each read sees everything saved before it began and nothing
+    of a change made while it runs. Reads wait for each other. A thread that dies fails the reads it held with
+    `internal`, and the next read starts a new one. Stopping the console ends it before the database closes.
+18. A list reads each table once for the whole list, however many rows it answers.
 
 ## Settled
 
 - **One process, one file**: the daemon, its jobs and its state live in one process and one SQLite file, so install and
   backup are a folder and nothing else runs beside it.
+- **Own column or JSON**: a value a query filters, sorts, joins or adds up has its own column. A small group read only
+  with its row is one JSON text column with a `json_valid` check. A list that is searched or grows is a table.
+- **JSON text over JSONB**: any SQLite tool shows it, and the values are too small to gain.
+- **TypeScript for the daemon's reads**: the time went into reading per row. Rust would need its own build for each
+  package.
 - **`shared/` is the contract**: a REST or WebSocket shape changes in `shared/` and both packages type-check against it.
 - **Area specs lead the screens**: each area spec says what its screens hold and do. Navigation is a left sidebar, there
   is no Connections page (the agent saves Connections from a Session), and Merge is the operator's button only.

@@ -3,7 +3,7 @@ import path from 'node:path';
 import { Inject, Injectable, Module } from '@nestjs/common';
 import Database from 'better-sqlite3';
 import request from 'supertest';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { costOf } from '../src/agent/pricing';
 import { localDay } from '../src/agent/usage-history';
 import { StartupRecovery } from '../src/common/recovery';
@@ -42,13 +42,10 @@ const agentAfterMigration = (row: Row) => (row.sdk_session_id != null || row.run
  * The Session lifecycle migration's new columns, as a Session row has them after it: not pinned, ordered, settled or
  * archived, and settled on its own when it goes quiet.
  */
-/** The unread migration marks a Session read as of its last run's end, and the delegation migration adds a role and a result. */
+/** The unread migration marks a Session read as of its last run's end, and a Session no agent started has no task. */
 const laterColumns = (row: Row): Row => ({
   read_at: row.run_finished_at ?? row.created_at ?? null,
-  spawn_role: null,
-  spawn_result: null,
-  spawn_result_at: null,
-  spawn_delivered_at: null,
+  spawn: null,
 });
 
 const LIFECYCLE_AFTER_MIGRATION = {
@@ -62,13 +59,13 @@ const LIFECYCLE_AFTER_MIGRATION = {
   auto_settle: 1,
 };
 
-/** Later migrations give `sessions` the columns of a PR action Session and drop `run_blocked_hosts`. */
-// `group_id` stays in the table, always null: SQLite drops no column a foreign key names without rebuilding the table.
+/** Columns a later migration drops from `sessions`. */
+const DROPPED_LATER = ['run_blocked_hosts', 'group_id', 'spawn_call_id', 'trusted_clis'];
+
+/** Later migrations give `sessions` the columns of a PR action Session and drop `DROPPED_LATER`. */
 const withoutPrAction = (row: Row): Row =>
   Object.fromEntries(
-    Object.entries(row).filter(
-      ([name]) => !name.startsWith('pr_action') && name !== 'run_blocked_hosts' && name !== 'group_id',
-    ),
+    Object.entries(row).filter(([name]) => !name.startsWith('pr_action') && !DROPPED_LATER.includes(name)),
   );
 
 describe('state.db migrations', () => {
@@ -208,7 +205,16 @@ describe('migration that drops the connector CHECK', () => {
     // migration sets no goal.
     // The queue migration moves `queued_text` into `queued_messages`, and the lifecycle migration adds its columns.
     rows.sessions = (rows.sessions as Row[]).map(
-      ({ opened_pr_number, opened_pr_url, opened_pr_branch, run_blocked_hosts, queued_text, ...rest }) => ({
+      ({
+        opened_pr_number,
+        opened_pr_url,
+        opened_pr_branch,
+        run_blocked_hosts,
+        queued_text,
+        spawn_call_id,
+        trusted_clis,
+        ...rest
+      }) => ({
         ...rest,
         ...LIFECYCLE_AFTER_MIGRATION,
         ...laterColumns(rest),
@@ -235,8 +241,15 @@ describe('migration that drops the connector CHECK', () => {
         skill: null,
       }),
     );
-    // The Connections everywhere migration drops the PROD mark of an Action Log row.
-    rows.action_log = (rows.action_log as Row[]).map(({ is_prod, ...rest }) => rest);
+    // The shared tables migration moves an Alert's Samples and source query into `alert_samples`.
+    const samples = (rows.alerts as Row[]).map(({ id, samples, source_query }) => ({
+      alert_id: id,
+      source_query,
+      samples,
+    }));
+    rows.alerts = (rows.alerts as Row[]).map(({ samples, source_query, ...rest }) => rest);
+    // The Connections everywhere migration drops the PROD mark of an Action Log row, a later one its Alert.
+    rows.action_log = (rows.action_log as Row[]).map(({ is_prod, alert_id, ...rest }) => rest);
 
     applyMigrations(db, MIGRATIONS_DIR, () => {});
 
@@ -244,6 +257,7 @@ describe('migration that drops the connector CHECK', () => {
       const after = dump(db, table);
       expect(table === 'sessions' ? (after as Row[]).map(withoutPrAction) : after, table).toEqual(rows[table]);
     }
+    expect(dump(db, 'alert_samples')).toEqual(samples);
     expect(db.pragma('foreign_key_check')).toEqual([]);
     expect(db.pragma('foreign_keys', { simple: true })).toBe(1);
 
@@ -303,7 +317,7 @@ describe('migration that moves the opened pull request into a list', () => {
     expect(db.prepare('SELECT session_id, text, position FROM queued_messages').all()).toEqual([
       { session_id: 'half', text: 'then the tests', position: 0 },
     ]);
-    const dropped = ['opened_pr_number', 'opened_pr_url', 'opened_pr_branch', 'run_blocked_hosts', 'queued_text'];
+    const dropped = ['opened_pr_number', 'opened_pr_url', 'opened_pr_branch', 'queued_text', ...DROPPED_LATER];
     const sessionsAfter = (db.prepare('SELECT * FROM sessions ORDER BY id').all() as Row[]).map(withoutPrAction);
     // A later migration moves every Session to Full access, another names the agent of a Session that has run, the
     // plan mode migration puts every Session in default, the lifecycle migration adds its columns, and the goals
@@ -490,7 +504,7 @@ describe('start-up recovery', () => {
 
     const port = await freePort();
     const starting = startTestDaemon({ port, modules: [{ module: RecoveryFixtureModule }] });
-    await new Promise((resolve) => setTimeout(resolve, 200));
+    await vi.waitUntil(() => order.length > 0, 10_000);
     expect(order).toEqual(['first']);
     await expect(fetch(`http://127.0.0.1:${port}/api/health`)).rejects.toThrow();
 
@@ -543,17 +557,15 @@ describe('migration that ends the pull request jobs', () => {
     expect(db.prepare('SELECT comment_id, agent_review_id FROM agent_comments').all()).toEqual([
       { comment_id: 'c1', agent_review_id: null },
     ]);
-    expect(db.prepare('SELECT id, title, pr_action FROM sessions').all()).toEqual([
-      { id: 'ses', title: 'Keep me', pr_action: null },
-    ]);
+    expect(db.prepare('SELECT id, title FROM sessions').all()).toEqual([{ id: 'ses', title: 'Keep me' }]);
+    expect(db.prepare('SELECT * FROM session_rounds').all()).toEqual([]);
     // Sessions from before one PR Session per pull request are kept, so the rows of one pull request may repeat.
     db.pragma('foreign_keys = OFF');
-    insert(db, 'sessions', { id: 'a1', repo_id: 'r1', pr_number: 1, pr_action: 'review' });
-    insert(db, 'sessions', { id: 'a2', repo_id: 'r1', pr_number: 1, pr_action: 'review' });
-    expect(db.prepare('SELECT id FROM sessions WHERE pr_action IS NOT NULL ORDER BY id').all()).toEqual([
-      { id: 'a1' },
-      { id: 'a2' },
-    ]);
+    for (const id of ['a1', 'a2']) {
+      insert(db, 'sessions', { id, repo_id: 'r1', pr_number: 1 });
+      insert(db, 'session_rounds', { session_id: id, action: 'review', head_sha: 'x' });
+    }
+    expect(db.prepare('SELECT session_id FROM session_rounds').all()).toHaveLength(2);
     db.close();
   });
 });
@@ -632,10 +644,26 @@ describe('migration that keeps the run detail past its Session and starts the Us
 
     applyMigrations(db, MIGRATIONS_DIR, () => {});
 
-    expect(dump(db, 'run_usage')).toEqual(kept.run_usage);
-    expect(dump(db, 'run_steps')).toEqual(kept.run_steps);
+    // A later migration keeps a run in one row, which its steps and subagents point at.
+    const ofRun = (table: string) =>
+      db
+        .prepare(
+          `SELECT t.*, r.session_id, r.started_at AS run_started_at FROM ${table} t JOIN runs r ON r.id = t.run_id ORDER BY t.id`,
+        )
+        .all()
+        .map((row) => {
+          const { run_id, ...rest } = row as Row;
+          return rest;
+        });
+    const usage = db
+      .prepare(
+        'SELECT id, session_id, started_at AS run_started_at, finished_at, account_id, purpose, cost_usd, tokens, breakdown FROM runs ORDER BY id',
+      )
+      .all();
+    expect(usage).toEqual(kept.run_usage);
+    expect(ofRun('run_steps')).toEqual(kept.run_steps);
     // Later migrations add a failed subagent's error and the call that started a subagent.
-    expect(dump(db, 'run_agents')).toEqual(
+    expect(ofRun('run_agents')).toEqual(
       (kept.run_agents as Row[]).map((row) => ({ ...row, error: null, tool_use_id: null })),
     );
     const history = db
@@ -667,8 +695,8 @@ describe('migration that keeps the run detail past its Session and starts the Us
 
     // A deleted Session leaves its runs.
     db.prepare("DELETE FROM sessions WHERE id = 's1'").run();
-    for (const table of ['run_usage', 'run_agents', 'run_steps'])
-      expect(dump(db, table), table).toHaveLength(table === 'run_usage' ? 3 : 1);
+    for (const table of ['runs', 'run_agents', 'run_steps'])
+      expect(dump(db, table), table).toHaveLength(table === 'runs' ? 3 : 1);
     expect(db.pragma('foreign_key_check')).toEqual([]);
     db.close();
   });
@@ -730,9 +758,9 @@ describe('migration that makes every Connection reachable everywhere', () => {
       .map((row) => (row as { name: string }).name);
     expect(names).not.toContain('session_connections');
     expect(dump(db, 'connections')).toEqual((kept.connections as Row[]).map(({ env, ...rest }) => rest));
-    expect(dump(db, 'action_log')).toEqual((kept.action_log as Row[]).map(({ is_prod, ...rest }) => rest));
+    expect(dump(db, 'action_log')).toEqual((kept.action_log as Row[]).map(({ is_prod, alert_id, ...rest }) => rest));
     // The rebuilt Action Log keeps the Approval that points at its row.
-    expect(dump(db, 'approvals')).toEqual(kept.approvals);
+    expect(dump(db, 'approvals')).toEqual((kept.approvals as Row[]).map(({ trust_cli, ...rest }) => rest));
     expect(db.prepare("SELECT key FROM settings WHERE key = 'prod_kube_contexts'").all()).toEqual([]);
     expect(db.pragma('foreign_key_check')).toEqual([]);
     // A deleted Action Log row still takes its Approval with it.
@@ -787,6 +815,285 @@ describe('migration that links a subagent to the call that started it', () => {
       { task_id: 'a-review2', tool_use_id: null },
       { task_id: 'a-ship', tool_use_id: 'toolu_ship' },
     ]);
+    db.close();
+  });
+});
+
+describe('migration that keeps a run in one row and the Samples in their own table', () => {
+  it('joins what each run used with how it ended, keeps every step, Alert and checkpoint, and adds up the tool calls', async () => {
+    const before = await tempDir('migrations-');
+    await cp(MIGRATIONS_DIR, before, { recursive: true });
+    const journalFile = path.join(before, 'meta', '_journal.json');
+    const journal = JSON.parse(await readFile(journalFile, 'utf8')) as { entries: { tag: string }[] };
+    journal.entries.length = journal.entries.findIndex((entry) => entry.tag === '0108_shared_tables');
+    await writeFile(journalFile, JSON.stringify(journal));
+    const db = openSqlite(await tempDir());
+    applyMigrations(db, before, () => {});
+
+    const at = (second: number) => `2026-12-20T10:00:0${second}.000Z`;
+    const of = (start: number) => ({ session_id: 's1', run_started_at: at(start) });
+    insert(db, 'sessions', { id: 's1', title: 'Fix cart' });
+    // One run that ended, one that saved its usage only, and one that has only a step.
+    const usage = { account_id: 'a1', purpose: 'chat', cost_usd: 2, tokens: 30, breakdown: '[]' };
+    insert(db, 'run_usage', { id: 'u1', ...of(0), finished_at: at(4), ...usage });
+    insert(db, 'run_outcomes', {
+      id: 'o1',
+      ...of(0),
+      session_title: 'Fix cart',
+      session_kind: 'repo',
+      ended_at: at(5),
+      account_id: 'a1',
+      purpose: 'chat',
+      outcome: 'failed',
+      failure_class: 'tool',
+      message: 'exit 1',
+      failed_tool: 'Bash',
+    });
+    insert(db, 'run_usage', { id: 'u2', ...of(6), finished_at: at(7), cost_usd: 1, tokens: 5 });
+    const bash = { tool: 'Bash', summary: '$ make', phase: 'commands' };
+    insert(db, 'run_steps', { id: 'st1', ...of(0), ...bash, started_at: at(1), finished_at: at(2), ok: 1 });
+    insert(db, 'run_steps', {
+      id: 'st2',
+      ...of(0),
+      ...bash,
+      started_at: at(2),
+      finished_at: at(4),
+      waited_ms: 500,
+      ok: 0,
+      error: 'exit 1',
+    });
+    insert(db, 'run_steps', { id: 'st3', ...of(8), ...bash, started_at: at(8) });
+    insert(db, 'run_agents', { id: 'g1', ...of(0), task_id: 't1', status: 'done', started_at: at(1) });
+    insert(db, 'services', { id: 'svc', name: 'orders-api', env: 'prod' });
+    insert(db, 'routes', { id: 'route', service_id: 'svc', method: 'POST', path: '/orders' });
+    insert(db, 'scans', { id: 'scan', triggered_by: 'schedule', window_size: '24h', status: 'ok' });
+    insert(db, 'scan_route_results', { scan_id: 'scan', route_id: 'route', scanned_at: at(1), state: 'failing' });
+    insert(db, 'alerts', {
+      id: 'alert',
+      route_id: 'route',
+      fingerprint: 'f',
+      severity: 'low',
+      log_line: 'timeout',
+      samples: '[{"message":"timeout"}]',
+      source_query: 'status:error',
+    });
+    insert(db, 'alert_events', { id: 'event', alert_id: 'alert', kind: 'detected', actor: 'scan' });
+    insert(db, 'repos', { id: 'repo' });
+    insert(db, 'session_checkpoints', { id: 'own', session_id: 's1', ordinal: 1, status: 'ready' });
+    insert(db, 'opened_repo_checkpoints', {
+      id: 'opened',
+      session_id: 's1',
+      repo_id: 'repo',
+      ordinal: 1,
+      status: 'ready',
+      commit_sha: 'abc',
+    });
+
+    applyMigrations(db, MIGRATIONS_DIR, () => {});
+
+    const runs = db.prepare('SELECT * FROM runs ORDER BY started_at').all() as Row[];
+    expect(runs).toEqual([
+      expect.objectContaining({
+        ...usage,
+        started_at: at(0),
+        finished_at: at(4),
+        ended_at: at(5),
+        outcome: 'failed',
+        session_title: 'Fix cart',
+        failure_class: 'tool',
+        failure: expect.stringContaining('"failedTool":"Bash"'),
+      }),
+      expect.objectContaining({ started_at: at(6), finished_at: at(7), tokens: 5, ended_at: null, tool_calls: null }),
+      expect.objectContaining({ started_at: at(8), finished_at: null, tokens: 0, ended_at: null, tool_calls: null }),
+    ]);
+    const tally = { agentId: null, tool: 'Bash', calls: 2, failed: 1, waitedCalls: 1, waitedMs: 500 };
+    expect(JSON.parse(String(runs[0]?.tool_calls))).toEqual([{ ...tally, ms: expect.closeTo(2500, 0) }]);
+    expect(db.prepare('SELECT id, run_id FROM run_steps ORDER BY id').all()).toEqual([
+      { id: 'st1', run_id: runs[0]?.id },
+      { id: 'st2', run_id: runs[0]?.id },
+      { id: 'st3', run_id: runs[2]?.id },
+    ]);
+    expect(db.prepare('SELECT id, run_id FROM run_agents').all()).toEqual([{ id: 'g1', run_id: runs[0]?.id }]);
+    expect(dump(db, 'alert_samples')).toEqual([
+      { alert_id: 'alert', source_query: 'status:error', samples: '[{"message":"timeout"}]' },
+    ]);
+    expect(db.prepare('SELECT id, log_line FROM alerts').all()).toEqual([{ id: 'alert', log_line: 'timeout' }]);
+    // The rebuilt Alerts and Route results keep what points at them and what they point at.
+    expect(dump(db, 'alert_events')).toHaveLength(1);
+    expect(db.prepare('SELECT scan_id, route_id, state FROM scan_route_results').all()).toEqual([
+      { scan_id: 'scan', route_id: 'route', state: 'failing' },
+    ]);
+    expect(db.prepare('SELECT id, repo_id, commit_sha FROM session_checkpoints ORDER BY id').all()).toEqual([
+      { id: 'opened', repo_id: 'repo', commit_sha: 'abc' },
+      { id: 'own', repo_id: null, commit_sha: null },
+    ]);
+    expect(db.pragma('foreign_key_check')).toEqual([]);
+    // A deleted Alert takes its Samples along.
+    db.prepare("DELETE FROM alerts WHERE id = 'alert'").run();
+    expect(dump(db, 'alert_samples')).toEqual([]);
+    db.close();
+  });
+});
+
+describe('migration that names accounts after providers and folds what no query reads', () => {
+  it('keeps every value of an account, a Repo, a Spawned Session and an MCP server', async () => {
+    const before = await tempDir('migrations-');
+    await cp(MIGRATIONS_DIR, before, { recursive: true });
+    const journalFile = path.join(before, 'meta', '_journal.json');
+    const journal = JSON.parse(await readFile(journalFile, 'utf8')) as { entries: { tag: string }[] };
+    journal.entries.length = journal.entries.findIndex((entry) => entry.tag === '0109_provider_accounts');
+    await writeFile(journalFile, JSON.stringify(journal));
+    const db = openSqlite(await tempDir());
+    applyMigrations(db, before, () => {});
+
+    const at = '2026-12-20T10:00:00.000Z';
+    insert(db, 'claude_accounts', { id: 'plain', label: 'Work', position: 0, config_dir: null });
+    insert(db, 'claude_accounts', {
+      id: 'own',
+      agent: 'codex',
+      label: 'Lab',
+      position: 1,
+      config_dir: '/tmp/lab',
+      five_hour_pct: 40,
+      five_hour_resets_at: at,
+      usage_seen_at: at,
+      check_timeout_s: 30,
+      endpoint_base_url: 'https://models.example.com/v1',
+      endpoint_has_key: 1,
+      read_usage: 0,
+    });
+    insert(db, 'account_models', {
+      account_id: 'own',
+      model: 'lab-1',
+      name: 'Lab 1',
+      position: 0,
+      efforts: '["high"]',
+    });
+    insert(db, 'account_models', { account_id: 'own', model: 'lab-2', name: null, position: 1, efforts: null });
+    insert(db, 'account_variables', { account_id: 'own', name: 'REGION', value: 'eu', secret: 0, position: 0 });
+    insert(db, 'repos', { id: 'shop', name: 'shop', color: 'blue', auto_pull: 1, actions: '[{"name":"Dev"}]' });
+    insert(db, 'repos', { id: 'api', name: 'api', path: '/work/api' });
+    insert(db, 'repo_session_defaults', { repo_id: 'shop', model: 'claude-opus-5-5', effort: null });
+    insert(db, 'sessions', { id: 'parent', account_id: 'own' });
+    insert(db, 'sessions', {
+      id: 'child',
+      spawned_by_session_id: 'parent',
+      spawn_call_id: 'toolu_1',
+      spawn_result: 'Done.',
+      spawn_result_at: at,
+    });
+    insert(db, 'removed_mcp_servers', {
+      name: 'both',
+      scope: 'user',
+      transport: 'http',
+      target: 'https://example.com',
+    });
+    insert(db, 'disabled_mcp_servers', { name: 'both' });
+    insert(db, 'disabled_mcp_servers', { name: 'off' });
+
+    applyMigrations(db, MIGRATIONS_DIR, () => {});
+
+    const json = (sql: string) => (db.prepare(sql).all() as Row[]).map((row) => JSON.parse(String(row.value)));
+    expect(json('SELECT usage AS value FROM provider_accounts ORDER BY position')).toEqual([
+      { windows: {} },
+      { seenAt: at, windows: { five_hour: { pct: 40, resetsAt: at } } },
+    ]);
+    expect(json('SELECT setup AS value FROM provider_accounts ORDER BY position')).toEqual([
+      {},
+      {
+        checkTimeoutS: 30,
+        endpointBaseUrl: 'https://models.example.com/v1',
+        endpointHasKey: true,
+        readUsage: false,
+        models: [
+          { id: 'lab-1', name: 'Lab 1', efforts: ['high'] },
+          { id: 'lab-2', name: null, efforts: null },
+        ],
+      },
+    ]);
+    expect(db.prepare('SELECT account_id, name, value FROM provider_variables').all()).toEqual([
+      { account_id: 'own', name: 'REGION', value: 'eu' },
+    ]);
+    expect(json('SELECT preferences AS value FROM repos ORDER BY id')).toEqual([
+      {},
+      { color: 'blue', autoPull: true, actions: [{ name: 'Dev' }] },
+    ]);
+    expect(db.prepare('SELECT repo_id, setting_id, value FROM repo_setting_overrides').all()).toEqual([
+      { repo_id: 'shop', setting_id: 'session_defaults.model', value: '"claude-opus-5-5"' },
+    ]);
+    expect(json("SELECT spawn AS value FROM sessions WHERE id = 'child'")).toEqual([
+      { callId: 'toolu_1', role: null, result: 'Done.', resultAt: at },
+    ]);
+    expect(db.prepare('SELECT name, disabled, removed FROM mcp_server_states ORDER BY name').all()).toEqual([
+      { name: 'both', disabled: 1, removed: '{"scope":"user","transport":"http","target":"https://example.com"}' },
+      { name: 'off', disabled: 1, removed: null },
+    ]);
+    // What pointed at an account still does.
+    expect(db.prepare("SELECT account_id FROM sessions WHERE id = 'parent'").get()).toEqual({ account_id: 'own' });
+    expect(db.pragma('foreign_key_check')).toEqual([]);
+    db.prepare("DELETE FROM sessions WHERE id = 'parent'").run();
+    db.prepare("DELETE FROM provider_accounts WHERE id = 'own'").run();
+    expect(dump(db, 'provider_variables')).toEqual([]);
+    db.close();
+  });
+});
+
+describe('migration that gives a Round its own row', () => {
+  it('keeps every Session and what hangs off it, and moves the Round of those that have one', async () => {
+    const before = await tempDir('migrations-');
+    await cp(MIGRATIONS_DIR, before, { recursive: true });
+    const journalFile = path.join(before, 'meta', '_journal.json');
+    const journal = JSON.parse(await readFile(journalFile, 'utf8')) as { entries: { tag: string }[] };
+    journal.entries.length = journal.entries.findIndex((entry) => entry.tag === '0110_session_rounds');
+    await writeFile(journalFile, JSON.stringify(journal));
+    const db = openSqlite(await tempDir());
+    applyMigrations(db, before, () => {});
+
+    insert(db, 'repos', { id: 'r1', name: 'apis', path: '/r1' });
+    const round = {
+      pr_action: 'address_comments',
+      pr_action_head_sha: 'abc',
+      pr_action_threads: '[]',
+      pr_action_commit_sha: 'def',
+      pr_action_submitted_at: '2026-12-01T10:00:00.000Z',
+    };
+    insert(db, 'sessions', {
+      id: 'pr',
+      repo_id: 'r1',
+      pr_number: 7,
+      settled_at: '2026-12-02T10:00:00.000Z',
+      settled_by: 'operator',
+      pin_order: 1.5,
+      spawn: '{"callId":"c","role":null}',
+      ...round,
+    });
+    insert(db, 'sessions', { id: 'side', side_chat_of: 'pr', spawned_by_session_id: 'pr', auto_settle: 0 });
+    insert(db, 'queued_messages', { id: 'q1', session_id: 'side', text: 'next' });
+    const sessionsBefore = dump(db, 'sessions') as Row[];
+    const queued = dump(db, 'queued_messages');
+
+    applyMigrations(db, MIGRATIONS_DIR, () => {});
+
+    expect(dump(db, 'sessions')).toEqual(
+      sessionsBefore.map((row) =>
+        Object.fromEntries(Object.entries(row).filter(([name]) => !name.startsWith('pr_action'))),
+      ),
+    );
+    expect(dump(db, 'queued_messages')).toEqual(queued);
+    expect(dump(db, 'session_rounds')).toEqual([
+      {
+        session_id: 'pr',
+        action: 'address_comments',
+        head_sha: 'abc',
+        threads: '[]',
+        commit_sha: 'def',
+        submitted_at: '2026-12-01T10:00:00.000Z',
+      },
+    ]);
+    expect(db.pragma('foreign_key_check')).toEqual([]);
+    db.prepare("DELETE FROM sessions WHERE id = 'pr'").run();
+    expect(dump(db, 'session_rounds')).toEqual([]);
+    expect(dump(db, 'queued_messages')).toEqual([]);
     db.close();
   });
 });

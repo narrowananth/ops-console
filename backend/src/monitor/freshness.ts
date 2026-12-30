@@ -1,8 +1,17 @@
 import { AlertStatus, CheckInterval, type LogSource, ScanStatus, ScanTrigger } from '@ops-console/shared';
 import type { scans } from '../db/schema';
-import { type AlertListRow, parseJson, type ServiceRow } from './mappers';
+import { type AlertRow, parseJson, type ServiceRow } from './mappers';
 
 type ScanRow = typeof scans.$inferSelect;
+/** A Scan with what it read taken out of its JSON once, since a list asks many Alerts of the same Scans. */
+export type ScopedScan = ReturnType<typeof scopedScan>;
+
+export const scopedScan = (scan: ScanRow) => ({
+  ...scan,
+  envs: parseJson<string[]>(scan.envs, []),
+  services: parseJson<string[] | null>(scan.services, null),
+  statusCodes: parseJson<number[]>(scan.statusCodes, []),
+});
 
 export const HOURS: Record<CheckInterval, number> = {
   [CheckInterval.Day]: 24,
@@ -26,28 +35,32 @@ export type ScanTarget = {
  * Whether the Scan covers the Service: it read the Service's source and env, and it is the one asked for, among the
  * names asked for, or on this schedule.
  */
-export function scanReads(scan: ScanRow, target: ScanTarget, defaultInterval: CheckInterval): boolean {
+export function scanReads(scan: ScopedScan, target: ScanTarget, defaultInterval: CheckInterval): boolean {
   if (scan.connector !== target.connector) return false;
-  if (!parseJson<string[]>(scan.envs, []).includes(target.env)) return false;
+  if (!scan.envs.includes(target.env)) return false;
   if (scan.serviceId) return target.id === scan.serviceId;
-  const names = parseJson<string[] | null>(scan.services, null);
-  if (names && !names.includes(target.name)) return false;
+  if (scan.services && !scan.services.includes(target.name)) return false;
   if (scan.triggeredBy === ScanTrigger.Operator) return true;
   return (target.checkInterval ?? defaultInterval) === scan.windowSize;
 }
 
 /** An `ok` Scan that read the Alert's Service and, when it read only some status codes, the Alert's. */
-function covers(scan: ScanRow, alert: AlertListRow, service: ServiceRow, defaultInterval: CheckInterval): boolean {
+function covers(
+  scan: ScopedScan,
+  alert: Pick<AlertRow, 'httpStatus'>,
+  service: ServiceRow,
+  defaultInterval: CheckInterval,
+): boolean {
   if (scan.status !== ScanStatus.Ok || !scan.finishedAt) return false;
-  const codes = parseJson<number[]>(scan.statusCodes, []);
+  const codes = scan.statusCodes;
   if (codes.length > 0 && (alert.httpStatus === null || !codes.includes(alert.httpStatus))) return false;
   return scanReads(scan, service, defaultInterval);
 }
 
 /** `okScans` are the `ok` Scans, newest end first. */
 export function freshnessOf(
-  okScans: ScanRow[],
-  alert: AlertListRow,
+  okScans: ScopedScan[],
+  alert: Pick<AlertRow, 'httpStatus'>,
   service: ServiceRow,
   defaultInterval: CheckInterval,
 ): { lastScannedAt: string | null; overdue: boolean } {
@@ -59,7 +72,7 @@ export function freshnessOf(
 }
 
 /** Resolved, and no Scan has read the Service without seeing the Alert since it was resolved. */
-export function awaitingProdCheck(alert: AlertListRow): boolean {
+export function awaitingProdCheck(alert: AlertRow): boolean {
   if (alert.status !== AlertStatus.Resolved) return false;
   const seenHealthy = alert.clearedAt !== null && alert.clearedAt > (alert.resolvedAt ?? '');
   return !seenHealthy;

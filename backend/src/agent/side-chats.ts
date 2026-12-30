@@ -48,7 +48,7 @@ export class SideChats {
    */
   start(parentId: string, text?: string): Session {
     const parent = this.sessions.get(parentId);
-    if (!WITH_SIDE_CHATS.includes(parent.kind) || parent.prAction !== null || !this.kinds.get(parent.kind)) {
+    if (!WITH_SIDE_CHATS.includes(parent.kind) || this.sessions.round(parentId) || !this.kinds.get(parent.kind)) {
       throw new ApiError(409, ErrorCode.InvalidState, `a ${parent.kind} session has no side chats`);
     }
     refuseArchived(parent, 'changes');

@@ -1,10 +1,11 @@
 import { Inject, Injectable } from '@nestjs/common';
 import { FailureClass, type RunFacts, type RunReason, type Subagent, SubagentStatus } from '@ops-console/shared';
 import { and, count, eq, gte, inArray, lte } from 'drizzle-orm';
-import { approvals, messageSkills, runAgents, runOutcomes } from '../db/schema';
+import { approvals, messageSkills, runAgents, runs } from '../db/schema';
 import { STORE, type Store } from '../db/store';
 import { costOf, sumTokens } from './pricing';
 import { classOf } from './run-failure';
+import { runOutcomes } from './run-rows';
 import type { UsageRow } from './run-steps';
 import { type SessionRow, subagentsOf } from './sessions.service';
 
@@ -19,16 +20,13 @@ export class RunReasons {
   reasons(rows: SessionRow[]): Map<string, RunReason> {
     const ended = rows.filter((row) => row.runStartedAt !== null && row.runOutcome !== null);
     if (ended.length === 0) return new Map();
-    const outcomes = this.store.db
-      .select()
-      .from(runOutcomes)
-      .where(
-        inArray(
-          runOutcomes.sessionId,
-          ended.map((row) => row.id),
-        ),
-      )
-      .all();
+    const outcomes = runOutcomes(
+      this.store.db,
+      inArray(
+        runs.sessionId,
+        ended.map((row) => row.id),
+      ),
+    );
     const byRun = new Map(outcomes.map((row) => [runKey(row.sessionId, row.runStartedAt), row]));
     const reasons = new Map<string, RunReason>();
     for (const row of ended) {
@@ -54,11 +52,7 @@ export class RunReasons {
     if (started === null) {
       return { account_id: null, purpose: null, models: [], skill: null, approvals: 0, subagent_errors: [] };
     }
-    const outcome = db
-      .select({ accountId: runOutcomes.accountId, purpose: runOutcomes.purpose })
-      .from(runOutcomes)
-      .where(and(eq(runOutcomes.sessionId, row.id), eq(runOutcomes.runStartedAt, started)))
-      .get();
+    const outcome = runOutcomes(db, and(eq(runs.sessionId, row.id), eq(runs.startedAt, started)))[0];
     const skill = db
       .select({ kind: messageSkills.kind, name: messageSkills.name })
       .from(messageSkills)
@@ -78,19 +72,13 @@ export class RunReasons {
     const failed = db
       .select({ taskId: runAgents.taskId, error: runAgents.error })
       .from(runAgents)
-      .where(
-        and(
-          eq(runAgents.sessionId, row.id),
-          eq(runAgents.runStartedAt, started),
-          eq(runAgents.status, SubagentStatus.Failed),
-        ),
-      )
+      .innerJoin(runs, eq(runs.id, runAgents.runId))
+      .where(and(eq(runs.sessionId, row.id), eq(runs.startedAt, started), eq(runAgents.status, SubagentStatus.Failed)))
       .all();
-    const purpose = usage?.purpose ?? outcome?.purpose ?? null;
     return {
       // A run still going has no usage row or outcome yet: it runs on the Session's account.
       account_id: usage ? usage.accountId : outcome ? outcome.accountId : running ? row.accountId : null,
-      purpose: purpose === '' ? null : purpose,
+      purpose: usage?.purpose ?? outcome?.purpose ?? null,
       models: modelMix(usage),
       skill: skill ?? null,
       approvals: asked?.n ?? 0,

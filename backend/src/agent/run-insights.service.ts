@@ -9,6 +9,7 @@ import {
   type RunReason,
 } from '@ops-console/shared';
 import { ApiError } from '../common/errors';
+import { groupBy } from '../common/group-by';
 import { ResumeAtReset } from './resume-at-reset';
 import {
   activityOf,
@@ -190,17 +191,6 @@ export class RunInsights {
 const keyOf = (row: SessionRow): RunKey => ({ sessionId: row.id, runStartedAt: row.runStartedAt });
 
 const runKey = (sessionId: string, startedAt: string) => `${sessionId}\u0000${startedAt}`;
-
-function groupBy<T>(items: T[], key: (item: T) => string): Map<string, T[]> {
-  const groups = new Map<string, T[]>();
-  for (const item of items) {
-    const k = key(item);
-    const group = groups.get(k);
-    if (group) group.push(item);
-    else groups.set(k, [item]);
-  }
-  return groups;
-}
 
 /** The usage limit a run waits on or ended on. */
 function limitOf(row: SessionRow): RunLimit | null {

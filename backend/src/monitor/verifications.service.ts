@@ -34,7 +34,15 @@ import { AlertsService } from './alerts.service';
 import { LOG_READERS, type LogReaders } from './log-reader';
 import { logSourceRule, queryLabel } from './log-source-brief';
 import { type LogRoute, logSourceRoute } from './log-source-config';
-import { type AlertRow, type ReportRow, type RouteRow, type ServiceRow, samplesOf, toReport } from './mappers';
+import {
+  type AlertRow,
+  type AlertSamplesRow,
+  type ReportRow,
+  type RouteRow,
+  type ServiceRow,
+  samplesOf,
+  toReport,
+} from './mappers';
 import { deployedVersion, PROD_PARITY_ASK, recheck, versionStep } from './prod-parity';
 import { ScansService } from './scans.service';
 
@@ -61,6 +69,7 @@ function cleanSlug(slug: string): string {
 /** What the agent is told about the Alert when its run starts: its logs and where the code is. */
 function verificationBrief(
   alert: AlertRow,
+  held: AlertSamplesRow,
   service: ServiceRow,
   route: RouteRow,
   source: CodeSource,
@@ -68,7 +77,7 @@ function verificationBrief(
   recheckLine: string | null = null,
   logRoute: LogRoute = null,
 ): string {
-  const samples = samplesOf(alert)
+  const samples = samplesOf(held)
     .slice(0, 5)
     .map((sample) => `- ${sample.timestamp} ${sample.status}: ${sample.message}`)
     .join('\n');
@@ -86,7 +95,7 @@ function verificationBrief(
 
 Alert: ${alert.title}
 Service: ${service.name} (${service.env}); ${what}
-Events: ${alert.eventCount} since ${alert.firstSeenAt}; ${queryLabel(alert.connector)}: ${alert.sourceQuery}${recheckLine ? `\n${recheckLine}` : ''}
+Events: ${alert.eventCount} since ${alert.firstSeenAt}; ${queryLabel(alert.connector)}: ${held.sourceQuery}${recheckLine ? `\n${recheckLine}` : ''}
 
 Newest log lines:
 ${samples}
@@ -215,6 +224,7 @@ export class VerificationsService {
    */
   private async execute(reportId: string, alert: AlertRow): Promise<void> {
     const { service, route } = this.serviceOf(alert);
+    const held = this.alerts.samples(alert.id);
     const source = this.sessions.sourceOf(service);
     const report = this.store.db.select().from(reports).where(eq(reports.id, reportId)).get() as ReportRow;
     // Set when the Verification started.
@@ -222,17 +232,14 @@ export class VerificationsService {
     const reportSteps: ReportStep[] = z.array(stepSchema).parse(JSON.parse(report.steps));
     const onPart = (part: Part) => this.step(reportId, reportSteps, part);
     // Before the Session and the scratch copy, so it is the first step the operator reads (Behavior 7).
-    const checked = await recheck(this.readers[alert.connector], alert.connector, alert.sourceQuery);
+    const checked = await recheck(this.readers[alert.connector], alert.connector, held.sourceQuery);
     this.addStep(reportId, reportSteps, checked.step);
     const sessionId = await this.sessions.ensure(alert, service, (text) => onPart({ kind: 'step', text }));
     const made = await this.makeScratch(report, source, sessionId, onPart);
-    this.addStep(
-      reportId,
-      reportSteps,
-      versionStep(deployedVersion(samplesOf(alert)), made.base.sha, made.base.branch),
-    );
+    this.addStep(reportId, reportSteps, versionStep(deployedVersion(samplesOf(held)), made.base.sha, made.base.branch));
     const brief = verificationBrief(
       alert,
+      held,
       service,
       route,
       source,

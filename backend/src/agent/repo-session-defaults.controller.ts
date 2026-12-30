@@ -3,43 +3,41 @@ import { ErrorCode, type RepoSessionDefaults, repoSessionDefaultsSchema } from '
 import { and, eq, isNull } from 'drizzle-orm';
 import { z } from 'zod';
 import { ApiError, parseInput } from '../common/errors';
-import { nowIso, repoSessionDefaults, repos } from '../db/schema';
+import { repos } from '../db/schema';
 import { STORE, type Store } from '../db/store';
+import { RepoSettingsService } from '../settings/repo-settings.service';
 import { SettingsService } from '../settings/settings.service';
 
 const idParams = z.object({ id: z.string().min(1) });
+const MODEL = 'session_defaults.model';
+const EFFORT = 'session_defaults.effort';
 
-/** A Repo's own model and effort for new Sessions; both null inherit the Session defaults. */
+/** A Repo's own model and effort for new Sessions, two of its Repo overrides; null inherits the Session defaults. */
 @Controller('repos/:id/session-defaults')
 export class RepoSessionDefaultsController {
   constructor(
     @Inject(STORE) private readonly store: Store,
     @Inject(SettingsService) private readonly settings: SettingsService,
+    @Inject(RepoSettingsService) private readonly repoSettings: RepoSettingsService,
   ) {}
 
   @Get()
   read(@Param() params: unknown): { data: RepoSessionDefaults } {
     const repoId = this.repo(params);
-    const row = this.store.db.select().from(repoSessionDefaults).where(eq(repoSessionDefaults.repoId, repoId)).get();
-    return { data: { model: row?.model ?? null, effort: row?.effort ?? null } };
+    const own = Object.fromEntries(this.repoSettings.stored(repoId).map((one) => [one.setting_id, one.value]));
+    return { data: repoSessionDefaultsSchema.parse({ model: own[MODEL] ?? null, effort: own[EFFORT] ?? null }) };
   }
 
   @Put()
   write(@Param() params: unknown, @Body() body: unknown): { data: RepoSessionDefaults } {
     const repoId = this.repo(params);
     const { model, effort } = parseInput(repoSessionDefaultsSchema, body, 'body');
-    if (model !== null) this.settings.refuseRepoValue('session_defaults.model');
-    if (effort !== null) this.settings.refuseRepoValue('session_defaults.effort');
+    if (model !== null) this.settings.refuseRepoValue(MODEL);
+    if (effort !== null) this.settings.refuseRepoValue(EFFORT);
     this.store.write((tx, emit) => {
-      if (model === null && effort === null) {
-        tx.delete(repoSessionDefaults).where(eq(repoSessionDefaults.repoId, repoId)).run();
-      } else {
-        tx.insert(repoSessionDefaults)
-          .values({ repoId, model, effort })
-          .onConflictDoUpdate({ target: repoSessionDefaults.repoId, set: { model, effort, updatedAt: nowIso } })
-          .run();
-      }
+      this.repoSettings.write(tx, repoId, { [MODEL]: model ?? undefined, [EFFORT]: effort ?? undefined });
       emit('settings.updated', { keys: [`repo_session_defaults:${repoId}`] });
+      emit('repo_settings.updated', { repo_ids: [repoId], setting_ids: [MODEL, EFFORT] });
     });
     return { data: { model, effort } };
   }

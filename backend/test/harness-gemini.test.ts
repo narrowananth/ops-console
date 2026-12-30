@@ -7,7 +7,7 @@ import { BYPASS_SIGNATURE } from '../src/accounts/harness/google-content';
 import { AgentSignIns } from '../src/accounts/sign-in/agent-sign-ins';
 import { costOf, type UsageLine } from '../src/agent/pricing';
 import { CONSOLE_TOOLS_SERVER } from '../src/agent/pull-request-tool';
-import { runUsage } from '../src/db/schema';
+import { runs } from '../src/db/schema';
 import { STORE, type Store } from '../src/db/store';
 import { KEYCHAIN, type Keychain } from '../src/keychain/keychain';
 import { type AgentDaemon, api, converse, startAgentDaemon } from './agent-fixtures';
@@ -70,8 +70,8 @@ const usedBy = (daemon: AgentDaemon, sessionId: string) =>
   daemon.app
     .get<Store>(STORE)
     .db.select()
-    .from(runUsage)
-    .where(eq(runUsage.sessionId, sessionId))
+    .from(runs)
+    .where(eq(runs.sessionId, sessionId))
     .all()
     .map((one) => one.accountId);
 
@@ -151,7 +151,7 @@ describe('Google Gemini through the Claude Code harness', () => {
     expect(JSON.stringify(messages)).toContain('All done.');
 
     // Usage counts for the Gemini account, in tokens, at no cost.
-    const usage = daemon.app.get<Store>(STORE).db.select().from(runUsage).where(eq(runUsage.sessionId, id)).all();
+    const usage = daemon.app.get<Store>(STORE).db.select().from(runs).where(eq(runs.sessionId, id)).all();
     expect(usage).toHaveLength(1);
     expect(usage[0]).toMatchObject({ accountId, costUsd: 0 });
     expect(usage[0]?.tokens).toBe(2 * (100 + 30 + 20));

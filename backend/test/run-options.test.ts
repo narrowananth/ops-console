@@ -15,7 +15,7 @@ import { eq } from 'drizzle-orm';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { classOf } from '../src/agent/run-failure';
 import { AgentRuntime } from '../src/agent/runtime';
-import { repos, sessions } from '../src/db/schema';
+import { repos, sessionRounds } from '../src/db/schema';
 import { STORE, type Store } from '../src/db/store';
 import { KEYCHAIN, type Keychain } from '../src/keychain/keychain';
 import { type AgentDaemon, api, converse, gate, startAgentDaemon, until } from './agent-fixtures';
@@ -405,7 +405,9 @@ describe('&name in a message', () => {
     const pr = daemon.createSession();
     daemon.app
       .get<Store>(STORE)
-      .write((tx) => tx.update(sessions).set({ prAction: PrAction.Review }).where(eq(sessions.id, pr)).run());
+      .write((tx) =>
+        tx.insert(sessionRounds).values({ sessionId: pr, action: PrAction.Review, headSha: 'HEAD' }).run(),
+      );
     await tell(daemon, pr, 'look at &billing');
     expect(await opened(daemon, pr)).toEqual([]);
 

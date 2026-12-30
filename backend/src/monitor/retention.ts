@@ -5,7 +5,7 @@ import { and, eq, inArray, lt, notInArray, sql } from 'drizzle-orm';
 import { alertEvents, alerts, scans, services } from '../db/schema';
 import { STORE, type Store } from '../db/store';
 import { everyMinutes, Scheduler } from '../scheduler/scheduler';
-import { scanReads } from './freshness';
+import { scanReads, scopedScan } from './freshness';
 import { logSourceConfig } from './log-source-config';
 
 /** An open Alert no Scan has seen for this long is resolved. */
@@ -113,13 +113,14 @@ export class MonitorRetention {
       .from(scans)
       .where(eq(scans.status, ScanStatus.Ok))
       .orderBy(sql`${scans.finishedAt} desc`)
-      .all();
+      .all()
+      .map(scopedScan);
     const kept = new Set<string>();
     for (const service of this.store.db.select().from(services).all()) {
       const interval = logSourceConfig(this.store.db, service.connector).default_interval as CheckInterval;
       const reads = ok.filter((scan) => scanReads(scan, service, interval));
       const newest = reads[0];
-      const allCodes = reads.find((scan) => scan.statusCodes === '[]');
+      const allCodes = reads.find((scan) => scan.statusCodes.length === 0);
       if (newest) kept.add(newest.id);
       if (allCodes) kept.add(allCodes.id);
     }

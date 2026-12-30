@@ -8,7 +8,6 @@ import { StdioClientTransport } from '@modelcontextprotocol/sdk/client/stdio.js'
 import { InMemoryTransport } from '@modelcontextprotocol/sdk/inMemory.js';
 import type { DynamicModule } from '@nestjs/common';
 import { AccessMode, Agent, InteractionMode, Model, PrAction, ReviewVerdict } from '@ops-console/shared';
-import { eq } from 'drizzle-orm';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { ConsoleRelay } from '../src/accounts/console-relay';
 import { AgentSignIns } from '../src/accounts/sign-in/agent-sign-ins';
@@ -17,7 +16,7 @@ import { AgentRuntime } from '../src/agent/runtime';
 import { SessionsService } from '../src/agent/sessions.service';
 import { BrowserModule } from '../src/browser/browser.module';
 import { ConnectorsModule } from '../src/connectors/connectors.module';
-import { sessions } from '../src/db/schema';
+import { sessionRounds } from '../src/db/schema';
 import { STORE, type Store } from '../src/db/store';
 import { McpServersModule } from '../src/mcp/mcp-servers.module';
 import { ProcessesModule } from '../src/processes/processes.module';
@@ -388,20 +387,22 @@ describe("a Codex run reaches the console's own tools through the Console tools 
     ctx.daemon.app.get(AgentRuntime).setPrActionTools({
       submit: async (sessionId, action, input) => {
         submitted.push({ sessionId, action, input });
-        ctx.daemon.app.get(SessionsService).write(sessionId, { prActionSubmittedAt: new Date().toISOString() });
+        ctx.daemon.app
+          .get<Store>(STORE)
+          .write((tx) => tx.update(sessionRounds).set({ submittedAt: new Date().toISOString() }).run());
         return 'Posted the review.';
       },
     });
     const id = ctx.codexSession();
     ctx.daemon.app.get<Store>(STORE).write((tx) => {
-      tx.update(sessions).set({ prAction: PrAction.Review }).where(eq(sessions.id, id)).run();
+      tx.insert(sessionRounds).values({ sessionId: id, action: PrAction.Review, headSha: 'HEAD' }).run();
     });
     const review = { decision: ReviewVerdict.Approve, verdict: 'Looks right.', findings: [], report: 'All good.' };
     await ctx.script([[call('submit_review', review), { text: 'Submitted.' }]]);
     await converse(ctx.daemon, id, 'review the pull request');
 
     expect(submitted).toEqual([{ sessionId: id, action: PrAction.Review, input: review }]);
-    expect(ctx.daemon.app.get(SessionsService).get(id).prActionSubmittedAt).not.toBeNull();
+    expect(ctx.daemon.app.get(SessionsService).round(id)?.submittedAt).not.toBeNull();
     // No reminder turn: the Round ended with its submit.
     expect((await ctx.log()).filter((one) => (one as { method?: string }).method === 'turn/start')).toHaveLength(1);
     const rows = (await api(ctx.daemon).get(`/action-log?session_id=${id}`)).body.data;

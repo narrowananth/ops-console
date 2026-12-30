@@ -3,7 +3,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { Agent } from '@ops-console/shared';
 import { sql } from 'drizzle-orm';
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { AccountsService } from '../src/accounts/accounts.service';
 import { BATCH_ROWS, KEEP_DAYS, ORPHAN_TRANSCRIPT_DAYS, Retention } from '../src/agent/retention';
 import { STORE, type Store } from '../src/db/store';
@@ -29,12 +29,23 @@ async function start() {
 const count = (store: Store, table: string) =>
   store.db.get<{ c: number }>(sql`select count(*) c from ${sql.identifier(table)}`).c;
 
+/** A run that began, saved its usage and ended at `at`. */
+function insertRun(store: Store, id: string, sessionId: string, at: string) {
+  store.write((tx) =>
+    tx.run(
+      sql`insert into runs (id, session_id, session_title, session_kind, started_at, finished_at, ended_at, purpose, outcome, cost_usd, tokens)
+          values (${id}, ${sessionId}, 'Fix cart', 'repo', ${at}, ${at}, ${at}, 'chat', 'done', 1, 1)`,
+    ),
+  );
+}
+
 function insertSteps(store: Store, sessionId: string, prefix: string, n: number, at: string) {
+  insertRun(store, prefix, sessionId, at);
   store.write((tx) => {
     for (let i = 0; i < n; i++) {
       tx.run(
-        sql`insert into run_steps (id, session_id, run_started_at, tool, summary, phase, started_at, waited_ms)
-            values (${`${prefix}-${i}`}, ${sessionId}, ${at}, 'Bash', 's', 'commands', ${at}, 0)`,
+        sql`insert into run_steps (id, run_id, tool, summary, phase, started_at, waited_ms)
+            values (${`${prefix}-${i}`}, ${prefix}, 'Bash', 's', 'commands', ${at}, 0)`,
       );
     }
   });
@@ -53,33 +64,20 @@ describe('keeping 90 days of runs', () => {
     const at = (daysAgo: number) => new Date(now.getTime() - daysAgo * DAY).toISOString();
     insertSteps(store, id, 'old', 700, at(120));
     insertSteps(store, id, 'new', 20, at(10));
+    for (const [name, when] of [
+      ['r-old-1', at(100)],
+      ['r-old-2', at(91)],
+      ['r-new', at(5)],
+    ] as const)
+      insertRun(store, name, id, when);
     store.write((tx) => {
-      for (const [name, when] of [
-        ['u-old-1', at(100)],
-        ['u-old-2', at(91)],
-        ['u-new', at(5)],
+      for (const [name, run, when] of [
+        ['a-old', 'r-old-1', at(95)],
+        ['a-new', 'r-new', at(2)],
       ] as const) {
         tx.run(
-          sql`insert into run_usage (id, session_id, run_started_at, finished_at, cost_usd, tokens)
-              values (${name}, ${id}, ${when}, ${when}, 1, 1)`,
-        );
-      }
-      for (const [name, when] of [
-        ['a-old', at(95)],
-        ['a-new', at(2)],
-      ] as const) {
-        tx.run(
-          sql`insert into run_agents (id, session_id, run_started_at, task_id, description, status, started_at)
-              values (${name}, ${id}, ${when}, ${name}, 'x', 'done', ${when})`,
-        );
-      }
-      for (const [name, when] of [
-        ['o-old', at(93)],
-        ['o-new', at(1)],
-      ] as const) {
-        tx.run(
-          sql`insert into run_outcomes (id, session_id, session_title, session_kind, run_started_at, ended_at, purpose, outcome)
-              values (${name}, ${id}, 'Fix cart', 'repo', ${when}, ${when}, 'chat', 'done')`,
+          sql`insert into run_agents (id, run_id, task_id, description, status, started_at)
+              values (${name}, ${run}, ${name}, 'x', 'done', ${when})`,
         );
       }
       for (const day of ['2025-01-01', at(1).slice(0, 10)]) {
@@ -96,11 +94,11 @@ describe('keeping 90 days of runs', () => {
 
     const deleted = await retention.run({ now, batch: 100, pauseMs: 0 });
 
-    expect(deleted).toBe(700 + 2 + 1 + 1);
+    // The old steps, the one old subagent and the three old runs.
+    expect(deleted).toBe(700 + 1 + 3);
     expect(count(store, 'run_steps')).toBe(20);
-    expect(count(store, 'run_usage')).toBe(1);
     expect(count(store, 'run_agents')).toBe(1);
-    expect(count(store, 'run_outcomes')).toBe(1);
+    expect(count(store, 'runs')).toBe(2);
     expect(count(store, 'usage_daily')).toBe(2);
     expect(count(store, 'run_daily')).toBe(2);
     expect((await api(daemon).get('/agent-accounts/usage?range=90d')).status).toBe(200);
@@ -122,7 +120,7 @@ describe('keeping 90 days of runs', () => {
 
     await retention.run({ now, batch: 250, pauseMs: 0 });
 
-    expect(sizes.filter((size) => size > 0)).toEqual([250, 250, 250, 250]);
+    expect(sizes.filter((size) => size > 0)).toEqual([250, 250, 250, 250, 1]);
     expect(count(store, 'run_steps')).toBe(0);
   });
 
@@ -145,12 +143,12 @@ describe('giving the pruned space back', () => {
   /** Old steps with long summaries, so their delete frees a good share of the file. */
   const fillOld = (daemon: AgentDaemon, store: Store) => {
     const old = new Date(Date.now() - 120 * DAY).toISOString();
-    const id = daemon.createSession();
+    insertRun(store, 'big', daemon.createSession(), old);
     store.write((tx) => {
       for (let i = 0; i < 3000; i++) {
         tx.run(
-          sql`insert into run_steps (id, session_id, run_started_at, tool, summary, phase, started_at, waited_ms)
-              values (${`big-${i}`}, ${id}, ${old}, 'Bash', ${'x'.repeat(1000)}, 'commands', ${old}, 0)`,
+          sql`insert into run_steps (id, run_id, tool, summary, phase, started_at, waited_ms)
+              values (${`big-${i}`}, 'big', 'Bash', ${'x'.repeat(1000)}, 'commands', ${old}, 0)`,
         );
       }
     });
@@ -168,17 +166,40 @@ describe('giving the pruned space back', () => {
     expect(after.total).toBeLessThan(before.total / 2);
   });
 
-  it('leaves the free pages for the next daily pass while an agent run goes', async () => {
+  it('rebuilds a file with free pages when nothing was old enough to delete', async () => {
     const { daemon, store, retention } = await start();
     fillOld(daemon, store);
+    store.write((tx) => tx.run(sql`delete from run_steps`));
+    expect(pages(store).free).toBeGreaterThan(0);
+
+    expect(await retention.run({ now: new Date(0), pauseMs: 0 })).toBe(0);
+
+    expect(pages(store).free).toBe(0);
+  });
+
+  it('waits for a run going, and looks again every 10 minutes until it has rebuilt', async () => {
+    const { daemon, store, retention } = await start();
+    fillOld(daemon, store);
+    store.write((tx) => tx.run(sql`delete from run_steps`));
     const hold = gate();
     daemon.sdk.script({ wait: hold.promise });
     await api(daemon).post(`/sessions/${daemon.createSession()}/messages`, { text: 'work' });
 
-    await retention.run({ pauseMs: 0 });
+    // Time still passes on its own, so the run's own timers go on.
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'], shouldAdvanceTime: true });
+    try {
+      await retention.run({ now: new Date(0), pauseMs: 0 });
+      await vi.advanceTimersByTimeAsync(10 * 60_000);
+      expect(pages(store).free).toBeGreaterThan(0);
 
-    expect(pages(store).free).toBeGreaterThan(0);
-    hold.open();
+      hold.open();
+      await vi.waitFor(async () => {
+        await vi.advanceTimersByTimeAsync(10 * 60_000);
+        expect(pages(store).free).toBe(0);
+      });
+    } finally {
+      vi.useRealTimers();
+    }
   });
 });
 

@@ -1,11 +1,23 @@
 import { Inject, Injectable, type OnModuleDestroy } from '@nestjs/common';
 import { RunOutcome, type RunPurpose, type Subagent, SubagentStatus } from '@ops-console/shared';
-import { and, desc, eq, gte, inArray, isNull, notInArray, or, sql } from 'drizzle-orm';
-import { runAgents, runOutcomes, runSteps, runUsage, sessions } from '../db/schema';
+import { and, desc, eq, gte, inArray, isNotNull, isNull, notInArray, or, sql } from 'drizzle-orm';
+import { runAgents, runSteps, runs, sessions } from '../db/schema';
 import { type Db, STORE, type Store, type Tx } from '../db/store';
 import { mergeLines, sumTokens, type UsageLine } from './pricing';
 import { failureOf, keptError, type RunError } from './run-failure';
 import { phaseOf, type StepFacts } from './run-insight';
+import {
+  type AgentRow,
+  CUT_OFF,
+  RESTARTED,
+  runIdOf,
+  type SavedUsage,
+  type StepRow,
+  savedUsage,
+  selectAgents,
+  selectSteps,
+  toolCallsOf,
+} from './run-rows';
 import type { Run } from './runs';
 import { addToHistory, rollupOf } from './usage-history';
 
@@ -18,19 +30,14 @@ const HISTORY_TTL_MS = 2 * 60_000;
 /** Step writes wait this long to share one transaction. */
 const FLUSH_EVERY_MS = 250;
 
-/** Why a step or subagent was closed: the daemon restarted while it went. */
-export const RESTARTED = 'the console restarted';
-
-/** Why a step was closed by the run's end, not by a failure of its own. */
-export const CUT_OFF = ['stopped', 'no result', RESTARTED];
-
 /** The Run outcome's title for a Session already gone when its run ended. */
 const DELETED_SESSION = 'Deleted Session';
 
-type StepRow = typeof runSteps.$inferSelect;
-export type AgentRow = typeof runAgents.$inferSelect;
+/** The row ids of a Session's runs, for a write that covers them all. */
+const runIdsOf = (tx: Tx, sessionId: string) =>
+  tx.select({ id: runs.id }).from(runs).where(eq(runs.sessionId, sessionId));
 
-export function factsOf(row: StepRow): StepFacts {
+export function factsOf(row: Omit<StepRow, 'sessionId' | 'runStartedAt'>): StepFacts {
   return {
     id: row.id,
     agentId: row.agentId,
@@ -87,8 +94,7 @@ export class RunStepsLog implements OnModuleDestroy {
         .insert(runAgents)
         .values({
           id: crypto.randomUUID(),
-          sessionId: run.sessionId,
-          runStartedAt: run.createdAt,
+          runId: runIdOf(tx, keyOf(run)),
           taskId: agent.id,
           parentId: agent.parent_id,
           type: agent.type,
@@ -108,7 +114,8 @@ export class RunStepsLog implements OnModuleDestroy {
       this.store.db
         .select({ taskId: runAgents.taskId })
         .from(runAgents)
-        .where(and(eq(runAgents.sessionId, sessionId), eq(runAgents.toolUseId, toolUseId)))
+        .innerJoin(runs, eq(runs.id, runAgents.runId))
+        .where(and(eq(runs.sessionId, sessionId), eq(runAgents.toolUseId, toolUseId)))
         .get()?.taskId ?? null
     );
   }
@@ -123,13 +130,7 @@ export class RunStepsLog implements OnModuleDestroy {
           finishedAt: agent.finished_at ?? new Date().toISOString(),
           error: error === null || error === '' ? null : keptError(error),
         })
-        .where(
-          and(
-            eq(runAgents.sessionId, run.sessionId),
-            eq(runAgents.runStartedAt, run.createdAt),
-            eq(runAgents.taskId, agent.id),
-          ),
-        )
+        .where(and(eq(runAgents.runId, runIdOf(tx, keyOf(run))), eq(runAgents.taskId, agent.id)))
         .run(),
     );
   }
@@ -140,7 +141,7 @@ export class RunStepsLog implements OnModuleDestroy {
       tx
         .update(runAgents)
         .set({ status: SubagentStatus.Stopped, finishedAt: new Date().toISOString() })
-        .where(and(eq(runAgents.sessionId, sessionId), isNull(runAgents.finishedAt)))
+        .where(and(inArray(runAgents.runId, runIdsOf(tx, sessionId)), isNull(runAgents.finishedAt)))
         .run(),
     );
   }
@@ -163,13 +164,8 @@ export class RunStepsLog implements OnModuleDestroy {
       this.store.db
         .select({ id: runSteps.id })
         .from(runSteps)
-        .where(
-          and(
-            eq(runSteps.sessionId, run.sessionId),
-            eq(runSteps.runStartedAt, run.createdAt),
-            isNull(runSteps.finishedAt),
-          ),
-        )
+        .innerJoin(runs, eq(runs.id, runSteps.runId))
+        .where(and(eq(runs.sessionId, run.sessionId), eq(runs.startedAt, run.createdAt), isNull(runSteps.finishedAt)))
         .get() !== undefined
     );
   }
@@ -177,10 +173,8 @@ export class RunStepsLog implements OnModuleDestroy {
   /** The last tool call each of `agentIds` made in the Session, over all its runs. */
   lastSteps(sessionId: string, agentIds: string[]): Map<string, StepFacts> {
     this.flush();
-    const rows = this.store.db
-      .select()
-      .from(runSteps)
-      .where(and(eq(runSteps.sessionId, sessionId), inArray(runSteps.agentId, agentIds)))
+    const rows = selectSteps(this.store.db)
+      .where(and(eq(runs.sessionId, sessionId), inArray(runSteps.agentId, agentIds)))
       .orderBy(runSteps.startedAt)
       .all();
     return new Map(rows.map((row) => [row.agentId ?? '', factsOf(row)]));
@@ -188,21 +182,26 @@ export class RunStepsLog implements OnModuleDestroy {
 
   /** The subagents of every run that began since `since`, for account usage. */
   agentsSince(since: string): AgentRow[] {
-    return this.store.db.select().from(runAgents).where(gte(runAgents.startedAt, since)).all();
+    return selectAgents(this.store.db).where(gte(runAgents.startedAt, since)).all();
   }
 
   start(run: Run, step: { id: string; agentId: string | null; tool: string; summary: string }): void {
+    const key = keyOf(run);
     const values = {
       id: step.id,
-      sessionId: run.sessionId,
-      runStartedAt: run.createdAt,
       agentId: step.agentId,
       tool: step.tool,
       summary: step.summary.slice(0, 300),
       phase: phaseOf(step.tool),
       startedAt: new Date().toISOString(),
     };
-    this.queue((tx) => tx.insert(runSteps).values(values).onConflictDoNothing().run());
+    this.queue((tx) => {
+      tx.insert(runSteps)
+        .values({ ...values, runId: runIdOf(tx, key) })
+        .onConflictDoNothing()
+        .run();
+      recount(tx, step.id);
+    });
   }
 
   finish(id: string, outcome: { ok: boolean; error?: string }): void {
@@ -211,25 +210,25 @@ export class RunStepsLog implements OnModuleDestroy {
       ok: outcome.ok,
       error: outcome.error === undefined ? null : keptError(outcome.error),
     };
-    this.queue((tx) =>
-      tx
-        .update(runSteps)
+    this.queue((tx) => {
+      tx.update(runSteps)
         .set(set)
         .where(and(eq(runSteps.id, id), isNull(runSteps.finishedAt)))
-        .run(),
-    );
+        .run();
+      recount(tx, id);
+    });
   }
 
   /** Time a call spent waiting on the operator. */
   waited(id: string, ms: number): void {
     if (ms <= 0) return;
-    this.queue((tx) =>
-      tx
-        .update(runSteps)
+    this.queue((tx) => {
+      tx.update(runSteps)
         .set({ waitedMs: sql`${runSteps.waitedMs} + ${Math.round(ms)}` })
         .where(eq(runSteps.id, id))
-        .run(),
-    );
+        .run();
+      recount(tx, id);
+    });
   }
 
   /** A run ends with calls still open: the abort or the crash cut them off. */
@@ -240,7 +239,7 @@ export class RunStepsLog implements OnModuleDestroy {
       tx
         .update(runSteps)
         .set({ finishedAt: new Date().toISOString(), ok: false, error: why })
-        .where(and(eq(runSteps.sessionId, sessionId), isNull(runSteps.finishedAt)))
+        .where(and(inArray(runSteps.runId, runIdsOf(tx, sessionId)), isNull(runSteps.finishedAt)))
         .run(),
     );
   }
@@ -274,47 +273,27 @@ export class RunStepsLog implements OnModuleDestroy {
     const added = lines.length > 0 ? lines.reduce((sum, line) => sum + sumTokens(line), 0) : reportedTokens;
     if (reportedCostUsd === 0 && added === 0) return;
     this.store.write((tx) => {
-      const had = tx
-        .select()
-        .from(runUsage)
-        .where(and(eq(runUsage.sessionId, run.sessionId), eq(runUsage.runStartedAt, run.createdAt)))
-        .get();
+      const id = runIdOf(tx, keyOf(run));
+      const had = tx.select().from(runs).where(eq(runs.id, id)).get();
       const all = mergeLines([...(had?.breakdown ? (JSON.parse(had.breakdown) as UsageLine[]) : []), ...lines]);
-      const now = new Date().toISOString();
-      if (had) {
-        tx.update(runUsage)
-          .set({
-            finishedAt: now,
-            accountId,
-            purpose: had.purpose ?? purpose,
-            costUsd: had.costUsd + reportedCostUsd,
-            tokens: had.tokens + added,
-            breakdown: had.breakdown === null && lines.length === 0 ? null : JSON.stringify(all),
-          })
-          .where(eq(runUsage.id, had.id))
-          .run();
-        return;
-      }
-      tx.insert(runUsage)
-        .values({
-          id: crypto.randomUUID(),
-          sessionId: run.sessionId,
-          runStartedAt: run.createdAt,
-          finishedAt: now,
+      tx.update(runs)
+        .set({
+          finishedAt: new Date().toISOString(),
           accountId,
-          purpose,
-          costUsd: reportedCostUsd,
-          tokens: added,
-          breakdown: lines.length === 0 ? null : JSON.stringify(all),
+          purpose: had?.purpose ?? purpose,
+          costUsd: (had?.costUsd ?? 0) + reportedCostUsd,
+          tokens: (had?.tokens ?? 0) + added,
+          breakdown: !had?.breakdown && lines.length === 0 ? null : JSON.stringify(all),
         })
+        .where(eq(runs.id, id))
         .run();
     });
   }
 
   /**
    * Runs ended: each run's Run outcome, and its usage, agents and the run itself added to the Usage history, in one
-   * transaction. A run that used nothing gets a usage row of nothing, so it counts. A run ends once: a second end of the
-   * same run changes nothing.
+   * transaction. A run that used nothing still gets a usage time, so it counts. A run ends once: a second end of the same
+   * run changes nothing.
    */
   endRuns(ends: RunEnd[]): void {
     this.flush();
@@ -327,17 +306,19 @@ export class RunStepsLog implements OnModuleDestroy {
    * Runs the daemon's restart cut off. Each ends at the last thing it saved, not at the restart: its open steps and
    * subagents close at that time, then it ends as interrupted.
    */
-  endInterrupted(runs: { sessionId: string; runStartedAt: string; accountId: string | null }[]): void {
+  endInterrupted(cutOff: { sessionId: string; runStartedAt: string; accountId: string | null }[]): void {
     this.flush();
     this.store.write((tx) => {
-      for (const run of runs) {
-        const key = (table: typeof runSteps | typeof runAgents) =>
-          and(eq(table.sessionId, run.sessionId), eq(table.runStartedAt, run.runStartedAt), isNull(table.finishedAt));
-        const endedAt = lastSaved(tx, run);
-        tx.update(runSteps).set({ finishedAt: endedAt, ok: false, error: RESTARTED }).where(key(runSteps)).run();
+      for (const run of cutOff) {
+        const id = runIdOf(tx, run);
+        const endedAt = lastSaved(tx, id, run.runStartedAt);
+        tx.update(runSteps)
+          .set({ finishedAt: endedAt, ok: false, error: RESTARTED })
+          .where(and(eq(runSteps.runId, id), isNull(runSteps.finishedAt)))
+          .run();
         tx.update(runAgents)
           .set({ status: SubagentStatus.Interrupted, finishedAt: endedAt })
-          .where(key(runAgents))
+          .where(and(eq(runAgents.runId, id), isNull(runAgents.finishedAt)))
           .run();
         endRun(tx, { ...run, endedAt, outcome: RunOutcome.Interrupted, purpose: null, error: null });
       }
@@ -345,14 +326,12 @@ export class RunStepsLog implements OnModuleDestroy {
   }
 
   /** The steps of the given runs, oldest first. */
-  stepsOf(runs: RunKey[]): StepRow[] {
-    const keys = keysOf(runs);
+  stepsOf(of: RunKey[]): StepRow[] {
+    const keys = keysOf(of);
     if (keys === null) return [];
     this.flush();
-    return this.store.db
-      .select()
-      .from(runSteps)
-      .where(and(inArray(runSteps.sessionId, keys.sessions), inArray(runSteps.runStartedAt, keys.starts)))
+    return selectSteps(this.store.db)
+      .where(and(inArray(runs.sessionId, keys.sessions), inArray(runs.startedAt, keys.starts)))
       .orderBy(runSteps.startedAt)
       .all()
       .filter((row) => keys.has(row.sessionId, row.runStartedAt));
@@ -365,7 +344,7 @@ export class RunStepsLog implements OnModuleDestroy {
     const rows = this.store.db
       .select()
       .from(runSteps)
-      .where(and(eq(runSteps.tool, 'Bash'), sql`${runSteps.finishedAt} is not null`))
+      .where(and(eq(runSteps.tool, 'Bash'), isNotNull(runSteps.finishedAt)))
       .orderBy(desc(runSteps.startedAt))
       .limit(HISTORY_ROWS)
       .all()
@@ -375,24 +354,19 @@ export class RunStepsLog implements OnModuleDestroy {
   }
 
   /** The saved usage of the given runs. */
-  usageOf(runs: RunKey[]): UsageRow[] {
-    const keys = keysOf(runs);
+  usageOf(of: RunKey[]): UsageRow[] {
+    const keys = keysOf(of);
     if (keys === null) return [];
-    const rows = this.store.db
-      .select()
-      .from(runUsage)
-      .where(and(inArray(runUsage.sessionId, keys.sessions), inArray(runUsage.runStartedAt, keys.starts)))
-      .all()
-      .filter((row) => keys.has(row.sessionId, row.runStartedAt));
+    const rows = savedUsage(
+      this.store.db,
+      and(inArray(runs.sessionId, keys.sessions), inArray(runs.startedAt, keys.starts)),
+    ).filter((row) => keys.has(row.sessionId, row.runStartedAt));
     return usageRowsOf(this.store.db, rows);
   }
 
   /** The usage of every run that ended since `since`, for the day's total. */
   usageRowsSince(since: string): UsageRow[] {
-    return usageRowsOf(
-      this.store.db,
-      this.store.db.select().from(runUsage).where(gte(runUsage.finishedAt, since)).all(),
-    );
+    return usageRowsOf(this.store.db, savedUsage(this.store.db, gte(runs.finishedAt, since)));
   }
 }
 
@@ -411,92 +385,106 @@ export type RunEnd = {
 };
 
 /** The latest time a run saved anything: a step, a subagent or its usage; its start when it saved nothing. */
-function lastSaved(tx: Tx, run: { sessionId: string; runStartedAt: string }): string {
-  const ofRun = sql`session_id = ${run.sessionId} and run_started_at = ${run.runStartedAt}`;
+function lastSaved(tx: Tx, runId: string, startedAt: string): string {
   const row = tx.get<{ at: string | null }>(
     sql`select max(at) at from (
-      select max(coalesce(finished_at, started_at)) at from run_steps where ${ofRun}
-      union all select max(coalesce(finished_at, started_at)) from run_agents where ${ofRun}
-      union all select max(finished_at) from run_usage where ${ofRun})`,
+      select max(coalesce(finished_at, started_at)) at from run_steps where run_id = ${runId}
+      union all select max(coalesce(finished_at, started_at)) from run_agents where run_id = ${runId}
+      union all select finished_at from runs where id = ${runId})`,
   );
-  return row.at !== null && row.at > run.runStartedAt ? row.at : run.runStartedAt;
+  return row.at !== null && row.at > startedAt ? row.at : startedAt;
+}
+
+/** Counts an ended run's calls again after a late change to one, such as an Approval decided once the run was over. */
+function recount(tx: Tx, stepId: string): void {
+  const run = tx
+    .select({ id: runs.id })
+    .from(runSteps)
+    .innerJoin(runs, eq(runs.id, runSteps.runId))
+    .where(and(eq(runSteps.id, stepId), isNotNull(runs.endedAt)))
+    .get();
+  if (run)
+    tx.update(runs)
+      .set({ toolCalls: toolCallsOf(tx, run.id) })
+      .where(eq(runs.id, run.id))
+      .run();
 }
 
 function endRun(tx: Tx, end: RunEnd): void {
-  const ofRun = <T extends typeof runUsage | typeof runAgents | typeof runSteps>(table: T) =>
-    and(eq(table.sessionId, end.sessionId), eq(table.runStartedAt, end.runStartedAt));
+  const id = runIdOf(tx, end);
+  const run = tx.select().from(runs).where(eq(runs.id, id)).get();
+  if (!run || run.endedAt !== null) return;
   const session = tx
     .select({ title: sessions.title, kind: sessions.kind, resetsAt: sessions.runLimitResetsAt })
     .from(sessions)
     .where(eq(sessions.id, end.sessionId))
     .get();
-  const usage =
-    tx.select().from(runUsage).where(ofRun(runUsage)).get() ??
-    tx
-      .insert(runUsage)
-      .values({
-        id: crypto.randomUUID(),
-        sessionId: end.sessionId,
-        runStartedAt: end.runStartedAt,
-        finishedAt: end.endedAt,
-        accountId: end.accountId,
-        purpose: end.purpose,
-        costUsd: 0,
-        tokens: 0,
-      })
-      .returning()
-      .get();
   const step = tx
     .select({ tool: runSteps.tool, error: runSteps.error, agentId: runSteps.agentId })
     .from(runSteps)
     .where(
-      and(ofRun(runSteps), eq(runSteps.ok, false), or(isNull(runSteps.error), notInArray(runSteps.error, CUT_OFF))),
+      and(
+        eq(runSteps.runId, id),
+        eq(runSteps.ok, false),
+        or(isNull(runSteps.error), notInArray(runSteps.error, CUT_OFF)),
+      ),
     )
     .orderBy(desc(runSteps.startedAt))
     .limit(1)
     .get();
   const failure = failureOf({ outcome: end.outcome, error: end.error, step: step ?? null });
   const kind = session?.kind ?? 'unknown';
-  const kept = tx
-    .insert(runOutcomes)
-    .values({
-      id: crypto.randomUUID(),
-      sessionId: end.sessionId,
+  // A run that saved no usage counts with none, for the account and purpose it ended with.
+  const used: SavedUsage = {
+    ...end,
+    accountId: run.finishedAt === null ? end.accountId : run.accountId,
+    purpose: run.finishedAt === null ? end.purpose : run.purpose,
+    finishedAt: run.finishedAt ?? end.endedAt,
+    costUsd: run.costUsd,
+    tokens: run.tokens,
+    breakdown: run.breakdown,
+  };
+  tx.update(runs)
+    .set({
       sessionTitle: session?.title ?? DELETED_SESSION,
       sessionKind: kind,
-      runStartedAt: end.runStartedAt,
+      finishedAt: used.finishedAt,
       endedAt: end.endedAt,
-      accountId: usage.accountId,
-      purpose: end.purpose ?? usage.purpose ?? '',
+      accountId: used.accountId,
+      purpose: end.purpose ?? used.purpose,
       outcome: end.outcome,
       failureClass: failure?.failureClass ?? null,
-      message: failure?.message ?? null,
-      code: failure?.code ?? null,
-      retryable: failure?.retryable ?? null,
-      resetsAt: end.outcome === RunOutcome.RateLimited ? (session?.resetsAt ?? null) : null,
-      failedTool: failure?.failedTool ?? null,
-      failedAgentId: failure?.failedAgentId ?? null,
+      failure: failure && {
+        message: failure.message,
+        code: failure.code,
+        retryable: failure.retryable,
+        resetsAt: end.outcome === RunOutcome.RateLimited ? (session?.resetsAt ?? null) : null,
+        failedTool: failure.failedTool,
+        failedAgentId: failure.failedAgentId,
+      },
+      toolCalls: toolCallsOf(tx, id),
     })
-    .onConflictDoNothing()
-    .returning({ id: runOutcomes.id })
-    .get();
-  if (!kept) return;
-  const agents = tx.select().from(runAgents).where(ofRun(runAgents)).all();
-  const row = usageRowOf(usage);
+    .where(eq(runs.id, id))
+    .run();
+  const agents = selectAgents(tx).where(eq(runAgents.runId, id)).all();
+  const row = usageRowOf(used);
   addToHistory(tx, rollupOf({ usage: linked(row, linksOf(tx, [row])), agents, kind, outcome: end.outcome }));
 }
 
 /** A run: the Session and the start that ties its steps and usage to it. */
 export type RunKey = { sessionId: string; runStartedAt: string | null };
 
+/** A live run by the pair its saved row is found by. */
+const keyOf = (run: Run) => ({ sessionId: run.sessionId, runStartedAt: run.createdAt });
+
 /** The sessions and starts a query narrows by, and the exact pairs to keep from its rows. */
 function keysOf(
-  runs: RunKey[],
+  of: RunKey[],
 ): { sessions: string[]; starts: string[]; has(session: string, start: string): boolean } | null {
   const pairs = new Set<string>();
   const sessions = new Set<string>();
   const starts = new Set<string>();
-  for (const { sessionId, runStartedAt } of runs) {
+  for (const { sessionId, runStartedAt } of of) {
     if (runStartedAt === null) continue;
     pairs.add(`${sessionId}\u0000${runStartedAt}`);
     sessions.add(sessionId);
@@ -525,7 +513,7 @@ export type UsageRow = {
   lines: UsageLine[] | null;
 };
 
-function usageRowOf(row: typeof runUsage.$inferSelect): UsageRow {
+function usageRowOf(row: SavedUsage): UsageRow {
   return {
     sessionId: row.sessionId,
     accountId: row.accountId,
@@ -539,7 +527,7 @@ function usageRowOf(row: typeof runUsage.$inferSelect): UsageRow {
 }
 
 /** Saved usage rows as the readers see them: each line under the subagent its tool call started. */
-function usageRowsOf(db: Db | Tx, rows: (typeof runUsage.$inferSelect)[]): UsageRow[] {
+function usageRowsOf(db: Db | Tx, rows: SavedUsage[]): UsageRow[] {
   const usage = rows.map(usageRowOf);
   const links = linksOf(db, usage);
   return usage.map((row) => linked(row, links));
@@ -558,14 +546,15 @@ function linksOf(db: Db | Tx, rows: UsageRow[]): Map<string, Link> {
   // By Session only: the ids could pass SQLite's limit on bound values.
   const found = db
     .select({
-      sessionId: runAgents.sessionId,
+      sessionId: runs.sessionId,
       taskId: runAgents.taskId,
       toolUseId: runAgents.toolUseId,
       type: runAgents.type,
       description: runAgents.description,
     })
     .from(runAgents)
-    .where(inArray(runAgents.sessionId, [...new Set(untyped.map((one) => one.sessionId))]))
+    .innerJoin(runs, eq(runs.id, runAgents.runId))
+    .where(inArray(runs.sessionId, [...new Set(untyped.map((one) => one.sessionId))]))
     .all();
   const links = new Map<string, Link>();
   for (const one of found) {

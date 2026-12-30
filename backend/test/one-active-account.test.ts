@@ -93,6 +93,19 @@ describe('one active account across agents', () => {
     expect(modelOf(daemon, daemon.createSession())).toBe(Model.Sonnet);
   });
 
+  it("keeps a new Session on the active account's agent in a Repo with a model of another agent", async () => {
+    const { daemon, claudeId, codexId } = await start();
+    const repoId = daemon.app.get(SessionsService).get(daemon.createSession()).repoId;
+    await api(daemon).put(`/repos/${repoId}/settings/session_defaults.model`, { value: Model.Opus });
+    expect(modelOf(daemon, daemon.createSession())).toBe(Model.Opus);
+
+    await api(daemon).post(`/agent-accounts/${codexId}/activate`);
+    expect(modelOf(daemon, daemon.createSession())).toBe(Model.GptAstra);
+
+    await api(daemon).post(`/agent-accounts/${claudeId}/activate`);
+    expect(modelOf(daemon, daemon.createSession())).toBe(Model.Opus);
+  });
+
   it('starts a new Session on GPT 6.0 Luna with a free ChatGPT account active', async () => {
     const { daemon, codexId } = await start('free');
     await api(daemon).post(`/agent-accounts/${codexId}/activate`);

@@ -25,11 +25,11 @@ import { and, asc, eq, max } from 'drizzle-orm';
 import { z } from 'zod';
 import { AGENT_EFFORTS } from '../agent/drivers/agent-driver';
 import { ApiError } from '../common/errors';
-import { accountModels, accountVariables, claudeAccounts } from '../db/schema';
+import { providerVariables } from '../db/schema';
 import { STORE, type Store } from '../db/store';
 import { KEYCHAIN, type Keychain } from '../keychain/keychain';
 import { ManagedPolicy } from '../policy/managed-policy';
-import type { AccountRow } from './accounts.service';
+import { type AccountRow, accountRows, updateAccount } from './account-rows';
 
 /** Where a secret variable's value is kept. */
 const secretKey = (accountId: string, name: string) => `account-variable:${accountId}:${name}`;
@@ -175,8 +175,7 @@ export class AccountSettingsStore {
       }
       return one;
     };
-    const rows = this.store.db.select().from(claudeAccounts).all();
-    const agents = new Map(rows.map((row) => [row.id, row.agent]));
+    const rows = accountRows(this.store.db);
     for (const stored of rows) {
       const row = this.pinned(stored);
       const endpoint =
@@ -198,12 +197,13 @@ export class AccountSettingsStore {
       if (Object.values(own).every((value) => value === null)) continue;
       Object.assign(of(row.id), own);
     }
-    for (const row of this.store.db.select().from(accountVariables).orderBy(asc(accountVariables.position)).all()) {
+    for (const row of this.store.db.select().from(providerVariables).orderBy(asc(providerVariables.position)).all()) {
       of(row.accountId).variables.push({ name: row.name, secret: row.secret, value: row.secret ? null : row.value });
     }
-    for (const row of this.store.db.select().from(accountModels).orderBy(asc(accountModels.position)).all()) {
-      const agent = agents.get(row.accountId) ?? agentOf(row.model);
-      of(row.accountId).models.push({ id: row.model, name: row.name, efforts: this.effortsOf(row.efforts, agent) });
+    for (const row of rows) {
+      for (const { id, name, efforts } of row.models) {
+        of(row.id).models.push({ id, name, efforts: this.effortsOf(efforts, row.agent) });
+      }
     }
     // A pinned variable shows as the administrator's, its value kept on the server.
     for (const row of rows) {
@@ -238,20 +238,17 @@ export class AccountSettingsStore {
       }
     }
     this.store.write((tx) => {
-      tx.update(claudeAccounts).set({ program }).where(eq(claudeAccounts.id, account.id)).run();
+      updateAccount(tx, account.id, { program });
     });
   }
 
   /** The account's Display name and Accent colour: how it shows, nothing it runs with. */
   setIdentity(account: AccountRow, change: { displayName?: string | null; accentColor?: string | null }): void {
     this.store.write((tx) => {
-      tx.update(claudeAccounts)
-        .set({
-          ...(change.displayName !== undefined ? { displayName: change.displayName } : {}),
-          ...(change.accentColor !== undefined ? { accentColor: change.accentColor?.toLowerCase() ?? null } : {}),
-        })
-        .where(eq(claudeAccounts.id, account.id))
-        .run();
+      updateAccount(tx, account.id, {
+        ...(change.displayName !== undefined ? { displayName: change.displayName } : {}),
+        ...(change.accentColor !== undefined ? { accentColor: change.accentColor?.toLowerCase() ?? null } : {}),
+      });
     });
   }
 
@@ -272,7 +269,7 @@ export class AccountSettingsStore {
       }
     }
     this.store.write((tx) => {
-      tx.update(claudeAccounts).set({ launchArgs: args }).where(eq(claudeAccounts.id, account.id)).run();
+      updateAccount(tx, account.id, { launchArgs: args });
     });
   }
 
@@ -298,10 +295,7 @@ export class AccountSettingsStore {
       await this.keychain.delete(endpointKey(account.id)).catch(() => {});
     }
     this.store.write((tx) => {
-      tx.update(claudeAccounts)
-        .set({ endpointBaseUrl: base, endpointAuth: input.auth, endpointHasKey: hasKey })
-        .where(eq(claudeAccounts.id, account.id))
-        .run();
+      updateAccount(tx, account.id, { endpointBaseUrl: base, endpointAuth: input.auth, endpointHasKey: hasKey });
     });
   }
 
@@ -309,10 +303,7 @@ export class AccountSettingsStore {
   async dropEndpoint(account: AccountRow): Promise<void> {
     if (account.endpointHasKey) await this.keychain.delete(endpointKey(account.id)).catch(() => {});
     this.store.write((tx) => {
-      tx.update(claudeAccounts)
-        .set({ endpointBaseUrl: null, endpointAuth: null, endpointHasKey: false })
-        .where(eq(claudeAccounts.id, account.id))
-        .run();
+      updateAccount(tx, account.id, { endpointBaseUrl: null, endpointAuth: null, endpointHasKey: false });
     });
   }
 
@@ -325,7 +316,7 @@ export class AccountSettingsStore {
 
   setCheckTimeout(account: AccountRow, seconds: number | null): void {
     this.store.write((tx) => {
-      tx.update(claudeAccounts).set({ checkTimeoutS: seconds }).where(eq(claudeAccounts.id, account.id)).run();
+      updateAccount(tx, account.id, { checkTimeoutS: seconds });
     });
   }
 
@@ -343,18 +334,18 @@ export class AccountSettingsStore {
     if (secret) await this.keychain.set(secretKey(account.id, name), value);
     this.store.write((tx) => {
       if (had) {
-        tx.update(accountVariables)
+        tx.update(providerVariables)
           .set({ value: secret ? null : value, secret })
-          .where(and(eq(accountVariables.accountId, account.id), eq(accountVariables.name, name)))
+          .where(and(eq(providerVariables.accountId, account.id), eq(providerVariables.name, name)))
           .run();
         return;
       }
       const last = tx
-        .select({ position: max(accountVariables.position) })
-        .from(accountVariables)
-        .where(eq(accountVariables.accountId, account.id))
+        .select({ position: max(providerVariables.position) })
+        .from(providerVariables)
+        .where(eq(providerVariables.accountId, account.id))
         .get();
-      tx.insert(accountVariables)
+      tx.insert(providerVariables)
         .values({
           accountId: account.id,
           name,
@@ -372,8 +363,8 @@ export class AccountSettingsStore {
     const had = this.variable(account.id, name);
     if (!had) throw new ApiError(404, ErrorCode.NotFound, `${account.label} has no variable ${name}`);
     this.store.write((tx) => {
-      tx.delete(accountVariables)
-        .where(and(eq(accountVariables.accountId, account.id), eq(accountVariables.name, name)))
+      tx.delete(providerVariables)
+        .where(and(eq(providerVariables.accountId, account.id), eq(providerVariables.name, name)))
         .run();
     });
     if (had.secret) await this.keychain.delete(secretKey(account.id, name));
@@ -386,7 +377,7 @@ export class AccountSettingsStore {
   putModels(account: AccountRow, models: { id: string; name: string | null; efforts: Effort[] | null }[]): void {
     const agent = account.agent;
     const offered = agentEfforts(agent);
-    const rows = models.map((model, index) => {
+    const own = models.map((model) => {
       const prefix = MODEL_PREFIX[agent] ?? '';
       const id = model.id.startsWith(prefix) ? model.id : `${prefix}${model.id}`;
       if (!modelIdSchema.safeParse(id).success || agentOf(id) !== agent) {
@@ -403,17 +394,10 @@ export class AccountSettingsStore {
       if (refused !== undefined) {
         throw new ApiError(422, ErrorCode.ValidationFailed, `${AGENT_NAME[agent]} takes no ${refused} effort`);
       }
-      return {
-        accountId: account.id,
-        model: id,
-        name: model.name,
-        efforts: model.efforts === null ? null : JSON.stringify(model.efforts),
-        position: index + 1,
-      };
+      return { id, name: model.name, efforts: model.efforts };
     });
     this.store.write((tx) => {
-      tx.delete(accountModels).where(eq(accountModels.accountId, account.id)).run();
-      if (rows.length > 0) tx.insert(accountModels).values(rows).run();
+      updateAccount(tx, account.id, { models: own });
     });
   }
 
@@ -424,9 +408,9 @@ export class AccountSettingsStore {
   async envFor(account: AccountRow): Promise<Record<string, string>> {
     const rows = this.store.db
       .select()
-      .from(accountVariables)
-      .where(eq(accountVariables.accountId, account.id))
-      .orderBy(asc(accountVariables.position))
+      .from(providerVariables)
+      .where(eq(providerVariables.accountId, account.id))
+      .orderBy(asc(providerVariables.position))
       .all();
     const env: Record<string, string> = {};
     for (const row of rows) {
@@ -452,21 +436,18 @@ export class AccountSettingsStore {
   async reset(account: AccountRow): Promise<void> {
     await this.drop(account.id);
     this.store.write((tx) => {
-      tx.update(claudeAccounts)
-        .set({
-          displayName: null,
-          accentColor: null,
-          program: null,
-          launchArgs: null,
-          endpointBaseUrl: null,
-          endpointAuth: null,
-          endpointHasKey: false,
-          checkTimeoutS: null,
-        })
-        .where(eq(claudeAccounts.id, account.id))
-        .run();
-      tx.delete(accountVariables).where(eq(accountVariables.accountId, account.id)).run();
-      tx.delete(accountModels).where(eq(accountModels.accountId, account.id)).run();
+      updateAccount(tx, account.id, {
+        displayName: null,
+        accentColor: null,
+        program: null,
+        launchArgs: null,
+        endpointBaseUrl: null,
+        endpointAuth: null,
+        endpointHasKey: false,
+        checkTimeoutS: null,
+        models: [],
+      });
+      tx.delete(providerVariables).where(eq(providerVariables.accountId, account.id)).run();
     });
   }
 
@@ -474,42 +455,32 @@ export class AccountSettingsStore {
   async drop(accountId: string): Promise<void> {
     await this.keychain.delete(endpointKey(accountId)).catch(() => {});
     const secrets = this.store.db
-      .select({ name: accountVariables.name })
-      .from(accountVariables)
-      .where(and(eq(accountVariables.accountId, accountId), eq(accountVariables.secret, true)))
+      .select({ name: providerVariables.name })
+      .from(providerVariables)
+      .where(and(eq(providerVariables.accountId, accountId), eq(providerVariables.secret, true)))
       .all();
     for (const { name } of secrets) await this.keychain.delete(secretKey(accountId, name));
   }
 
   /** Every Custom model, once per id, with the accounts that list it. */
   customModels(): CustomModel[] {
-    const rows = this.store.db
-      .select({
-        accountId: accountModels.accountId,
-        model: accountModels.model,
-        name: accountModels.name,
-        efforts: accountModels.efforts,
-        agent: claudeAccounts.agent,
-      })
-      .from(accountModels)
-      .innerJoin(claudeAccounts, eq(claudeAccounts.id, accountModels.accountId))
-      .orderBy(asc(claudeAccounts.position), asc(accountModels.position))
-      .all();
     const models = new Map<string, CustomModel>();
-    for (const row of rows) {
-      const kept = models.get(row.model);
-      if (kept) {
-        kept.accountIds.push(row.accountId);
-        continue;
+    for (const row of accountRows(this.store.db)) {
+      for (const model of row.models) {
+        const kept = models.get(model.id);
+        if (kept) {
+          kept.accountIds.push(row.id);
+          continue;
+        }
+        const prefix = MODEL_PREFIX[row.agent] ?? '';
+        models.set(model.id, {
+          id: model.id,
+          agent: row.agent,
+          name: model.name ?? model.id.slice(prefix.length),
+          efforts: this.effortsOf(model.efforts, row.agent),
+          accountIds: [row.id],
+        });
       }
-      const prefix = MODEL_PREFIX[row.agent] ?? '';
-      models.set(row.model, {
-        id: row.model,
-        agent: row.agent,
-        name: row.name ?? row.model.slice(prefix.length),
-        efforts: this.effortsOf(row.efforts, row.agent),
-        accountIds: [row.accountId],
-      });
     }
     return [...models.values()];
   }
@@ -520,54 +491,32 @@ export class AccountSettingsStore {
    */
   notServing(model: string | null | undefined): Set<string> {
     if (!model) return new Set();
-    const listing = this.store.db
-      .select({ accountId: accountModels.accountId })
-      .from(accountModels)
-      .where(eq(accountModels.model, model))
-      .all()
-      .map((row) => row.accountId);
-    if (listing.length === 0) return new Set();
+    const rows = accountRows(this.store.db);
+    const lists = (row: AccountRow) => row.models.some((one) => one.id === model);
+    if (!rows.some(lists)) return new Set();
     const agent = agentOf(model);
-    return new Set(
-      this.store.db
-        .select({ id: claudeAccounts.id })
-        .from(claudeAccounts)
-        .where(eq(claudeAccounts.agent, agent))
-        .all()
-        .flatMap((row) => (listing.includes(row.id) ? [] : [row.id])),
-    );
+    return new Set(rows.filter((row) => row.agent === agent && !lists(row)).map((row) => row.id));
   }
 
   anyCustom(): boolean {
-    return this.store.db.select({ model: accountModels.model }).from(accountModels).limit(1).get() !== undefined;
+    return accountRows(this.store.db).some((row) => row.models.length > 0);
   }
 
   /** Whether an account lists `model` as a Custom model. */
   isCustom(model: string): boolean {
-    return (
-      this.store.db
-        .select({ model: accountModels.model })
-        .from(accountModels)
-        .where(eq(accountModels.model, model))
-        .get() !== undefined
-    );
+    return accountRows(this.store.db).some((row) => row.models.some((one) => one.id === model));
   }
 
   private variable(accountId: string, name: string) {
     return this.store.db
       .select()
-      .from(accountVariables)
-      .where(and(eq(accountVariables.accountId, accountId), eq(accountVariables.name, name)))
+      .from(providerVariables)
+      .where(and(eq(providerVariables.accountId, accountId), eq(providerVariables.name, name)))
       .get();
   }
 
-  private effortsOf(text: string | null, agent: Agent): Effort[] {
-    if (text === null) return agentEfforts(agent);
-    try {
-      return effortsSchema.parse(JSON.parse(text));
-    } catch {
-      return agentEfforts(agent);
-    }
+  private effortsOf(own: Effort[] | null, agent: Agent): Effort[] {
+    return own === null ? agentEfforts(agent) : (effortsSchema.safeParse(own).data ?? agentEfforts(agent));
   }
 }
 

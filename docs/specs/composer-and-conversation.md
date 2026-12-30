@@ -436,8 +436,8 @@ See `backend/src/db/schema.ts`:
   tokens per store at the last request), `sessions.last_run_agent`, `last_run_harness`, `codex_thread_id`,
   `cursor_session_id`, `model_options`.
 - `cleared_conversations`: the messages a `/clear` closed and the transcript ids deleted with the Session.
-- `session_checkpoints` and `opened_repo_checkpoints`: `ordinal`, `message_id`, `status` (`ready`, `missing`),
-  `commit_sha`, `files` (JSON, the turn's own).
+- `session_checkpoints`: `repo_id` (the Opened Repo, null for the Session's own folder), `ordinal`, `message_id`,
+  `status` (`ready`, `missing`), `commit_sha`, `files` (JSON, the turn's own).
 - `message_skills`: the typed text and skill of a message the agent got as a skill prompt.
 - `approvals.subagent_id`: the subagent that asked.
 - Settings keys `handoff_tokens` (1,024 to 64,000) and `model_windows`.

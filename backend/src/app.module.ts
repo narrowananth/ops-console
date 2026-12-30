@@ -21,6 +21,7 @@ import { KeychainModule } from './keychain/keychain.module';
 import type { KeychainWaitTracker } from './keychain/keychain-wait';
 import { ManagedPolicy } from './policy/managed-policy';
 import { PolicyController } from './policy/policy.controller';
+import { Reader } from './reads/reader';
 import { SchedulerModule } from './scheduler/scheduler.module';
 import { SettingsModule } from './settings/settings.module';
 
@@ -29,6 +30,8 @@ export type AppParts = {
   address: DaemonAddress;
   session: Session;
   store: Store;
+  /** Where the heavy reads run. */
+  reader: Reader;
   hub: WsHub;
   startup: StartupQueue;
   keychain: Keychain;
@@ -66,6 +69,7 @@ export class AppModule {
         { provide: DAEMON_ADDRESS, useValue: parts.address },
         { provide: SESSION, useValue: parts.session },
         { provide: STORE, useValue: parts.store },
+        { provide: Reader, useValue: parts.reader },
         { provide: WsHub, useValue: parts.hub },
         StartupRecovery,
         DaemonStop,
@@ -79,6 +83,7 @@ export class AppModule {
         DAEMON_ADDRESS,
         SESSION,
         STORE,
+        Reader,
         WsHub,
         StartupRecovery,
         StartupQueue,

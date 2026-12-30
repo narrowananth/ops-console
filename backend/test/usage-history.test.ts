@@ -12,7 +12,7 @@ import { afterEach, describe, expect, it } from 'vitest';
 import { Retention } from '../src/agent/retention';
 import { SessionKinds } from '../src/agent/session-kinds';
 import { SessionsService } from '../src/agent/sessions.service';
-import { runAgents, runOutcomes, runSteps, sessions } from '../src/db/schema';
+import { runAgents, runSteps, runs, sessions } from '../src/db/schema';
 import { STORE, type Store } from '../src/db/store';
 import { PrivacyModule } from '../src/privacy/privacy.module';
 import { PrivacyService } from '../src/privacy/privacy.service';
@@ -31,7 +31,7 @@ async function start() {
 }
 
 /** The Usage history, then the run detail. */
-const TABLES = ['usage_daily', 'run_daily', 'run_outcomes', 'run_usage', 'run_steps', 'run_agents'] as const;
+const TABLES = ['usage_daily', 'run_daily', 'runs', 'run_steps', 'run_agents'] as const;
 
 /** A finished run with a tool call, a subagent and usage, so each table holds some of it. */
 async function finishedRun(daemon: AgentDaemon): Promise<string> {
@@ -152,9 +152,10 @@ describe('the Usage history and the run detail are kept apart from everything th
     // Rows past 90 days: the prune clears the run detail of them and keeps the Usage history whole.
     const old = new Date(Date.now() - 120 * 86_400_000).toISOString();
     store.write((tx) => {
-      for (const table of ['run_steps', 'run_agents', 'run_usage', 'run_outcomes'] as const) {
+      for (const table of ['runs', 'run_steps', 'run_agents'] as const) {
         const copy = (first[table]?.[0] ?? {}) as Record<string, unknown>;
-        const row: Record<string, unknown> = { ...copy, id: `old-${table}`, run_started_at: old };
+        const row: Record<string, unknown> = { ...copy, id: `old-${table}` };
+        if ('run_id' in row) row.run_id = 'old-runs';
         for (const column of ['started_at', 'finished_at', 'ended_at']) if (column in row) row[column] = old;
         if ('task_id' in row) row.task_id = 'old-task';
         const columns = Object.keys(row);
@@ -320,12 +321,14 @@ describe('a run the daemon’s restart cut off', () => {
         .set({ state: SessionState.Working, runStartedAt: at(0) })
         .where(eq(sessions.id, id))
         .run();
+      tx.insert(runs)
+        .values({ id: 'r1', sessionId: id, startedAt: at(0) })
+        .run();
       tx.insert(runSteps)
         .values([
           {
             id: 'done',
-            sessionId: id,
-            runStartedAt: at(0),
+            runId: 'r1',
             tool: 'Read',
             summary: 'r',
             phase: RunPhase.Reading,
@@ -335,8 +338,7 @@ describe('a run the daemon’s restart cut off', () => {
           },
           {
             id: 'open',
-            sessionId: id,
-            runStartedAt: at(0),
+            runId: 'r1',
             tool: 'Bash',
             summary: '$ make',
             phase: RunPhase.Commands,
@@ -347,8 +349,7 @@ describe('a run the daemon’s restart cut off', () => {
       tx.insert(runAgents)
         .values({
           id: 'g1',
-          sessionId: id,
-          runStartedAt: at(0),
+          runId: 'r1',
           taskId: 't1',
           type: 'Explore',
           description: 'd',
@@ -369,7 +370,7 @@ describe('a run the daemon’s restart cut off', () => {
       return { daemon: again, store: again.app.get<Store>(STORE) };
     })();
 
-    const outcome = store.db.select().from(runOutcomes).where(eq(runOutcomes.sessionId, id)).get();
+    const outcome = store.db.select().from(runs).where(eq(runs.sessionId, id)).get();
     expect(outcome).toMatchObject({ outcome: 'interrupted', failureClass: FailureClass.Interrupted, endedAt: at(5) });
     expect(store.db.select().from(runSteps).where(eq(runSteps.id, 'open')).get()?.finishedAt).toBe(at(5));
     expect(store.db.select().from(runAgents).where(eq(runAgents.id, 'g1')).get()).toMatchObject({

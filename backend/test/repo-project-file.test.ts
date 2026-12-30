@@ -18,7 +18,7 @@ import { afterEach, describe, expect, it } from 'vitest';
 import { SessionKinds } from '../src/agent/session-kinds';
 import { SessionsService } from '../src/agent/sessions.service';
 import { ConnectorsModule } from '../src/connectors/connectors.module';
-import { alerts, routes, services } from '../src/db/schema';
+import { alertSamples, alerts, routes, services } from '../src/db/schema';
 import { STORE, type Store } from '../src/db/store';
 import { McpServersModule } from '../src/mcp/mcp-servers.module';
 import { ProcessesModule } from '../src/processes/processes.module';
@@ -451,13 +451,13 @@ describe('a settle', () => {
           fingerprint: 'fingerprint',
           severity: Severity.Low,
           title: 'GET /v1/items/:id fails',
-          sourceQuery: 'status:error',
           logLine: 'NullPointerException in OrderService',
           eventCount: 1,
           firstSeenAt: at,
           lastSeenAt: at,
         })
         .run();
+      tx.insert(alertSamples).values({ alertId, sourceQuery: 'status:error' }).run();
     });
     const onBranch = { kind: SessionKind.Repo, repoId: repo.id, branch: 'main' };
     const pullRequest = sessions.create({

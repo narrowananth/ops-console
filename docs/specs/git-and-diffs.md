@@ -145,7 +145,7 @@ only.
 
 ## Database
 
-`push_hook_approvals (repo_id PK → repos ON DELETE CASCADE, digest, approved_at)`: the latest approved digest per Repo.
+`push_hook_approvals (repo_id PK → repos ON DELETE CASCADE, digest)`: the latest approved digest per Repo.
 
 ## API
 

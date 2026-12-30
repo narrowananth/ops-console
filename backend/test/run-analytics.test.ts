@@ -10,7 +10,8 @@ import { describe, expect, it } from 'vitest';
 import { accountUsageOf } from '../src/agent/account-usage';
 import type { UsageLine } from '../src/agent/pricing';
 import { insightRunsOf, type RunDetail, runInsightsOf } from '../src/agent/run-analytics';
-import type { AgentRow, UsageRow } from '../src/agent/run-steps';
+import type { AgentRow } from '../src/agent/run-rows';
+import type { UsageRow } from '../src/agent/run-steps';
 import { rollupOf } from '../src/agent/usage-history';
 
 const now = new Date(2026, 10, 6, 15, 0, 0);

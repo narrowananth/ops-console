@@ -15,7 +15,7 @@ export class Store {
 
   constructor(
     private readonly sqlite: Database.Database,
-    private readonly hub: WsHub,
+    private readonly hub: Pick<WsHub, 'publish'>,
   ) {
     this.db = drizzle({ client: sqlite, schema });
   }

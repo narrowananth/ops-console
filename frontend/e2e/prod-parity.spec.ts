@@ -1,5 +1,6 @@
 import { readFileSync } from 'node:fs';
 import { expect, type Page, test } from '@playwright/test';
+import { routeAlertList } from './alerts-api';
 import { DAEMON_FILE } from './global-setup';
 
 const daemon: { url: string; token: string } = JSON.parse(readFileSync(DAEMON_FILE, 'utf8'));
@@ -43,6 +44,7 @@ const alertOf = (extra: Record<string, unknown> = {}) => ({
   last_scanned_at: ago(9),
   scan_overdue: false,
   awaiting_prod_check: false,
+  suspicious: null,
   ...extra,
 });
 
@@ -98,9 +100,7 @@ async function routeMonitor(page: Page, alert: ReturnType<typeof alertOf>, repor
   await page.route(/\/api\/scans(\?.*)?$/, (route) =>
     route.fulfill({ json: { data: [], meta: { next_cursor: null } } }),
   );
-  await page.route(/\/api\/alerts(\?.*)?$/, (route) =>
-    route.fulfill({ json: { data: [alert], meta: { next_cursor: null } } }),
-  );
+  await routeAlertList(page, [alert]);
   await page.route('**/api/alerts/a1', (route) =>
     route.fulfill({ json: { data: { ...alert, samples: [], latest_report: report, review: null, fix: null } } }),
   );

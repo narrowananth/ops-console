@@ -1,5 +1,6 @@
 import { readFileSync } from 'node:fs';
 import { expect, type Page, test } from '@playwright/test';
+import { routeAlertList } from './alerts-api';
 import { fakeSession } from './fixtures';
 import { DAEMON_FILE } from './global-setup';
 
@@ -72,6 +73,7 @@ const alert = (id: string, status: string, latestReport: ReturnType<typeof repor
   last_scanned_at: NOW as string | null,
   scan_overdue: false,
   awaiting_prod_check: false,
+  suspicious: null,
   samples: [],
   review: null,
   latest_report: latestReport,
@@ -121,9 +123,6 @@ async function routeAlerts(page: Page, all: ReturnType<typeof alert>[]) {
       },
     }),
   );
-  await page.route('**/api/alerts', (route) =>
-    route.fulfill({ json: { data: all.map(({ samples, latest_report, review, fix, ...row }) => row) } }),
-  );
   await page.route(/\/api\/alerts\/\w+(\/\w+)?$/, (route) => {
     const [, id, tail] = /\/alerts\/(\w+)(?:\/(\w+))?$/.exec(new URL(route.request().url()).pathname) ?? [];
     const found = all.find((row) => row.id === id);
@@ -131,6 +130,10 @@ async function routeAlerts(page: Page, all: ReturnType<typeof alert>[]) {
     if (tail === 'reports') return route.fulfill({ json: { data: [found?.latest_report] } });
     return route.fulfill({ json: { data: found } });
   });
+  await routeAlertList(
+    page,
+    all.map(({ samples, latest_report, review, fix, ...row }) => row),
+  );
 }
 
 const showAlert = (page: Page, id: string) =>

@@ -3,7 +3,8 @@ import { sql } from 'drizzle-orm';
 import { runDaily, usageDaily } from '../db/schema';
 import type { Tx } from '../db/store';
 import { costOf, PRICE_VERSION, sumTokens } from './pricing';
-import type { AgentRow, UsageRow } from './run-steps';
+import type { AgentRow } from './run-rows';
+import type { UsageRow } from './run-steps';
 import { agentsOf } from './run-usage';
 
 /** The `agent_type` of the main agent in the Usage history. */

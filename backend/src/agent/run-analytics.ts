@@ -1,4 +1,3 @@
-import { Inject, Injectable } from '@nestjs/common';
 import {
   type FailureClass,
   MAIN_AGENT_FILTER,
@@ -9,13 +8,15 @@ import {
   RunOutcome,
   SubagentStatus,
 } from '@ops-console/shared';
-import { and, gte, inArray, lte, sql } from 'drizzle-orm';
+import { and, gte, inArray, lte } from 'drizzle-orm';
 import { validationFailed } from '../common/errors';
-import { repos, runDaily, runOutcomes, runSteps, sessions, usageDaily } from '../db/schema';
-import { STORE, type Store } from '../db/store';
+import { groupBy } from '../common/group-by';
+import { repos, runDaily, runs, sessions, usageDaily } from '../db/schema';
+import type { Store } from '../db/store';
 import { rangeDays, workOf } from './account-usage';
 import { costOf, sumTokens } from './pricing';
-import { type AgentRow, CUT_OFF, RunStepsLog, type UsageRow } from './run-steps';
+import { type AgentRow, type OutcomeRow, runOutcomes, type ToolTally, toolCallsSince } from './run-rows';
+import { RunStepsLog, type UsageRow } from './run-steps';
 import { agentsOf, costAndTokens } from './run-usage';
 import { localDay, MAIN_AGENT, midnightOf, type RunDay, type UsageDay } from './usage-history';
 
@@ -67,15 +68,7 @@ function spread(unsorted: number[]): { median: number | null; p90: number | null
 const rateOf = (done: number, failed: number) => (done + failed === 0 ? null : done / (done + failed));
 
 /** Calls one agent of a run made to one tool. `agentType` is null for the main agent. */
-export type ToolCalls = {
-  tool: string;
-  agentType: string | null;
-  calls: number;
-  failed: number;
-  ms: number;
-  waitedCalls: number;
-  waitedMs: number;
-};
+export type ToolCalls = Omit<ToolTally, 'agentId'> & { agentType: string | null };
 
 /** One run of the run detail, with everything Insights filters and adds up by. */
 export type InsightRun = {
@@ -110,10 +103,10 @@ export type InsightRun = {
 /** What the service reads for `insightRunsOf`. */
 export type RunDetail = {
   usage: UsageRow[];
-  outcomes: (typeof runOutcomes.$inferSelect)[];
+  outcomes: OutcomeRow[];
   agents: AgentRow[];
   /** Tool calls per run, agent and tool. */
-  steps: (Omit<ToolCalls, 'agentType'> & { sessionId: string; runStartedAt: string; agentId: string | null })[];
+  steps: (ToolTally & { sessionId: string; runStartedAt: string })[];
   sessions: Map<string, { title: string; kind: string; repoId: string | null }>;
   repoNames: Map<string, string>;
 };
@@ -124,10 +117,8 @@ const keyOf = (run: { sessionId: string; runStartedAt: string }) => `${run.sessi
 export function insightRunsOf(detail: RunDetail): InsightRun[] {
   const usage = new Map(detail.usage.map((row) => [keyOf(row), row]));
   const outcomes = new Map(detail.outcomes.map((row) => [keyOf(row), row]));
-  const started = new Map<string, AgentRow[]>();
-  for (const task of detail.agents) started.set(keyOf(task), [...(started.get(keyOf(task)) ?? []), task]);
-  const steps = new Map<string, RunDetail['steps']>();
-  for (const step of detail.steps) steps.set(keyOf(step), [...(steps.get(keyOf(step)) ?? []), step]);
+  const started = groupBy(detail.agents, keyOf);
+  const steps = groupBy(detail.steps, keyOf);
 
   return [...new Set([...usage.keys(), ...outcomes.keys()])].map((key) => {
     const outcome = outcomes.get(key);
@@ -588,12 +579,11 @@ function latestFailuresOf(runs: InsightRun[]): RunInsightsReport['latest_failure
     });
 }
 
-/** Reads the Usage history and run detail of a range and the one before it for `runInsightsOf`. Reads only. */
-@Injectable()
+/** Reads the Usage history and run detail of a range and the one before it for `runInsightsOf`. Steps still queued in the daemon are the caller's to save first. */
 export class RunAnalytics {
   constructor(
-    @Inject(STORE) private readonly store: Store,
-    @Inject(RunStepsLog) private readonly log: RunStepsLog,
+    private readonly store: Store,
+    private readonly log: RunStepsLog,
   ) {}
 
   read(query: RunInsightsQuery, now = new Date()): RunInsightsReport {
@@ -606,7 +596,6 @@ export class RunAnalytics {
     const since = new Date(midnightOf(first).getTime() - DAY_MS).toISOString();
     const startedSince = new Date(midnightOf(first).getTime() - 2 * DAY_MS).toISOString();
     const db = this.store.db;
-    this.log.flush();
     const history = {
       usage: db
         .select()
@@ -620,7 +609,7 @@ export class RunAnalytics {
         .all(),
     };
     const usage = this.log.usageRowsSince(since);
-    const outcomes = db.select().from(runOutcomes).where(gte(runOutcomes.endedAt, since)).all();
+    const outcomes = runOutcomes(db, gte(runs.endedAt, since));
     const ids = [...new Set([...usage, ...outcomes].map((row) => row.sessionId))];
     const live =
       ids.length === 0
@@ -635,41 +624,14 @@ export class RunAnalytics {
       repoIds.length === 0
         ? []
         : db.select({ id: repos.id, name: repos.name }).from(repos).where(inArray(repos.id, repoIds)).all();
-    const steps = db
-      .select({
-        sessionId: runSteps.sessionId,
-        runStartedAt: runSteps.runStartedAt,
-        agentId: runSteps.agentId,
-        tool: runSteps.tool,
-        calls: sql<number>`count(*)`,
-        failed: sql<number>`sum(case when ${runSteps.ok} = 0 and coalesce(${runSteps.error}, '') not in (${sql.join(
-          CUT_OFF.map((reason) => sql`${reason}`),
-          sql`, `,
-        )}) then 1 else 0 end)`,
-        ms: sql<number>`sum(case when ${runSteps.finishedAt} is not null then max(0, (julianday(${runSteps.finishedAt}) - julianday(${runSteps.startedAt})) * 86400000 - ${runSteps.waitedMs}) else 0 end)`,
-        waitedCalls: sql<number>`sum(case when ${runSteps.waitedMs} > 0 then 1 else 0 end)`,
-        waitedMs: sql<number>`sum(${runSteps.waitedMs})`,
-      })
-      .from(runSteps)
-      .where(gte(runSteps.startedAt, startedSince))
-      .groupBy(runSteps.sessionId, runSteps.runStartedAt, runSteps.agentId, runSteps.tool)
-      .all()
-      .map((row) => ({
-        ...row,
-        calls: Number(row.calls),
-        failed: Number(row.failed),
-        ms: Number(row.ms),
-        waitedCalls: Number(row.waitedCalls),
-        waitedMs: Number(row.waitedMs),
-      }));
-    const runs = insightRunsOf({
+    const detail = insightRunsOf({
       usage,
       outcomes,
       agents: this.log.agentsSince(startedSince),
-      steps,
+      steps: toolCallsSince(db, startedSince),
       sessions: new Map(live.map(({ id, ...facts }) => [id, facts])),
       repoNames: new Map(names.map((row) => [row.id, row.name])),
     });
-    return runInsightsOf({ query, now, history, runs });
+    return runInsightsOf({ query, now, history, runs: detail });
   }
 }

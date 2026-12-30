@@ -1,5 +1,6 @@
 import {
-  type AlertListItem,
+  type AlertCounts,
+  type AlertOverview,
   CONNECTOR_NAMES,
   LOG_SOURCES,
   type LogSource,
@@ -7,10 +8,9 @@ import {
   type Severity,
 } from '@ops-console/shared';
 import { BrandIcon, CONNECTOR_BRAND } from '../components/ui/brand-icon';
-import { useAlerts, useScans } from '../lib/queries';
-import { CLOSED } from './alert-status';
+import { useAlertsOverview, useScans } from '../lib/queries';
 import { SOURCE_LABEL, type SourceFilter } from './log-source';
-import { ago, shown as inMonitor } from './scan-scope';
+import { ago } from './scan-scope';
 import { sourceState } from './scan-summary';
 
 const compact = new Intl.NumberFormat('en', { notation: 'compact', maximumFractionDigits: 1 });
@@ -21,19 +21,20 @@ const TIER_TEXT: Record<Severity, string> = {
 };
 
 /** The log sources the tabs name: connected, down, or still holding Alerts. */
-function presentSources(sources: LogSource[], down: { source: LogSource }[], alerts: AlertListItem[]): LogSource[] {
+function presentSources(sources: LogSource[], down: { source: LogSource }[], held: AlertOverview[]): LogSource[] {
   return LOG_SOURCES.filter(
     (one) =>
       sources.includes(one) ||
       down.some((gone) => gone.source === one) ||
-      alerts.some((alert) => alert.connector === one),
+      held.some((entry) => entry.connector === one),
   );
 }
 
-function Counts({ alerts }: { alerts: AlertListItem[] }) {
+/** The open Alerts of these sources together, per severity. */
+function Counts({ of }: { of: { counts: AlertCounts }[] }) {
   const tiers = SEVERITIES.map((severity) => ({
     severity,
-    count: alerts.filter((alert) => alert.severity === severity).length,
+    count: of.reduce((sum, { counts }) => sum + counts[severity], 0),
   })).filter((tier) => tier.count > 0);
   if (tiers.length === 0) return <span className="font-mono text-xs text-neutral-600">No open Alerts</span>;
   return (
@@ -71,10 +72,9 @@ export function SourceTabs({
   onSource: (source: SourceFilter) => void;
   codes: number[];
 }) {
-  const alerts = useAlerts();
+  const held = useAlertsOverview(codes).data ?? [];
   const scans = useScans();
-  const open = (alerts.data ?? []).filter((alert) => !CLOSED.includes(alert.status) && inMonitor(alert, codes));
-  const present = presentSources(sources, down, alerts.data ?? []);
+  const present = presentSources(sources, down, held);
   if (present.length < 1) return null;
   const okCount = present.filter((one) => !down.some((gone) => gone.source === one)).length;
 
@@ -120,13 +120,12 @@ export function SourceTabs({
             </span>
             All sources
           </span>
-          <Counts alerts={open} />
+          <Counts of={held} />
           <span className="text-[11px] text-neutral-600">
             {okCount} of {present.length} ok
           </span>
         </button>
         {present.map((one) => {
-          const mine = open.filter((alert) => alert.connector === one);
           const gone = down.find((entry) => entry.source === one);
           const health = sourceState(one, scans.data ?? [], down);
           const scanning = health.kind === 'running';
@@ -174,7 +173,7 @@ export function SourceTabs({
                   className={`${health.kind === 'notes' ? '' : 'ml-auto '}size-2 flex-none rounded-full ${gone || failed ? 'bg-accent shadow-[0_0_0_3px_color-mix(in_srgb,var(--color-accent)_20%,transparent)]' : scanning ? 'animate-pulse bg-info' : 'bg-ok'}`}
                 />
               </span>
-              <Counts alerts={mine} />
+              <Counts of={held.filter((entry) => entry.connector === one)} />
               <span
                 className={`truncate text-[11px] ${gone || failed ? 'font-semibold text-accent-700' : 'text-neutral-600'}`}
               >

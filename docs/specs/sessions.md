@@ -188,7 +188,7 @@ The Running tray in the sidebar follows every run that is going or ended unfinis
 52. Welcome, on a fresh console, finds the folders Claude Code and Codex worked in, imports them as Repos and their
     conversations as Sessions that resume where they left off. Import history lists past conversations in git folders,
     filtered by agent and searched by title, folder or branch, and imports the picked ones into their folders' Repos. A
-    conversation maps to one Session (`imported_sessions`) and cannot be picked twice. The CLIs' files are read, never
+    conversation maps to one Session and cannot be picked twice. The CLIs' files are read, never
     changed.
 
 ### Pages and Remembered view
@@ -263,9 +263,9 @@ See `backend/src/db/schema.ts`. Columns of `sessions` this area owns:
 - `pinned_at`, `pin_order` (real, lowest first), `active_order` (real, highest first; null sorts by last activity).
 - `settled_at`, `settled_by` (`operator`, `inactive`, `pull_request`), `reopened_at`, `archived_at`, `read_at`,
   `auto_settle` (false is Never).
-- `side_chat_of` (cascade), `spawned_by_session_id` (set null), `spawn_call_id`, `spawn_role`, `spawn_result`,
-  `spawn_result_at`, `spawn_delivered_at`, `workspace_mode`.
-- `imported_sessions`: `agent` (`claude`, `codex`), `native_id`, `session_id`; unique on agent and native id.
+- `side_chat_of` (cascade), `spawned_by_session_id` (set null), `workspace_mode`.
+- `spawn` (JSON): what the `spawn_sessions` call gave a Spawned Session and got back: `callId`, `role`, `result`,
+  `resultAt`, `deliveredAt`. Null on every other Session.
 - Settings key `session_lifecycle`: `auto_settle_after_days` (1 to 90 or null, 7), `auto_settle_on_merge` (true),
   `auto_settle_keep_pull_requests` (false).
 

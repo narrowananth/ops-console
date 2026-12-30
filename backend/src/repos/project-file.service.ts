@@ -20,8 +20,8 @@ import {
 import { eq } from 'drizzle-orm';
 import { z } from 'zod';
 import { ApiError, validationFailed } from '../common/errors';
-import { repos } from '../db/schema';
-import { STORE, type Store } from '../db/store';
+import { type RepoPreferences, repos } from '../db/schema';
+import { STORE, type Store, type Tx } from '../db/store';
 import { GIT, Git } from './git';
 
 type RepoRow = typeof repos.$inferSelect;
@@ -35,14 +35,21 @@ export type ReadProjectFile = { status: ProjectFileStatus.Missing } | ({ status:
 const actionsSchema = z.array(repoActionInputSchema);
 
 /** A Repo row's own Actions; a value that no longer parses is none. */
-export function repoActionsOf(row: { actions: string | null }): RepoActionInput[] {
-  if (row.actions === null) return [];
-  try {
-    const parsed = actionsSchema.safeParse(JSON.parse(row.actions));
-    return parsed.success ? parsed.data : [];
-  } catch {
-    return [];
-  }
+export function repoActionsOf(row: Pick<RepoRow, 'preferences'>): RepoActionInput[] {
+  return actionsSchema.safeParse(row.preferences.actions).data ?? [];
+}
+
+/** Writes `change` over what the operator set on the Repo, in the caller's transaction. A value of null takes a key out. */
+export function writePreferences(tx: Tx, repoId: string, change: RepoPreferences): void {
+  const row = tx.select({ preferences: repos.preferences }).from(repos).where(eq(repos.id, repoId)).get();
+  if (!row) return;
+  const set = Object.entries({ ...row.preferences, ...change }).filter(
+    ([, value]) => value !== null && value !== false,
+  );
+  tx.update(repos)
+    .set({ preferences: Object.fromEntries(set) })
+    .where(eq(repos.id, repoId))
+    .run();
 }
 
 /** How a Session worktree is made for a Repo, from the Project file at the commit it starts from. */
@@ -110,13 +117,7 @@ export class ProjectFileService {
 
   /** Replaces the Repo's own Actions. */
   setActions(repoId: string, actions: RepoActionInput[]): void {
-    this.store.write((tx) =>
-      tx
-        .update(repos)
-        .set({ actions: actions.length === 0 ? null : JSON.stringify(actions) })
-        .where(eq(repos.id, repoId))
-        .run(),
-    );
+    this.store.write((tx) => writePreferences(tx, repoId, { actions: actions.length === 0 ? null : actions }));
   }
 
   /**

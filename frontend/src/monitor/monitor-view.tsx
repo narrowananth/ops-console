@@ -58,6 +58,7 @@ export function MonitorView() {
         codes={scope.codes}
         range={scope.range}
         selected={alertId}
+        open={alertId === null ? undefined : picked.data}
         onSelect={(id) => setAddress({ alert: id })}
         source={source}
         trends={trends}

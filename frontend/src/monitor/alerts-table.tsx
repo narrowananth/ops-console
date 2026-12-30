@@ -1,13 +1,16 @@
 import { type AlertListItem, AlertStatus, type ScanWindow, SEVERITIES, Severity } from '@ops-console/shared';
+import { useEffect } from 'react';
 import { z } from 'zod';
 import { BrandIcon, CONNECTOR_BRAND } from '../components/ui/brand-icon';
+import { Spinner } from '../components/ui/button';
 import { Empty } from '../components/ui/empty';
-import { useAlerts, useClosedAlerts } from '../lib/queries';
+import { useAlerts } from '../lib/queries';
 import { useStored } from '../lib/remember';
+import { useSettled } from '../lib/settled';
 import { CLOSED, STATUS_TIP } from './alert-status';
 import { SOURCE_LABEL, type SourceFilter } from './log-source';
 import { FreshnessNote, MergeNote } from './prod-notes';
-import { ago, shown as inMonitor } from './scan-scope';
+import { ago, shown } from './scan-scope';
 import { SEVERITY_LABEL } from './severity';
 import { StatusBadge } from './status-picker';
 import { SuspiciousBadge } from './suspicious-badge';
@@ -30,23 +33,21 @@ const TAB_LABEL: Record<Tier, string> = {
   low: 'Low',
 };
 
-/** Every word of `needle` sits in the Alert's route, message, title, status code, Service, status or `suspicious`. */
-function matches(alert: AlertListItem, needle: string): boolean {
-  const text = [
-    alert.route ? `${alert.route.method} ${alert.route.path}` : '',
-    alert.log_line,
-    alert.title,
-    alert.http_status ?? '',
-    alert.service.name,
-    alert.status.replace('_', ' '),
-    alert.suspicious ? `suspicious ${alert.suspicious}` : '',
-  ]
-    .join('\n')
-    .toLowerCase();
-  return needle.split(/\s+/).every((word) => text.includes(word));
-}
+/** The severities a tier lists; none named is every one. */
+const TIER_SEVERITIES: Record<Tier, Severity[]> = {
+  attention: [Severity.High, Severity.Medium],
+  all: [],
+  high: [Severity.High],
+  medium: [Severity.Medium],
+  low: [Severity.Low],
+};
 
-/** Rows drawn at a time. A Scan can raise more than a thousand Alerts; drawing them all makes every click slow. */
+/** How long typing in the search rests before the list is read again. */
+const SEARCH_WAIT_MS = 200;
+/** The longest search the API takes. */
+const SEARCH_MAX = 200;
+
+/** Rows read and drawn at a time. A Scan can raise more than a thousand Alerts. */
 const LOGS_PAGE = 100;
 
 const TIER_DOT: Record<Severity, string> = { high: 'bg-accent', medium: 'bg-warn', low: 'bg-neutral-400' };
@@ -201,6 +202,7 @@ export function AlertsTable({
   codes,
   range,
   selected,
+  open,
   onSelect,
   source,
   trends,
@@ -208,59 +210,69 @@ export function AlertsTable({
   codes: number[];
   range: ScanWindow;
   selected: string | null;
+  /** The open Alert, read alone, for when the rows read do not hold it. */
+  open: AlertListItem | undefined;
   onSelect: (alertId: string) => void;
   source: SourceFilter;
   /** The error counts of each Route's last Scans, by Route id. */
   trends: Map<string, number[]>;
 }) {
-  const alerts = useAlerts();
   const [tier, setTier] = useStored<Tier>('monitor.tier', z.enum(TIERS), 'attention');
   const [showClosed, setShowClosed] = useStored('monitor.closed', z.boolean(), false);
-  // Resolved and dismissed Alerts are read a page at a time, only once the operator asks for them.
-  const closed = useClosedAlerts(showClosed);
-  const listed = showClosed
-    ? [...(alerts.data ?? []), ...(closed.data?.pages.flatMap((page) => page.data) ?? [])].sort((a, b) =>
-        b.last_seen_at.localeCompare(a.last_seen_at),
-      )
-    : (alerts.data ?? []);
   const [suspiciousOnly, setSuspiciousOnly] = useStored('monitor.suspicious', z.boolean(), false);
-  const [query, setQuery] = useStored('monitor.logs-search', z.string(), '');
-  const needle = query.trim().toLowerCase();
+  const [query, setQuery] = useStored('monitor.logs-search', z.string().max(SEARCH_MAX), '');
+  const words = useSettled(query.trim(), SEARCH_WAIT_MS);
+  const alerts = useAlerts(
+    {
+      source: source === 'all' ? null : source,
+      severities: TIER_SEVERITIES[tier],
+      codes,
+      suspicious: suspiciousOnly,
+      closed: showClosed,
+      words,
+    },
+    LOGS_PAGE,
+  );
   // How many rows are drawn, for the list as it is now picked; a new pick starts at one page again.
-  const view = `${tier}|${source}|${showClosed}|${suspiciousOnly}|${codes.join(',')}|${needle}`;
+  const view = `${tier}|${source}|${showClosed}|${suspiciousOnly}|${codes.join(',')}|${words.toLowerCase()}`;
   const [paged, setPaged] = useStored(
     'monitor.logs-shown',
     z.object({ view: z.string(), limit: z.number().int().positive() }),
     { view, limit: LOGS_PAGE },
   );
+  const limit = paged.view === view ? paged.limit : LOGS_PAGE;
 
-  const inScope = listed.filter(
-    (alert) =>
-      (source === 'all' || alert.connector === source) &&
-      inMonitor(alert, codes) &&
-      (showClosed || !CLOSED.includes(alert.status)) &&
-      (!suspiciousOnly || alert.suspicious) &&
-      (needle === '' || matches(alert, needle)),
-  );
-  const counts = Object.fromEntries(
-    SEVERITIES.map((severity) => [severity, inScope.filter((alert) => alert.severity === severity).length]),
-  ) as Record<Severity, number>;
+  const loaded = alerts.data?.pages.flatMap((page) => page.data) ?? [];
+  const { fetchNextPage, isFetchNextPageError } = alerts;
+  const short = loaded.length < limit && alerts.hasNextPage && !alerts.isPlaceholderData && !alerts.isError;
+  const reading = short || alerts.isFetchingNextPage;
+  const idle = !alerts.isFetching;
+  useEffect(() => {
+    if (short && idle) void fetchNextPage();
+  }, [short, idle, fetchNextPage]);
+
+  const counts = alerts.data?.pages[0]?.meta.counts ?? { high: 0, medium: 0, low: 0 };
+  const inScope = counts.high + counts.medium + counts.low;
   const countOf = (value: Tier) =>
-    value === 'all' ? inScope.length : value === 'attention' ? counts.high + counts.medium : counts[value];
-  const keep = (alert: AlertListItem) =>
-    tier === 'all' || (tier === 'attention' ? alert.severity !== 'low' : alert.severity === tier);
-  // Highest tier first; within a tier the API's order, newest sighting first.
-  const shown = inScope
-    .filter(keep)
-    .map((alert, index) => ({ alert, index }))
-    .sort((a, b) => SEVERITIES.indexOf(a.alert.severity) - SEVERITIES.indexOf(b.alert.severity) || a.index - b.index)
-    .map(({ alert }) => alert);
-  const picked = selected === null ? -1 : shown.findIndex((alert) => alert.id === selected);
-  // The open Alert stays drawn even when it sits past the pages shown.
-  const limit = Math.max(paged.view === view ? paged.limit : LOGS_PAGE, picked + 1);
-  const drawn = shown.slice(0, limit);
-  const left = shown.length - drawn.length;
+    value === 'all' ? inScope : value === 'attention' ? counts.high + counts.medium : counts[value];
+  const total = countOf(tier);
+  const drawn = loaded.slice(0, limit);
+  const left = alerts.hasNextPage || loaded.length > drawn.length ? Math.max(0, total - drawn.length) : 0;
   const hiddenLow = tier === 'attention' ? counts.low : 0;
+  const more = () => (isFetchNextPageError ? void fetchNextPage() : setPaged({ view, limit: limit + LOGS_PAGE }));
+  // The open Alert stays drawn even when it sits past the rows read; whether a search holds it, only the API knows.
+  const apart =
+    open &&
+    words === '' &&
+    (showClosed || !CLOSED.includes(open.status)) &&
+    (source === 'all' || open.connector === source) &&
+    (TIER_SEVERITIES[tier].length === 0 || TIER_SEVERITIES[tier].includes(open.severity)) &&
+    shown(open, codes) &&
+    (!suspiciousOnly || open.suspicious) &&
+    !drawn.some((alert) => alert.id === open.id)
+      ? open
+      : undefined;
+  const rows: AlertListItem[] = apart ? [...drawn, apart] : drawn;
 
   return (
     <>
@@ -303,6 +315,7 @@ export function AlertsTable({
             type="search"
             aria-label="Search logs"
             value={query}
+            maxLength={SEARCH_MAX}
             onChange={(event) => setQuery(event.target.value)}
             placeholder="Route, message, code, Service"
             title="Keeps the logs whose route, message, status code, Service or status holds these words, in any case. The word suspicious finds the suspicious ones."
@@ -336,24 +349,23 @@ export function AlertsTable({
           className="ml-auto font-mono text-xs text-neutral-700"
           title="The range and HTTP status codes the Monitor reads"
         >
-          {shown.length} {shown.length === 1 ? 'log' : 'logs'} · {range} · HTTP{' '}
-          {codes.length > 0 ? codes.join(', ') : '400+'}
+          {total} {total === 1 ? 'log' : 'logs'} · {range} · HTTP {codes.length > 0 ? codes.join(', ') : '400+'}
         </span>
       </div>
 
       <div className="mx-7 mb-5 flex min-h-0 flex-1 flex-col overflow-hidden rounded-2xl border border-line bg-card shadow-sm max-[1180px]:mx-5 max-[1180px]:mb-4">
         <div className="min-h-0 flex-1 overflow-auto">
-          {alerts.isError ? (
+          {alerts.isError && !isFetchNextPageError ? (
             <Empty>Could not read Alerts: {alerts.error.message}</Empty>
           ) : alerts.isPending ? (
             <Empty>Reading Alerts…</Empty>
-          ) : shown.length === 0 && hiddenLow === 0 ? (
+          ) : rows.length === 0 && hiddenLow === 0 ? (
             <Empty>
-              {needle !== ''
-                ? `No logs match “${query.trim()}”.`
-                : suspiciousOnly && inScope.length === 0
+              {words !== ''
+                ? `No logs match “${words}”.`
+                : suspiciousOnly && inScope === 0
                   ? 'No suspicious logs.'
-                  : inScope.length > 0
+                  : inScope > 0
                     ? 'None here.'
                     : `No logs yet. Scan the last ${range}.`}
             </Empty>
@@ -375,7 +387,7 @@ export function AlertsTable({
                 </tr>
               </thead>
               <tbody>
-                {drawn.map((alert) => (
+                {rows.map((alert) => (
                   <Row
                     key={alert.id}
                     alert={alert}
@@ -398,33 +410,21 @@ export function AlertsTable({
                     </td>
                   </tr>
                 )}
-                {left === 0 && showClosed && closed.hasNextPage && (
-                  <tr>
-                    <td colSpan={9} className="px-4 py-3 text-center">
-                      <button
-                        type="button"
-                        disabled={closed.isFetchingNextPage}
-                        onClick={() => void closed.fetchNextPage()}
-                        className={PAGE_BUTTON}
-                      >
-                        {closed.isFetchingNextPage ? 'Reading…' : 'Load older resolved and dismissed'}
-                      </button>
-                    </td>
-                  </tr>
-                )}
                 {left > 0 && (
                   <tr>
                     <td colSpan={9} className="px-4 py-3 text-center">
-                      <button
-                        type="button"
-                        onClick={() => setPaged({ view, limit: limit + LOGS_PAGE })}
-                        className={PAGE_BUTTON}
-                      >
+                      <button type="button" disabled={reading} onClick={more} className={PAGE_BUTTON}>
+                        {reading && <Spinner />}
                         Show {Math.min(LOGS_PAGE, left)} more{' '}
                         <span className="font-mono font-normal text-neutral-700">
-                          · {drawn.length} of {shown.length}
+                          · {drawn.length} of {total}
                         </span>
                       </button>
+                      {isFetchNextPageError && (
+                        <span role="alert" className="ml-2.5 text-xs text-accent-700">
+                          {alerts.error?.message}
+                        </span>
+                      )}
                     </td>
                   </tr>
                 )}

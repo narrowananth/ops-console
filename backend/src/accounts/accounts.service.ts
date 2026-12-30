@@ -23,7 +23,7 @@ import {
   SwitchReason,
   type UsageRead,
 } from '@ops-console/shared';
-import { asc, eq, isNotNull, max } from 'drizzle-orm';
+import { asc, eq, max } from 'drizzle-orm';
 import { z } from 'zod';
 import { modelsOf } from '../agent/drivers/agent-driver';
 import { RunRegistry } from '../agent/runs';
@@ -39,11 +39,12 @@ import {
 import { DATA_DIR } from '../common/data-dir';
 import { ApiError } from '../common/errors';
 import { StartupQueue } from '../common/startup-queue';
-import { claudeAccounts, nowIso, removedClaudeAccounts, sessions } from '../db/schema';
+import { nowIso, providerAccounts, removedProviderAccounts, sessions } from '../db/schema';
 import { type Emit, STORE, type Store, type Tx } from '../db/store';
 import { ManagedPolicy } from '../policy/managed-policy';
 import { SettingsRegistry } from '../settings/settings.registry';
 import { SettingsService } from '../settings/settings.service';
+import { type AccountRow, accountRow, accountRows, updateAccount } from './account-rows';
 import { AccountSettingsStore } from './account-settings';
 import { CliProxyService } from './cliproxy.service';
 import { AgentSignIns, type SignInGiven } from './sign-in/agent-sign-ins';
@@ -97,7 +98,7 @@ export type UsageReader = (account: {
 /** Rate-limit events arrive with every message; Auto-switch looks at most this often for them. */
 const AUTO_SWITCH_EVERY_MS = 10_000;
 
-export type AccountRow = typeof claudeAccounts.$inferSelect;
+export type { AccountRow } from './account-rows';
 
 const windowSchema = z.object({ utilization: z.number(), resetsAt: z.number() });
 
@@ -246,7 +247,7 @@ export class AccountsService implements OnApplicationBootstrap, OnModuleDestroy 
       },
     });
     registry.register({ key: HELD_ACCOUNT, schema: heldSchema, default: null });
-    sessionsService.useDefaultModel((model, repoOwn) => this.newSessionModel(model, repoOwn));
+    sessionsService.useDefaultModel((model) => this.newSessionModel(model));
   }
 
   onApplicationBootstrap(): void {
@@ -297,24 +298,21 @@ export class AccountsService implements OnApplicationBootstrap, OnModuleDestroy 
 
   /** The account, or `null` once it is removed. */
   find(id: string): AccountRow | null {
-    const row = this.store.db.select().from(claudeAccounts).where(eq(claudeAccounts.id, id)).get();
+    const row = accountRow(this.store.db, id);
     return row ? this.accountSettings.pinned(row) : null;
   }
 
   /** The accounts on a Custom endpoint: each serves only the runs started on it, so no automatic pick takes one. */
   onEndpoints(): Set<string> {
     return new Set(
-      this.store.db
-        .select({ id: claudeAccounts.id })
-        .from(claudeAccounts)
-        .where(isNotNull(claudeAccounts.endpointBaseUrl))
-        .all()
+      accountRows(this.store.db)
+        .filter((row) => row.endpointBaseUrl !== null)
         .map((row) => row.id),
     );
   }
 
   get(id: string): AccountRow {
-    const row = this.store.db.select().from(claudeAccounts).where(eq(claudeAccounts.id, id)).get();
+    const row = accountRow(this.store.db, id);
     if (!row) throw new ApiError(404, ErrorCode.NotFound, 'no such Claude account');
     return this.accountSettings.pinned(row);
   }
@@ -402,9 +400,8 @@ export class AccountsService implements OnApplicationBootstrap, OnModuleDestroy 
    * defaults' or a Repo's own, when it is that agent's and the account's plan has it; else Sonnet for Claude Code, the
    * plan's first for another.
    */
-  newSessionModel(model: ModelId, repoOwn = false): ModelId {
-    // A Repo's own model is the operator's pick for that Repo: it stays while its agent has an account that can run.
-    const agent = this.newSessionAgent(agentOf(model), repoOwn);
+  newSessionModel(model: ModelId): ModelId {
+    const agent = this.newSessionAgent(agentOf(model));
     return this.modelFor(agent, model, this.runAccount(agent)?.plan ?? null);
   }
 
@@ -412,9 +409,8 @@ export class AccountsService implements OnApplicationBootstrap, OnModuleDestroy 
    * The agent a new Session runs on: the active account's while it can run, else `wanted` (the defaults' model's) when
    * it has an account that can, else the first agent that has one. Claude Code only when no account can run at all.
    */
-  private newSessionAgent(wanted: Agent, wantedFirst: boolean): Agent {
+  private newSessionAgent(wanted: Agent): Agent {
     const ready = (row: AccountRow) => row.signedIn && row.enabled;
-    if (wantedFirst && this.rows(wanted).some(ready)) return wanted;
     const active = this.activeRow();
     if (active !== null && ready(active) && RUNNABLE_AGENTS.includes(active.agent)) return active.agent;
     const all = this.rows().filter(ready);
@@ -521,8 +517,8 @@ export class AccountsService implements OnApplicationBootstrap, OnModuleDestroy 
   removed(): RemovedClaudeAccount[] {
     return this.store.db
       .select()
-      .from(removedClaudeAccounts)
-      .orderBy(asc(removedClaudeAccounts.removedAt))
+      .from(removedProviderAccounts)
+      .orderBy(asc(removedProviderAccounts.removedAt))
       .all()
       .map((row) => ({ id: row.id, email: row.email, label: row.label, removed_at: row.removedAt }));
   }
@@ -576,17 +572,17 @@ export class AccountsService implements OnApplicationBootstrap, OnModuleDestroy 
     await mkdir(configDir, { recursive: true, mode: 0o700 });
     this.store.write((tx) => {
       const last = tx
-        .select({ position: max(claudeAccounts.position) })
-        .from(claudeAccounts)
+        .select({ position: max(providerAccounts.position) })
+        .from(providerAccounts)
         .get();
-      tx.insert(claudeAccounts)
+      tx.insert(providerAccounts)
         .values({
           id,
           agent,
           label: NEW_ACCOUNT_LABEL,
           configDir,
           position: (last?.position ?? 0) + 1,
-          displayName: displayName ?? null,
+          setup: displayName === undefined ? {} : { displayName },
         })
         .run();
     });
@@ -757,7 +753,7 @@ export class AccountsService implements OnApplicationBootstrap, OnModuleDestroy 
 
   /** Deletes an account that was added but never signed in, so an abandoned sign-in leaves no row behind. */
   private async discardIfNew(id: string, reason?: string): Promise<void> {
-    const row = this.store.db.select().from(claudeAccounts).where(eq(claudeAccounts.id, id)).get();
+    const row = accountRow(this.store.db, id);
     if (!row || row.signedIn || row.email !== null || row.label !== NEW_ACCOUNT_LABEL) return;
     if (reason !== undefined) this.removalReasons.set(id, reason);
     try {
@@ -791,18 +787,13 @@ export class AccountsService implements OnApplicationBootstrap, OnModuleDestroy 
       this.usageFailures.delete(id);
     }
     this.store.write((tx, emit) => {
-      const row = tx
-        .update(claudeAccounts)
-        .set({
-          signedIn: status.signedIn,
-          email: status.email,
-          plan: status.plan,
-          lastCheckedAt: nowIso,
-          ...(status.email ? { label: status.email } : {}),
-        })
-        .where(eq(claudeAccounts.id, id))
-        .returning()
-        .get();
+      const row = updateAccount(tx, id, {
+        signedIn: status.signedIn,
+        email: status.email,
+        plan: status.plan,
+        lastCheckedAt: new Date().toISOString(),
+        ...(status.email ? { label: status.email } : {}),
+      });
       if (row) this.emitUpdated(emit, row);
     });
     this.settleActive(id, status.signedIn);
@@ -832,22 +823,17 @@ export class AccountsService implements OnApplicationBootstrap, OnModuleDestroy 
   private async rejectTwin(account: AccountRow, email: string): Promise<never> {
     await this.claude.authLogout(this.configDir(account), await this.claudeRun(account));
     this.store.write((tx, emit) => {
-      const row = tx
-        .update(claudeAccounts)
-        .set({
-          signedIn: false,
-          email: null,
-          plan: null,
-          lastCheckedAt: nowIso,
-          fiveHourPct: null,
-          fiveHourResetsAt: null,
-          weeklyPct: null,
-          weeklyResetsAt: null,
-          usageSeenAt: null,
-        })
-        .where(eq(claudeAccounts.id, account.id))
-        .returning()
-        .get();
+      const row = updateAccount(tx, account.id, {
+        signedIn: false,
+        email: null,
+        plan: null,
+        lastCheckedAt: new Date().toISOString(),
+        fiveHourPct: null,
+        fiveHourResetsAt: null,
+        weeklyPct: null,
+        weeklyResetsAt: null,
+        usageSeenAt: null,
+      });
       if (row) this.emitUpdated(emit, row);
     });
     this.handOver(account.id);
@@ -880,18 +866,13 @@ export class AccountsService implements OnApplicationBootstrap, OnModuleDestroy 
       throw new ApiError(409, ErrorCode.InvalidState, `${tokens.email} is already added`);
     }
     this.store.write((tx, emit) => {
-      const row = tx
-        .update(claudeAccounts)
-        .set({
-          signedIn: tokens !== null,
-          email: tokens?.email ?? before.email,
-          plan: tokens?.plan ?? null,
-          lastCheckedAt: nowIso,
-          ...(tokens ? { label: tokens.email } : {}),
-        })
-        .where(eq(claudeAccounts.id, before.id))
-        .returning()
-        .get();
+      const row = updateAccount(tx, before.id, {
+        signedIn: tokens !== null,
+        email: tokens?.email ?? before.email,
+        plan: tokens?.plan ?? null,
+        lastCheckedAt: new Date().toISOString(),
+        ...(tokens ? { label: tokens.email } : {}),
+      });
       if (row) this.emitUpdated(emit, row);
     });
     this.settleActive(before.id, tokens !== null);
@@ -905,12 +886,11 @@ export class AccountsService implements OnApplicationBootstrap, OnModuleDestroy 
    */
   private checkEndpoint(before: AccountRow): ClaudeAccount {
     this.store.write((tx, emit) => {
-      const row = tx
-        .update(claudeAccounts)
-        .set({ signedIn: true, plan: 'Custom endpoint', lastCheckedAt: nowIso })
-        .where(eq(claudeAccounts.id, before.id))
-        .returning()
-        .get();
+      const row = updateAccount(tx, before.id, {
+        signedIn: true,
+        plan: 'Custom endpoint',
+        lastCheckedAt: new Date().toISOString(),
+      });
       if (row) this.emitUpdated(emit, row);
     });
     this.settleActive(before.id, true);
@@ -1002,7 +982,7 @@ export class AccountsService implements OnApplicationBootstrap, OnModuleDestroy 
   /** Turning reading off forgets the last read's failure, as none will follow; the last numbers stay until a run's. */
   private setReadUsage(account: AccountRow, on: boolean): void {
     this.store.write((tx) => {
-      tx.update(claudeAccounts).set({ readUsage: on }).where(eq(claudeAccounts.id, account.id)).run();
+      updateAccount(tx, account.id, { readUsage: on });
     });
     if (!on) {
       this.usageErrors.delete(account.id);
@@ -1021,7 +1001,7 @@ export class AccountsService implements OnApplicationBootstrap, OnModuleDestroy 
     const account = this.get(id);
     if (account.enabled === enabled) return this.one(id);
     this.store.write((tx, emit) => {
-      const row = tx.update(claudeAccounts).set({ enabled }).where(eq(claudeAccounts.id, id)).returning().get();
+      const row = updateAccount(tx, id, { enabled });
       if (row) this.emitUpdated(emit, row);
     });
     if (!RUNNABLE_AGENTS.includes(account.agent)) return this.one(id);
@@ -1039,7 +1019,7 @@ export class AccountsService implements OnApplicationBootstrap, OnModuleDestroy 
   /** The account a run's usage counts for: `cliproxy` for a Claude Code run through CLIProxy, which picks the account itself. */
   attributedTo(accountId: string): string {
     if (!this.cliProxy.enabled()) return accountId;
-    const row = this.store.db.select().from(claudeAccounts).where(eq(claudeAccounts.id, accountId)).get();
+    const row = accountRow(this.store.db, accountId);
     return row && row.agent !== Agent.Claude ? accountId : CLIPROXY_ACCOUNT_ID;
   }
 
@@ -1255,7 +1235,7 @@ export class AccountsService implements OnApplicationBootstrap, OnModuleDestroy 
    */
   private writeUsage(accountId: string, reading: UsageReading, skipSame = false): boolean {
     if (skipSame) {
-      const had = this.store.db.select().from(claudeAccounts).where(eq(claudeAccounts.id, accountId)).get();
+      const had = accountRow(this.store.db, accountId);
       const same = (window: UsageReading['fiveHour'], pct: number | null, resetsAt: string | null) =>
         window === null || (window.pct === pct && window.resetsAt === resetsAt);
       if (
@@ -1266,18 +1246,11 @@ export class AccountsService implements OnApplicationBootstrap, OnModuleDestroy 
         return false;
     }
     this.store.write((tx, emit) => {
-      const row = tx
-        .update(claudeAccounts)
-        .set({
-          ...(reading.fiveHour
-            ? { fiveHourPct: reading.fiveHour.pct, fiveHourResetsAt: reading.fiveHour.resetsAt }
-            : {}),
-          ...(reading.weekly ? { weeklyPct: reading.weekly.pct, weeklyResetsAt: reading.weekly.resetsAt } : {}),
-          usageSeenAt: nowIso,
-        })
-        .where(eq(claudeAccounts.id, accountId))
-        .returning()
-        .get();
+      const row = updateAccount(tx, accountId, {
+        ...(reading.fiveHour ? { fiveHourPct: reading.fiveHour.pct, fiveHourResetsAt: reading.fiveHour.resetsAt } : {}),
+        ...(reading.weekly ? { weeklyPct: reading.weekly.pct, weeklyResetsAt: reading.weekly.resetsAt } : {}),
+        usageSeenAt: new Date().toISOString(),
+      });
       if (row) this.emitUpdated(emit, row);
     });
     return true;
@@ -1395,12 +1368,7 @@ export class AccountsService implements OnApplicationBootstrap, OnModuleDestroy 
   signInFailed(accountId: string, model?: string): AccountRow | null {
     const { agent } = this.get(accountId);
     this.store.write((tx, emit) => {
-      const row = tx
-        .update(claudeAccounts)
-        .set({ signedIn: false, lastCheckedAt: nowIso })
-        .where(eq(claudeAccounts.id, accountId))
-        .returning()
-        .get();
+      const row = updateAccount(tx, accountId, { signedIn: false, lastCheckedAt: new Date().toISOString() });
       if (row) this.emitUpdated(emit, row);
     });
     if (accountId === this.activeRow()?.id) {
@@ -1441,9 +1409,9 @@ export class AccountsService implements OnApplicationBootstrap, OnModuleDestroy 
           .returning()
           .all();
         for (const session of updated) emitSessionUpdated(emit, session);
-        tx.delete(claudeAccounts).where(eq(claudeAccounts.id, id)).run();
+        tx.delete(providerAccounts).where(eq(providerAccounts.id, id)).run();
         if (account.email !== null || account.label !== NEW_ACCOUNT_LABEL) {
-          tx.insert(removedClaudeAccounts)
+          tx.insert(removedProviderAccounts)
             .values({ id, agent: account.agent, email: account.email, label: account.label, removedAt: nowIso })
             .run();
         }
@@ -1473,10 +1441,10 @@ export class AccountsService implements OnApplicationBootstrap, OnModuleDestroy 
         .returning()
         .all();
       for (const session of updated) emitSessionUpdated(emit, session);
-      tx.delete(claudeAccounts).where(eq(claudeAccounts.id, id)).run();
+      tx.delete(providerAccounts).where(eq(providerAccounts.id, id)).run();
       // One that never signed in spent nothing, so there is no history to name.
       if (account.email !== null || account.label !== NEW_ACCOUNT_LABEL) {
-        tx.insert(removedClaudeAccounts)
+        tx.insert(removedProviderAccounts)
           .values({ id, email: account.email, label: account.label, removedAt: nowIso })
           .run();
       }
@@ -1660,12 +1628,7 @@ export class AccountsService implements OnApplicationBootstrap, OnModuleDestroy 
 
   /** Every account, of every agent, in list order. */
   private allRows(): AccountRow[] {
-    return this.store.db
-      .select()
-      .from(claudeAccounts)
-      .orderBy(asc(claudeAccounts.position))
-      .all()
-      .map((row) => this.accountSettings.pinned(row));
+    return accountRows(this.store.db).map((row) => this.accountSettings.pinned(row));
   }
 
   /** The accounts of `agent`, else of every agent with a driver, in list order: the ones runs and switching work on. */
@@ -1759,7 +1722,7 @@ export class AccountsService implements OnApplicationBootstrap, OnModuleDestroy 
 
   private emitCurrent(id: string): void {
     this.store.write((_tx, emit) => {
-      const row = this.store.db.select().from(claudeAccounts).where(eq(claudeAccounts.id, id)).get();
+      const row = accountRow(this.store.db, id);
       if (row) this.emitUpdated(emit, row);
     });
   }

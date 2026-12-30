@@ -102,6 +102,8 @@ export async function startAgentDaemon(
     consoleToolsBridge?: CodexCommand;
     /** A Managed policy document; none by default. */
     policy?: object;
+    /** Runs the heavy reads on the read thread. */
+    readThread?: boolean;
     /** Cursor's API, for a Cursor account's usage read: a stand-in. */
     cursorApi?: string;
   } = {},
@@ -118,6 +120,7 @@ export async function startAgentDaemon(
     ...(options.keychainWait ? { keychainWait: options.keychainWait } : {}),
     ...(options.keychainHandover ? { keychainHandover: options.keychainHandover } : {}),
     ...(options.op ? { op: options.op } : {}),
+    ...(options.readThread ? { readThread: true } : {}),
     modules: [
       AgentModule.forRoot({
         sdk,

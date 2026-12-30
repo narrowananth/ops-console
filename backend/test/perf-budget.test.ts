@@ -6,7 +6,7 @@ import { eq } from 'drizzle-orm';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { ConnectionsModule } from '../src/connections/connections.module';
 import { ConnectorsModule } from '../src/connectors/connectors.module';
-import { alerts, connectors, routes, services, sessions } from '../src/db/schema';
+import { alertSamples, alerts, connectors, routes, services, sessions } from '../src/db/schema';
 import { STORE, type Store } from '../src/db/store';
 import { McpServersModule } from '../src/mcp/mcp-servers.module';
 import { MonitorModule } from '../src/monitor/monitor.module';
@@ -29,12 +29,6 @@ import { tempDir } from './helpers';
  */
 const MAX_MS = 300;
 const MAX_BYTES = 1_500_000;
-/**
- * Lists that still send more. `/alerts` sends every Alert, about 860 bytes each, so 2000 of them are 1.7 MB: the
- * Monitor page's list is next to be paged and slimmed, and this entry goes then.
- */
-const MAX_BYTES_FOR: Record<string, number> = { '/alerts': 2_500_000 };
-
 const ALERTS = 2000;
 const SERVICES = 40;
 const ROUTES_PER_SERVICE = 10;
@@ -43,7 +37,9 @@ const PULL_REQUESTS = 100;
 
 /** Plain reads: each takes no id and answers with `{ data }`, a list for most. */
 const LISTS = [
-  '/alerts',
+  '/alerts?limit=100',
+  '/alerts?scope=all&suspicious=true&q=orders',
+  '/alerts/overview',
   '/services',
   '/scans',
   '/repos',
@@ -133,9 +129,10 @@ beforeAll(async () => {
       }
     }
     for (let a = 0; a < ALERTS; a++) {
+      const alertId = crypto.randomUUID();
       tx.insert(alerts)
         .values({
-          id: crypto.randomUUID(),
+          id: alertId,
           routeId: routeIds[a % routeIds.length] as string,
           fingerprint: `fingerprint-${a}`,
           httpStatus: 500,
@@ -145,6 +142,11 @@ beforeAll(async () => {
           eventCount: 12,
           firstSeenAt: '2026-10-01T10:00:00.000Z',
           lastSeenAt: '2026-10-02T10:00:00.000Z',
+        })
+        .run();
+      tx.insert(alertSamples)
+        .values({
+          alertId,
           samples: SAMPLES,
           sourceQuery: 'env:prod service:orders-api @http.method:GET @http.url_details.path:/v1/items/:id status:error',
         })
@@ -189,14 +191,14 @@ describe('plain list budgets', () => {
     expect(res.status, `${path} answered ${res.status}`).toBe(200);
     expect(res.body.data, `${path} answers data`).toBeTruthy();
     const bytes = Buffer.byteLength(res.text);
-    expect(bytes, `${path} sent ${bytes} bytes`).toBeLessThan(MAX_BYTES_FOR[path] ?? MAX_BYTES);
+    expect(bytes, `${path} sent ${bytes} bytes`).toBeLessThan(MAX_BYTES);
     expect(fastest, `${path} took ${Math.round(fastest)} ms`).toBeLessThan(MAX_MS);
   });
 
   it('holds the seeded rows, so the budgets mean something', async () => {
     expect(ALERTS).toBeGreaterThan(1000);
-    const alertList = await http.get('/alerts');
-    expect(alertList.body.data.length).toBeGreaterThanOrEqual(1000);
+    const { counts } = (await http.get('/alerts')).body.meta;
+    expect(counts.high + counts.medium + counts.low).toBeGreaterThanOrEqual(1000);
     const pulls = await http.get('/pull-requests');
     expect(pulls.body.data.length).toBe(PULL_REQUESTS);
   });

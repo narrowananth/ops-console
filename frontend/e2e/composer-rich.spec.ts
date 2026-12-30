@@ -304,7 +304,6 @@ const APPROVAL = {
   target: null,
   command: 'pnpm test',
   subagent_id: null,
-  trust_cli: null,
 };
 
 test('an Approval that comes in while the operator types is held until a pause', async ({ page }) => {

@@ -8,7 +8,7 @@ import {
   sessionMessageText,
   type WsEvent,
 } from '@ops-console/shared';
-import { and, eq, inArray } from 'drizzle-orm';
+import { and, eq, inArray, sql } from 'drizzle-orm';
 import {
   DelegatedState,
   type DelegatedStatus,
@@ -21,7 +21,7 @@ import { AgentRuntime } from '../agent/runtime';
 import { type SessionRow, SessionsService } from '../agent/sessions.service';
 import { ApiError } from '../common/errors';
 import { WsHub } from '../common/ws-hub';
-import { sessions } from '../db/schema';
+import { type SpawnRecord, sessions } from '../db/schema';
 import { STORE, type Store } from '../db/store';
 
 /** How much of a Spawned Session's reply is kept as its result. */
@@ -191,7 +191,7 @@ export class SessionDelegationService implements SessionDelegation, OnModuleDest
     if (child.spawnedBySessionId === null) return;
     const result = resultOf(run.parts) ?? (run.failure ? `The run failed: ${run.failure}` : 'It ended with no reply.');
     const at = new Date().toISOString();
-    this.sessions.write(child.id, { spawnResult: result, spawnResultAt: at, spawnDeliveredAt: null });
+    this.record(child.id, { result, resultAt: at, deliveredAt: undefined });
     const parentId = child.spawnedBySessionId;
     const waited = [...this.waiters].some(
       (waiter) => waiter.parentId === parentId && (waiter.ids === undefined || waiter.ids.includes(child.id)),
@@ -203,8 +203,14 @@ export class SessionDelegationService implements SessionDelegation, OnModuleDest
       parentId,
       { id: child.id, title: this.found(child.id).title },
       `The Session you started ${outcome}. Its result:\n\n${result}`,
-      () => this.sessions.write(child.id, { spawnDeliveredAt: new Date().toISOString() }),
+      () => this.record(child.id, { deliveredAt: new Date().toISOString() }),
     );
+  }
+
+  /** Adds to what the console keeps of a Spawned Session's task. */
+  private record(id: string, change: Partial<SpawnRecord>): void {
+    const spawn = this.sessions.get(id).spawn ?? { callId: null, role: null };
+    this.sessions.write(id, { spawn: { ...spawn, ...change } });
   }
 
   /** A change to a Spawned Session ends a wait on it; a question it asks reaches the starting Session. */
@@ -265,8 +271,8 @@ export class SessionDelegationService implements SessionDelegation, OnModuleDest
       if (child.state === SessionState.WaitingApproval) return DelegatedState.NeedsOperator;
       return DelegatedState.Working;
     }
-    const fresh =
-      child.spawnResultAt !== null && (child.runFinishedAt === null || child.spawnResultAt >= child.runFinishedAt);
+    const resultAt = child.spawn?.resultAt;
+    const fresh = resultAt !== undefined && (child.runFinishedAt === null || resultAt >= child.runFinishedAt);
     if (fresh) return DelegatedState.Finished;
     // A run that just ended has its result written a moment after its state: it works until then.
     return child.runFinishedAt !== null && child.runStartedAt !== null ? DelegatedState.Working : DelegatedState.Idle;
@@ -280,13 +286,13 @@ export class SessionDelegationService implements SessionDelegation, OnModuleDest
       session_id: child.id,
       title: child.title,
       repo: child.repoId,
-      role: child.spawnRole,
+      role: child.spawn?.role ?? null,
       state,
       run_outcome: child.runOutcome,
       branch: child.branch,
       pull_request: pull?.url ?? null,
       question: question === null ? null : { request_id: question.request_id, questions: question.questions },
-      result: state === DelegatedState.Finished ? child.spawnResult : null,
+      result: state === DelegatedState.Finished ? (child.spawn?.result ?? null) : null,
     };
   }
 
@@ -295,7 +301,10 @@ export class SessionDelegationService implements SessionDelegation, OnModuleDest
     const ids = read.filter((one) => one.result !== null).map((one) => one.session_id);
     if (ids.length === 0) return;
     this.store.write((tx) => {
-      tx.update(sessions).set({ spawnDeliveredAt: new Date().toISOString() }).where(inArray(sessions.id, ids)).run();
+      tx.update(sessions)
+        .set({ spawn: sql`json_set(${sessions.spawn}, '$.deliveredAt', ${new Date().toISOString()})` })
+        .where(inArray(sessions.id, ids))
+        .run();
     });
   }
 

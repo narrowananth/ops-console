@@ -2126,7 +2126,7 @@ describe('Render Connector', () => {
         ['connector', 'terraform'],
       ] as const) {
         tx.insert(healthChecks)
-          .values({ id: `${target}-${id}`, target, targetId: id, status: 'ok', checkedAt: new Date().toISOString() })
+          .values({ target, targetId: id, status: 'ok', checkedAt: new Date().toISOString() })
           .run();
       }
     });

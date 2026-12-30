@@ -1,8 +1,7 @@
 import { AccessMode, PrAction, RunPurpose, type SkillCopy, SkillKind } from '@ops-console/shared';
-import { eq } from 'drizzle-orm';
 import { afterEach, describe, expect, it } from 'vitest';
 import { AgentRuntime } from '../src/agent/runtime';
-import { sessions } from '../src/db/schema';
+import { sessionRounds } from '../src/db/schema';
 import { STORE, type Store } from '../src/db/store';
 import { type AgentDaemon, api, converse, startAgentDaemon } from './agent-fixtures';
 
@@ -95,7 +94,7 @@ describe('Skills a Trigger run sees', () => {
     await http.post('/skills', { name: 'house-style', description: 'Use it.', instructions: 'Do it.' });
     const session = daemon.createSession();
     daemon.app.get<Store>(STORE).write((tx) => {
-      tx.update(sessions).set({ prAction: PrAction.AddressComments }).where(eq(sessions.id, session)).run();
+      tx.insert(sessionRounds).values({ sessionId: session, action: PrAction.AddressComments, headSha: 'HEAD' }).run();
     });
     await converse(daemon, session, '$house-style the naming threads');
     expect(lastOptions(daemon)?.plugins).toHaveLength(1);

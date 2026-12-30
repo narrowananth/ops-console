@@ -2,11 +2,10 @@ import { existsSync } from 'node:fs';
 import { mkdir, readdir, readFile, stat, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { PrAction, RunPurpose, SessionKind } from '@ops-console/shared';
-import { eq } from 'drizzle-orm';
 import { afterEach, describe, expect, it } from 'vitest';
 import { AgentRuntime } from '../src/agent/runtime';
 import { SessionKinds } from '../src/agent/session-kinds';
-import { sessions } from '../src/db/schema';
+import { sessionRounds } from '../src/db/schema';
 import { STORE, type Store } from '../src/db/store';
 import { type AgentDaemon, api, converse, gate, startAgentDaemon, until, WORKING_DIR } from './agent-fixtures';
 
@@ -137,7 +136,7 @@ describe('Default skills for documents and diagrams', () => {
     await http.post('/skills', { name: 'mine', description: 'Use it.', instructions: 'Do it.' });
     const id = daemon.createSession();
     daemon.app.get<Store>(STORE).write((tx) => {
-      tx.update(sessions).set({ prAction: PrAction.Review }).where(eq(sessions.id, id)).run();
+      tx.insert(sessionRounds).values({ sessionId: id, action: PrAction.Review, headSha: 'HEAD' }).run();
     });
     await converse(daemon, id, 'review it');
     expect(pluginPaths(daemon)).toHaveLength(1);

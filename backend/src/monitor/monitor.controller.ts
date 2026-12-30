@@ -1,9 +1,9 @@
-import { Body, Controller, Delete, Get, HttpCode, Inject, Param, Patch, Post, Query } from '@nestjs/common';
+import { Body, Controller, Delete, Get, Header, HttpCode, Inject, Param, Patch, Post, Query } from '@nestjs/common';
 import {
   type AlertDetail,
   type AlertEvent,
-  type AlertListItem,
   type AlertSummary,
+  alertOverviewQuerySchema,
   alertsQuerySchema,
   createScanSchema,
   type FindCodeResult,
@@ -12,7 +12,6 @@ import {
   logServicesQuerySchema,
   type MonitorEnv,
   monitorEnvsQuerySchema,
-  type Page,
   patchRouteSchema,
   patchServiceSchema,
   type Report,
@@ -27,6 +26,7 @@ import {
 } from '@ops-console/shared';
 import { z } from 'zod';
 import { parseInput } from '../common/errors';
+import { Reader } from '../reads/reader';
 import { AlertsService } from './alerts.service';
 import { CodeFinder } from './code-finder';
 import { FixesService } from './fixes.service';
@@ -48,11 +48,13 @@ export class MonitorController {
     @Inject(VerificationsService) private readonly verifications: VerificationsService,
     @Inject(ReviewsService) private readonly reviews: ReviewsService,
     @Inject(FixesService) private readonly fixes: FixesService,
+    @Inject(Reader) private readonly reader: Reader,
   ) {}
 
   @Get('services')
-  listServices(@Query() query: unknown): { data: Service[]; meta: { next_cursor: null } } {
-    return list(this.services.list(parseInput(servicesQuerySchema, query, 'query').env));
+  @Header('content-type', 'application/json')
+  listServices(@Query() query: unknown): Promise<string> {
+    return this.reader.read('services', parseInput(servicesQuerySchema, query, 'query'));
   }
 
   @Patch('services/:id')
@@ -120,13 +122,20 @@ export class MonitorController {
   }
 
   @Get('alerts')
-  listAlerts(@Query() query: unknown): Page<AlertListItem> {
-    return this.alerts.list(parseInput(alertsQuerySchema, query, 'query'));
+  @Header('content-type', 'application/json')
+  listAlerts(@Query() query: unknown): Promise<string> {
+    return this.reader.read('alerts', parseInput(alertsQuerySchema, query, 'query'));
   }
 
   @Get('alerts/summary')
   alertSummary(): { data: AlertSummary } {
     return { data: this.alerts.summary() };
+  }
+
+  @Get('alerts/overview')
+  @Header('content-type', 'application/json')
+  alertOverview(@Query() query: unknown): Promise<string> {
+    return this.reader.read('alertOverview', parseInput(alertOverviewQuerySchema, query, 'query'));
   }
 
   @Get('alerts/:id')

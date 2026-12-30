@@ -295,11 +295,13 @@ optional window onto that daemon.
     again is.
 64. An install may name another track or an exact version. An older version needs `allow_downgrade` and is refused when
     the database holds a migration that version does not know (`current` goes back).
-65. Before the restart the daemon copies `state.db` with SQLite's online backup to `db-backup/<id>` (one copy kept),
+65. Before the restart the daemon copies `state.db` with SQLite's online backup to `db-backup/<id>`,
     installs, and restarts through the Service manager. A watcher waits up to 10 minutes for the new version to answer;
     if it does not, the daemon stops, the copy replaces the database, `current` points back, the old version starts,
     and `update-rollback.json` makes its next start show the update as failed with the reason. A new version that
-    answers removes the copy.
+    answers removes the copy. When its start changed the tables, the copy stays as `db-backup/before-<version>` until
+    the daily clean-up finds it 3 days old or the next update starts. A copy that cannot be kept is a warning in the
+    log. A start that changes no table keeps none, and neither does a first install.
 66. The first start on a new version shows an Updated to vX notice with whether auto-update did it and a link to the
     notes; closed, it stays closed.
 67. `ops-console update [<version>] [--channel stable|nightly] [--allow-downgrade] [--yes]` follows the same rules from
@@ -470,12 +472,16 @@ optional window onto that daemon.
   (ADR 0015).
 - **Desktop app holds no daemon**: it starts and restarts the installed one through `ops-console start` and loads the UI
   the daemon serves (ADR 0016).
-- **Update guard**: one database copy at a time, a 10-minute window to answer, and rollback by the old version's files.
+- **Update guard**: one update's database copy at a time, a 10-minute window to answer, and rollback by the old
+  version's files.
+- **Kept copy is a hard link**: the watcher that deletes the update's copy runs from the old version, so the new one
+  gives the file a second name before it answers. It takes no more disk until the first name goes.
 
 ## Not required
 
 - **Signed or notarized builds**: releases are ad hoc until the signing secrets exist; files fetched with `curl` carry no quarantine flag.
 - **Backups beyond the update copy**: the operator copies `state.db` while the daemon is stopped.
+- **A command that goes back to a kept copy**: the operator stops the console and puts the file in place of `state.db`.
 - **Two first runs of an entry command at once**: the second may fail; the operator runs it again.
 - **Removing the app on `brew uninstall`**: Homebrew has no uninstall hook.
 - **Start at login with no systemd**: the detached daemon runs until logout.
@@ -574,6 +580,7 @@ never holds a secret.
   `admin.test.ts`: 57-60. `update-channels.test.ts`: 20, 64, 67-68. `paths.test.ts`, `powershell.test.ts`: 50, 52.
 - `backend/test/daemon.test.ts`, `api.test.ts`, `ws.test.ts`, `startup-queue.test.ts`, `scheduler.test.ts`,
   `defects.test.ts`: 31-41. `daemon-stop.test.ts`: 18. `http-transport.test.ts`: 32. `crashed-daemon.test.ts`: 34.
+  `kept-copy.test.ts`: the kept copy in 65.
 - `backend/test/keychain-timeouts.test.ts`, `keychain-wait.test.ts`, `keychain-platforms.test.ts`,
   `secret-references.test.ts`: 42-46. `keychain-handover.test.ts`, `keychain-handover-state.test.ts`: 47-49.
 - `backend/test/platform.test.ts`, `listeners.test.ts`, `os-keychains.test.ts`, `install-routes.test.ts`,
