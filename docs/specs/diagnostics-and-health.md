@@ -2,14 +2,15 @@
 
 **Status:** current
 **Screens:** Settings › Diagnostics; Settings › General › Background work; Settings › Storage & privacy › Database; the
-sidebar's Resource notice and Integrations badge; Integrations' check strip; Settings › Notifications; Monitor's Alert
-row, header and Report panel; `ops-console doctor`, `trace summary`, `feedback` and `triage`
+sidebar's Resource notice, Integrations badge and Servers badge; the check strip on Integrations and Servers; Settings ›
+Notifications; Monitor's Alert row, header and Report panel; `ops-console doctor`, `trace summary`, `feedback` and
+`triage`
 
 How the operator sees that the console, the machine under it and the things it reaches are healthy. The daemon shows its
 own log, Trace spans, resources and Child processes, and can export them over OTLP. `ops-console doctor` checks an
 install from outside and repairs it. The daemon warns when the machine runs short, keeps it awake while agents work and
-rebuilds its database. Health checks watch Connections, Connectors and MCP servers on a schedule, and Monitor says how
-fresh an Alert is and how close a Verification came to prod.
+rebuilds its database. Health checks watch Connections, Connectors, MCP servers and Servers on a schedule, and Monitor
+says how fresh an Alert is and how close a Verification came to prod.
 
 ## Behavior
 
@@ -205,13 +206,14 @@ fresh an Alert is and how close a Verification came to prod.
 
 ### Health checks
 
-44. Connections and Integrations are each checked on a schedule: 30 minutes, 1, 2, 6, 12 or 24 hours, or off (setting
-    `health_checks`; Connections 2 h, Integrations 1 h by default; a stored `5m` or `15m` reads as `30m`). The daemon
-    runs them with no browser open. Integrations sets its interval on its page; Connections only through the API.
+44. Connections, Integrations and Servers are each checked on a schedule: 30 minutes, 1, 2, 6, 12 or 24 hours, or off
+    (setting `health_checks`; Connections 2 h, Integrations 1 h, Servers 30 m by default; a stored `5m` or `15m` reads
+    as `30m`). The daemon runs them with no browser open. Integrations and Servers set their interval on their page;
+    Connections only through the API.
 45. A Connections run checks every Connection whose Access Level is not `none`, through its kept server when one runs.
-    An Integrations run checks every Connector not `off` and every enabled MCP server no Connector stands for, each in the
-    active account. Checks are the reads the console already makes, never a write, and wait while the operator's own
-    check runs.
+    An Integrations run checks every Connector not `off` and every enabled MCP server no Connector stands for, each in
+    the active account. A Servers run checks every Server ([servers](servers.md) 12). Checks are the reads the console
+    already makes, never a write, and wait while the operator's own check runs.
 46. The first run starts about 20 seconds after start; then each area runs when its interval has passed. One run per area
     at a time, and never more than two checks at once across areas and retries. Check now, or `POST
     /health-watch/:area/checks`, starts a run at once; the page shows "Checking… N of M done".
@@ -220,22 +222,22 @@ fresh an Alert is and how close a Verification came to prod.
 48. Failing is `fail` or `auth`. A failing item shows how long since its current run of failures began, with its detail;
     one that answers again reads Recovered for an hour.
 49. `health.changed` goes out once when a check turns a working item failing, and once when it recovers. A Connection
-    failing its first check counts as a break; a Connector or MCP server that never answered reads as off and counts
-    nowhere. An MCP server a Connection registers counts under the Connection; one a Connector stands for fails that
-    Connector's item with "MCP Server <name>: <reason>".
+    failing its first check counts as a break; a Connector, MCP server or Server that never answered reads as off and
+    counts nowhere. An MCP server a Connection registers counts under the Connection; one a Connector stands for fails
+    that Connector's item with "MCP Server <name>: <reason>".
 50. A `fail` is retried 1 minute after, then 5, then 15; a third failed retry leaves it to the next run. `auth` is not
     retried. Turning an area off ends its retries.
 51. A clock jump of more than 10 seconds reads as a sleep. Until the machine has stayed awake 60 seconds, no scheduled run
     or retry starts; then every area not off runs once.
-52. Integrations' top row holds the check strip ("Auto-check every" the interval, last and next check, Check now) and the
-    problem chip ("<name> needs attention" or "N integrations need attention", opening each failing item with its
-    detail, since when and its action), or "Everything answers." with the count checked.
+52. The top row of Integrations, and of Servers, holds the check strip ("Auto-check every" the interval, last and next
+    check, Check now) and the problem chip ("<name> needs attention" or "N integrations need attention", opening each
+    failing item with its detail, since when and its action), or "Everything answers." with the count checked.
 53. The sidebar's Integrations badge counts Integrations failing their automatic check; with none failing it counts
-    Connectors and MCP servers that need a sign-in or reconnect.
-54. With Alert when a connection or integration breaks on (Settings › Notifications, per browser), each `health.changed`
-    shows a desktop alert while the console is open in a tab not in front and the browser allows it: "Connection failing:
-    <name>" or "Integration failing: <name>" with the detail and since when, or "Recovered: <name>". Clicking opens the
-    integration, or Sessions for a Connection.
+    Connectors and MCP servers that need a sign-in or reconnect. The Servers badge counts Servers failing theirs.
+54. With Alert when a connection, integration or server breaks on (Settings › Notifications, per browser), each
+    `health.changed` shows a desktop alert while the console is open in a tab not in front and the browser allows it:
+    "Connection failing: <name>", "Integration failing: <name>" or "Server failing: <name>" with the detail and since
+    when, or "Recovered: <name>". Clicking opens the integration or the Server, or Sessions for a Connection.
 
 ### Freshness and prod parity
 
@@ -341,8 +343,8 @@ See `backend/src/db/schema.ts`.
 - `GET /background-activity` → `{ setting, knobs, custom, power, detects, paused, fetching_repo_ids }`.
   `POST /background-activity/power-readings` reads now. `PUT /background-activity/leases/:client_id` `{ repo_ids,
   foreground, low_power?, ttl_ms? }` → 204; empty `repo_ids` releases.
-- `GET /health-watch` → `areas.connections|integrations { interval, last_checked_at, next_check_at, checking }` and
-  `items[] { area, target, id, name, kind, status, detail, latency_ms, last_checked_at, failing_since, recovered_at,
+- `GET /health-watch` → `areas.connections|integrations|servers { interval, last_checked_at, next_check_at, checking }`
+  and `items[] { area, target, id, name, kind, status, detail, latency_ms, last_checked_at, failing_since, recovered_at,
   history }`. `POST /health-watch/:area/checks` → 202.
 - `Alert` gains computed `last_scanned_at`, `scan_overdue` and `awaiting_prod_check`.
 - WebSocket: `maintenance.changed` (Maintenance), `background_activity.changed` (BackgroundActivity), `health.changed`
@@ -356,7 +358,8 @@ See `backend/src/db/schema.ts`.
   none.
 - **Settings › General › Background work** and **Settings › Storage & privacy › Database** (35-43); loading shows
   dashes, an error its line.
-- **Integrations** check strip, problem chip, history stripe, Failing and Recovered pills (52); sidebar badge (53).
+- **Integrations** and **Servers** check strip, problem chip, history stripe, Failing and Recovered pills (52); sidebar
+  badge (53).
 - **Monitor** Freshness badge with its tip, the merge label, and the Recheck and version steps first in the Report panel
   with a warning pill where 58 warns.
 

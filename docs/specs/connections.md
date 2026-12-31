@@ -1,9 +1,9 @@
 # Connections
 
 **Status:** current
-**Screens:** none of its own. The Session (Masked field, the failing Connection notice), Integrations' On this machine (the Docker count). `/connections` opens Sessions.
+**Screens:** none of its own. A Server's Databases tab ([servers](servers.md)). The Session (Masked field, the failing Connection notice), Integrations' On this machine (the Docker count). `/connections` opens Sessions.
 
-A Connection is a database or stream the agent may use, at an Access Level. The operator never fills a form: they give the agent a URL, credentials or a file in a Session, or the agent finds a database itself, and the agent saves it once one real read shows it answers. Every Session and every run then reaches every Connection whose Access Level is not none. The Connection type catalog says which engines the console knows, how each one's MCP Server starts and which Access Levels its server can enforce.
+A Connection is a database or stream the agent may use, at an Access Level. The operator gives the agent a URL, credentials or a file in a Session, or the agent finds a database itself, and the agent saves it once one real read shows it answers. A database on a Server can also be connected from that Server's Databases tab. Every Session and every run then reaches every Connection whose Access Level is not none. The Connection type catalog says which engines the console knows, how each one's MCP Server starts and which Access Levels its server can enforce.
 
 ## Behavior
 
@@ -67,7 +67,7 @@ How a Connection is saved and checked, how Results and Comparisons show in a Ses
 10. TLS: network engines take an optional `tls` of `disable`, `require` or `verify-full`, passed as `sslmode`. With no `tls` set, Postgres, CockroachDB, PGlite, KingbaseES, Databend, Redis, ClickHouse and Trino connect without encryption, also to a host on another network. MySQL alone connects with `require` (MySQL 8's `caching_sha2_password` fails over plain TCP with dbhub), and MariaDB, SQL Server, TiDB, OceanBase, Oracle and HANA take their driver's default. Redis gets `REDIS_SSL` and `REDIS_SSL_CERT_REQS` when `tls` is `require` or `verify-full`, ClickHouse `CLICKHOUSE_SECURE` and `CLICKHOUSE_VERIFY`; only `verify-full` checks the server's certificate.
 11. A server that reads its key or config from a file (Firebase's key and `.firebaserc`, the Toolbox allowlist, Snowflake's service config, Kafka's config) gets it written into the launcher's private folder for that server from env entries the launcher holds. A secret saved as a Secret reference stays one in `connection:<id>` and `mcp:<name>` through every rename, edit and restart; where a server reads its secret inside an address or a config file, the launcher fills it in at start ([mcp-servers](mcp-servers.md)). A check reads the secret behind a reference as a run does, also for one typed and not saved yet, and no store gets it.
 12. StarRocks starts with `fastmcp~=2.14`, since `mcp-server-starrocks` imports a module fastmcp 3 removed.
-13. A Connection with no host (a URL, endpoint, account or region) keeps that in its config, and `list_connections` gives it to the agent there.
+13. A Connection may go through a Server: `server_id` names it, and `container` the database's container there, whose address is looked up at each connect. Its host and port are then the ones the Server reaches, and its MCP Server gets a Server door's address in their place. Which types can, and what is refused, is in [servers](servers.md) 29 to 32. A Connection with no host (a URL, endpoint, account or region) keeps that in its config, and `list_connections` gives it to the agent there.
 
 ### Install on demand
 
@@ -89,13 +89,13 @@ How a Connection is saved and checked, how Results and Comparisons show in a Ses
 23. The operator's chat in any Session gets the Setup tools: a run with no `onFinish`, purpose Chat, not read-only and no PR action (`isOperatorChat`). Jobs (Verification, Fix), PR Session Rounds and Reply in thread do not. Claude, Codex and Cursor runs get the same instructions (`setupInstructions`), written for the daemon's OS.
 24. Each Setup tool runs at once in every Access mode with no Approval (`agent-runs.md` 22 says which ones ask in plan mode), and writes an Action Log row before it runs. The row holds no secret: a save logs `save_connection <name> <type> <host:port/db>`.
 25. `save_connection` with `check` on, the default, runs one real read with the settings and stores them only when it reads ok: the secret in the Keychain under `connection:<id>`, the rest in `state.db`, and the MCP Server registered at its Access Level. A failed check stores nothing and returns the check with `Nothing was stored.` With `check: false` it stores at once. A type with no server stores unchecked.
-26. A save of a database that is a Connection already changes that Connection and adds none. The same database is the same type and the same place: every one of `host`, `port`, `http_port`, `database`, `db_index`, `path`, `url`, `database_url`, `database_id`, `project_id`, `account_id`, `account`, `instance`, `cluster`, `catalog`, `bucket`, `endpoint` and `bootstrap_servers` equal. At least one key other than port, database and index must be given, so a MongoDB Connection, whose host is in its secret, never matches. The existing Connection keeps its name, takes the new config, and changes Access Level and secret only when given; the answer names it in `updated`. A failed check keeps its old settings.
+26. A save of a database that is a Connection already changes that Connection and adds none. The same database is the same type and the same place: every one of `host`, `port`, `http_port`, `database`, `db_index`, `path`, `url`, `database_url`, `database_id`, `project_id`, `account_id`, `account`, `instance`, `cluster`, `catalog`, `bucket`, `endpoint` and `bootstrap_servers` equal. The Server and container must be equal too, and with a container the type alone decides the rest. At least one key other than port, database and index must be given, so a MongoDB Connection, whose host is in its secret, never matches. The existing Connection keeps its name, takes the new config, and changes Access Level and secret only when given; the answer names it in `updated`. A failed check keeps its old settings.
 27. Otherwise a save under a name another Connection has is refused with 409 `duplicate`, saying it is a Connection to another database. A name an MCP Server already uses is refused with 409 too. Names are letters, digits, dot, dash and underscore. A new name or a rename has no two underscores in a row, which is what parts a server from its tool in a tool's name.
 28. `update_connection` names a Connection and changes any of its name (`rename`), config fields (merged into the stored ones), Access Level and secret; the stored secret stays when no new one is given. With `check` on, a new config or secret is tested first against the merged settings, and a failed test keeps the old ones. A rename or an Access Level change alone stores at once.
 29. `delete_connection` removes the MCP Server and its env vars from every account, then the Keychain item and the row, and `connection.removed` goes out. It answers once that is done. When an account cannot remove the server it answers why and the Connection stays, without the env vars its server needs; a second delete finishes it. An edit still waiting registers nothing for a deleted Connection. A wrong name answers 404 with the names there are.
 30. `check_connection` checks a saved Connection again and records it as any check does: the row's status, detail, latency and time, and `connection.checked`.
-31. `list_connections` returns each Connection's name, type, Access Level, non-secret config, status, status detail and last check time, never the stored secret field.
-32. `test_connection` starts the server with the given settings at read and runs the check read. It stores nothing.
+31. `list_connections` returns each Connection's name, type, Access Level, non-secret config, Server and container, status, status detail and last check time, never the stored secret field.
+32. `test_connection` starts the server with the given settings at read and runs the check read. It stores nothing. It, `save_connection` and `update_connection` take `server` (a Server's name) and `container`.
 33. A Connection saved or changed during a run reaches the Session's next message, not the current one.
 
 ### The agent saves without asking
@@ -134,13 +134,13 @@ How a Connection is saved and checked, how Results and Comparisons show in a Ses
 53. Docker: `docker ps` gives each running container's name, image and published TCP ports. A container whose image matches a type's `local.image` and publishes one of its usual container ports is found at `localhost:<host port>`, named after the container. The runtime comes from `docker context show`, with `desktop-linux` read as `docker-desktop`.
 54. Installed: listeners on a loopback or any address (`lsof` on macOS; `ss` or `lsof` on Linux; `Get-NetTCPConnection` on Windows) on a type's usual port whose program matches `local.program` are found, named `<type>-<port>`. A listener of Docker, OrbStack, Colima, Lima or vpnkit is skipped. A listener with no program name, such as another user's socket on Linux, matches by port alone.
 55. The types with local signs are those in the catalog with a `local` entry: Postgres, MongoDB, Redis, ClickHouse, Kafka, MySQL, MariaDB, SQL Server, CockroachDB, TiDB, OceanBase, StarRocks, PGlite, Databend, InfluxDB, libSQL, DynamoDB Local, Trino, Presto, Oracle, SAP HANA, DM8 and KingbaseES.
-56. A found database is left out when a Connection on `localhost`, `127.0.0.1`, `::1` or `0.0.0.0` already uses its port, by host and port, by its URL or endpoint, or by its bootstrap servers. Its key is `<source>:<type>:<port>:<container or program>`.
+56. A found database is left out when a Connection on `localhost`, `127.0.0.1`, `::1` or `0.0.0.0` already uses its port, by host and port, by its URL or endpoint, or by its bootstrap servers. A Connection through a Server does not count: its address is the Server's. Its key is `<source>:<type>:<port>:<container or program>`.
 57. The scan reads no database, no database file, no login and no Keychain item. A command that is missing, stopped or slower than 8 seconds ends its part quietly.
 58. `POST /machine/local-databases/ignore` with `{ key }` hides one, and `DELETE /machine/local-databases/ignore/:key` shows it again. The keys live in the `local_databases_ignored` setting and survive a restart. No screen ignores one.
 
 ## Settled
 
-- **No Connections page**: the agent saves, edits and deletes Connections in a Session; the REST routes stay for tests, fixtures and the health counts.
+- **No Connections page**: the agent saves, edits and deletes Connections in a Session, and a Server's Databases tab saves the ones on that Server; the REST routes stay for tests, fixtures and the health counts.
 - **Save without asking**: a database that passes its check is saved; a question per database would always be answered yes.
 - **Check before save**: on by default for a save and for a config or secret edit, and a failed check changes nothing.
 - **Same database in the daemon**: `save_connection` matches by type and place, so a missed `list_connections` cannot add a duplicate.
@@ -153,7 +153,7 @@ How a Connection is saved and checked, how Results and Comparisons show in a Ses
 ## Not required
 
 - Uninstalling a server package from the console.
-- SSH tunnels, client certificates, Oracle wallets and SIDs, SQL Server instance names and Entra sign-in, Snowflake key pairs, Teradata LDAP, MySQL over a socket: each type takes only the fields in its entry.
+- Client certificates, Oracle wallets and SIDs, SQL Server instance names and Entra sign-in, Snowflake key pairs, Teradata LDAP, MySQL over a socket: each type takes only the fields in its entry.
 - Finding a database on a port other than its usual one, a SQLite or DuckDB file, or one inside a VM the Docker CLI does not show.
 - Ignoring a Found database on a screen.
 - Keeping the "is down, skipped" step in the finished transcript, which is the agent's own.
@@ -168,15 +168,15 @@ An install runs the catalog entry's fixed package with `npm` or `uvx` as the ope
 
 ## Database
 
-`connections` in `backend/src/db/schema.ts`: `name` (unique; also the MCP Server's name), `type` (a catalog id), `access` (`none`, `read`, `write`), `config` (JSON of the non-secret fields), and the last check's `status`, `status_detail`, `latency_ms`, `last_checked_at`. No secret and no environment column. `action_log.connection_id` points at the Connection a query went to. The setting `local_databases_ignored` holds the ignored Found database keys.
+`connections` in `backend/src/db/schema.ts`: `name` (unique; also the MCP Server's name), `type` (a catalog id), `access` (`none`, `read`, `write`), `config` (JSON of the non-secret fields), `server_id` and `container` (null for one this machine reaches by itself), and the last check's `status`, `status_detail`, `latency_ms`, `last_checked_at`. No secret and no environment column. `action_log.connection_id` points at the Connection a query went to. The setting `local_databases_ignored` holds the ignored Found database keys.
 
 ## API
 
 ```
 GET    /connections                      { data: Connection[], meta: { next_cursor: null } }
-POST   /connections                      { name, type, access?, config, secret? } -> 201 { data: Connection }
-POST   /connections/tests                { type, config, secret? } -> 200 { data: { status, latency_ms, detail } }
-PATCH  /connections/:id                  { name?, access?, config?, secret? } -> { data: Connection }
+POST   /connections                      { name, type, access?, config, secret?, server_id?, container? } -> 201 { data: Connection }
+POST   /connections/tests                { type, config, secret?, server_id?, container? } -> 200 { data: { status, latency_ms, detail } }
+PATCH  /connections/:id                  { name?, access?, config?, secret?, server_id?, container? } -> { data: Connection }
 DELETE /connections/:id                  204
 POST   /connections/:id/checks           200 { data: { status, status_detail, latency_ms, last_checked_at } }
 GET    /connection-types                 { data: ConnectionTypeState[] }
@@ -210,6 +210,7 @@ Setup tools (the console's `ops-console` MCP server) for Connections: `test_conn
 
 - `backend/test/connection-catalog.test.ts`: 1 to 13, 21, and install 14 to 17.
 - `backend/test/connections.test.ts`: 3 to 5, 11's Secret reference, 25's storage, 27, 29, 40's `env`, 49 to 50.
+- `backend/test/servers-over-ssh.test.ts`: 13, a database through a real `sshd`.
 - `backend/test/connection-tester.test.ts`: 51, a check starting the installed npm package or one `npx` fetches.
 - `backend/test/setup-tools.test.ts`: 23 to 38, 47.
 - `backend/test/session-connections.test.ts`: 39 to 46.

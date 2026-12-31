@@ -1,4 +1,3 @@
-import type { SessionProcess } from '@ops-console/shared';
 import { z } from 'zod';
 import { readStored, setStored, useStored } from '../lib/remember';
 
@@ -46,8 +45,8 @@ export function useTerminalsOpen(sessionId: string): [boolean, (next: boolean | 
   ];
 }
 
-/** The groups the operator split, with the processes gone dropped; every other process is a group of its own. */
-export function groupsOf(groups: TerminalGroup[], list: SessionProcess[]): TerminalGroup[] {
+/** The groups the operator split, with the terminals gone dropped; every other terminal is a group of its own. */
+export function groupsOf(groups: TerminalGroup[], list: { id: string }[]): TerminalGroup[] {
   const alive = new Set(list.map((one) => one.id));
   const kept = groups
     .map((group) => ({ ...group, ids: group.ids.filter((id) => alive.has(id)) }))

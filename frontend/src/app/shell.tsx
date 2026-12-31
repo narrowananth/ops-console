@@ -47,6 +47,9 @@ const IntegrationsTab = load(() => import('../integrations/integrations-tab'), '
 const MonitorView = load(() => import('../monitor/monitor-view'), 'MonitorView');
 const ReposTab = load(() => import('../repos/repos-tab'), 'ReposTab');
 const NewSkillButton = load(() => import('../skills/skills-view'), 'NewSkillButton');
+const AddServer = load(() => import('../servers/add-server'), 'AddServer');
+const ServersPage = load(() => import('../servers/servers-page'), 'ServersPage');
+const ServerView = load(() => import('../servers/server-view'), 'ServerView');
 const SkillsView = load(() => import('../skills/skills-view'), 'SkillsView');
 const PullRequestsPage = load(() => import('../workspace/pull-requests-page'), 'PullRequestsPage');
 const SessionsPage = load(() => import('../workspace/sessions-page'), 'SessionsPage');
@@ -199,6 +202,34 @@ export function Shell() {
                 <Page title="Integrations" sub="Connectors sign in to a service. MCP servers give the agent tools.">
                   <Loading>
                     <IntegrationsTab />
+                  </Loading>
+                </Page>
+              }
+            />
+            <Route
+              path="/servers"
+              element={
+                <Page
+                  title="Servers"
+                  sub="Machines the console reaches over SSH"
+                  actions={
+                    <Suspense fallback={null}>
+                      <AddServer />
+                    </Suspense>
+                  }
+                >
+                  <Loading>
+                    <ServersPage />
+                  </Loading>
+                </Page>
+              }
+            />
+            <Route
+              path="/servers/:id"
+              element={
+                <Page title="Server" sub="One machine the console reaches over SSH">
+                  <Loading>
+                    <ServerView />
                   </Loading>
                 </Page>
               }

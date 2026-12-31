@@ -45,6 +45,10 @@ export const connectionSchema = z.object({
   last_checked_at: z.string().nullable(),
   created_at: z.string(),
   secret_stored: z.boolean(),
+  /** The Server it goes through; null when this machine reaches it by itself. */
+  server_id: z.string().nullable().default(null),
+  /** Its container on that Server; null for a database outside one. */
+  container: z.string().nullable().default(null),
 });
 
 export type Connection = z.infer<typeof connectionSchema>;
@@ -59,12 +63,19 @@ const nameSchema = z
   .regex(/^[A-Za-z0-9_.-]+$/, 'letters, digits, dot, dash and underscore only')
   .refine((name) => !name.includes('__'), NO_DOUBLE_UNDERSCORE);
 
+/** The Server a Connection goes through, and the database's container there. */
+const throughSchema = {
+  server_id: z.string().min(1).nullable().optional(),
+  container: z.string().min(1).nullable().optional(),
+};
+
 export const createConnectionSchema = z.object({
   name: nameSchema,
   type: connectionTypeSchema,
   access: z.enum(AccessLevel).optional(),
   config: z.record(z.string(), z.unknown()),
   secret: z.string().min(1).optional(),
+  ...throughSchema,
 });
 
 export type CreateConnection = z.infer<typeof createConnectionSchema>;
@@ -74,6 +85,7 @@ export const updateConnectionSchema = z.object({
   access: z.enum(AccessLevel).optional(),
   config: z.record(z.string(), z.unknown()).optional(),
   secret: z.string().min(1).optional(),
+  ...throughSchema,
 });
 
 export type UpdateConnection = z.infer<typeof updateConnectionSchema>;
@@ -82,6 +94,7 @@ export const testConnectionSchema = z.object({
   type: connectionTypeSchema,
   config: z.record(z.string(), z.unknown()),
   secret: z.string().min(1).optional(),
+  ...throughSchema,
 });
 
 export const connectionTestResultSchema = z.object({

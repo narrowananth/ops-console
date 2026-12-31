@@ -10,6 +10,7 @@ const PAGE_PATHS = [
   '/activity',
   '/usage',
   '/integrations',
+  '/servers',
   '/repos',
   '/settings',
   '/skills',

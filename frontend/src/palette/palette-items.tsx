@@ -112,6 +112,7 @@ const PAGES: { path: string; title: string; terms: string[] }[] = [
   { path: '/sessions', title: 'Open Sessions', terms: ['sessions', 'inbox', 'conversations', 'chats'] },
   { path: '/monitor', title: 'Open Monitor', terms: ['monitor', 'alerts', 'health', 'logs', 'services'] },
   { path: '/integrations', title: 'Open Integrations', terms: ['integrations', 'connectors', 'mcp', 'servers'] },
+  { path: '/servers', title: 'Open Servers', terms: ['servers', 'ssh', 'containers', 'docker', 'machines'] },
   { path: '/connections', title: 'Open Connections', terms: ['connections', 'databases', 'db', 'sql'] },
   { path: '/repos', title: 'Open Repos', terms: ['repos', 'repositories', 'folders', 'projects'] },
   { path: '/skills', title: 'Open Skills', terms: ['skills', 'playbooks', 'methods'] },

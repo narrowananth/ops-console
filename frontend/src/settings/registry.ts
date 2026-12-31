@@ -350,7 +350,7 @@ export const SETTINGS: SettingEntry[] = [
     id: 'notify-health',
     tab: 'notifications',
     section: 'Notifications',
-    label: 'Alert when a connection or integration breaks',
+    label: 'Alert when a connection, integration or server breaks',
     store: browser(ALERT_HEALTH_KEY),
   },
   {

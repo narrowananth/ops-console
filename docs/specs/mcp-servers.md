@@ -133,7 +133,9 @@ Connectors and the servers they register are in [connectors](connectors.md); ser
     removes it after. An env key `@secret` holds a Secret reference for a server that reads its secret inside an
     address, a config file or an `Authorization` header. The launcher fills the secret in at `{{secret}}`,
     `{{secret_url}}`, `{{secret_json}}` and `{{secret_basic:<user>}}` (the base64 of `user:secret`) in the other
-    values. The server never gets the key, and `env_keys` leaves it out.
+    values. The server never gets the key, and `env_keys` leaves it out. An env key `@door` holds the Server a
+    Connection goes through: the launcher opens a Server door while the server runs and fills its port in at
+    `{{door_port}}` ([servers](servers.md) 28).
 36. The launcher path is `OPS_CONSOLE_LAUNCHER`, else the installed `current/bin/ops-console`; on Windows the installed
     `node.exe`, which runs each helper's script.
 

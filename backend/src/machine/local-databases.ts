@@ -1,5 +1,6 @@
 import { Inject, Injectable } from '@nestjs/common';
 import { CONNECTION_CATALOG, type ConnectionType, type FoundDatabase, FoundSource } from '@ops-console/shared';
+import { isNull } from 'drizzle-orm';
 import { z } from 'zod';
 import { connections } from '../db/schema';
 import { STORE, type Store } from '../db/store';
@@ -209,7 +210,13 @@ export class LocalDatabasesService {
   /** What a scan found, minus the databases a Connection already reaches, with the ignored ones marked. */
   private view(): { data: FoundDatabase[]; meta: { scanned_at: string } } {
     const taken = new Set<number>();
-    for (const row of this.store.db.select({ config: connections.config }).from(connections).all()) {
+    // One through a Server has the address the Server reaches it at.
+    const direct = this.store.db
+      .select({ config: connections.config })
+      .from(connections)
+      .where(isNull(connections.serverId))
+      .all();
+    for (const row of direct) {
       for (const { host, port } of endpoints(JSON.parse(row.config))) if (LOCAL_HOSTS.has(host)) taken.add(port);
     }
     const ignored = new Set(this.ignoredKeys());

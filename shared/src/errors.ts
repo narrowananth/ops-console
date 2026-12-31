@@ -83,6 +83,20 @@ export enum ErrorCode {
   NoAccount = 'no_account',
   /** A file save named a version the file on disk no longer has: someone, or the agent, changed it since. */
   FileChanged = 'file_changed',
+  /** The Server's Access Level does not let the agent do this. */
+  ServerAccess = 'server_access',
+  /** Connections go through the Server being deleted; the message names them. */
+  ServerInUse = 'server_in_use',
+  /** The Server's fingerprint waits for Trust. */
+  HostKeyUntrusted = 'host_key_untrusted',
+  /** The machine shows another host key than the trusted one. */
+  HostKeyChanged = 'host_key_changed',
+  /** SSH could not reach the Server, or the line dropped. */
+  ServerUnreachable = 'server_unreachable',
+  /** The Server refused the sign-in, or its key cannot be used. */
+  ServerAuthFailed = 'server_auth_failed',
+  /** A command on the Server ended with an error; the message holds its own words. */
+  CommandFailed = 'command_failed',
 }
 
 export const errorBodySchema = z.object({

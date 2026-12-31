@@ -13,8 +13,9 @@ behavior is specified, and what the console stores. Each area's behavior lives i
 ### Parts
 
 1. `backend/` is the daemon: a NestJS app that serves the built UI, the REST API under `/api`, the `/ws` event hub and
-   the `/browser` and `/processes` streams on `127.0.0.1` ([ADR 0003](../adr/0003-local-only-server.md)). The installed
-   app listens on port 4545; `pnpm dev` runs the backend on 4556 and Vite on 4555.
+   the `/browser`, `/processes` and `/server-terminals` streams on `127.0.0.1` ([ADR
+   0003](../adr/0003-local-only-server.md)). The installed app listens on port 4545; `pnpm dev` runs the backend on 4556
+   and Vite on 4555.
 2. `frontend/` is the web UI (React 18, Vite). It talks to the daemon only through REST and `/ws`, with the session token.
 3. `shared/` holds the types and Zod schemas both sides import: every REST body and WebSocket event.
 4. `cli/` is the `ops-console` command (start, stop, status, open, logs, update, uninstall and the rest). `desktop/` is
@@ -37,7 +38,8 @@ behavior is specified, and what the console stores. Each area's behavior lives i
 ### Where each module is specified
 
 11. Every outside system is an MCP server or a CLI registered with Claude Code; the console reads with the CLIs itself
-    only where no model turn is needed ([ADR 0005](../adr/0005-claude-code-is-the-integration-layer.md)).
+    only where no model turn is needed ([ADR 0005](../adr/0005-claude-code-is-the-integration-layer.md)). Servers are
+    reached with the machine's own `ssh` ([ADR 0035](../adr/0035-servers-through-the-machines-own-ssh.md)).
 12. Backend modules and their specs:
     - `common`, `auth`, `db`, `settings`, `scheduler`, `updates`, `desktop-app`, `welcome`, `policy`: [app and install](app-and-install.md), [settings and appearance](settings-and-appearance.md).
     - `keychain`, `secrets`, `machine`: [app and install](app-and-install.md).
@@ -45,6 +47,7 @@ behavior is specified, and what the console stores. Each area's behavior lives i
     - `workspace`, `repos`: [repos and worktrees](repos-and-worktrees.md), [git and diffs](git-and-diffs.md), [pull requests](pull-requests.md).
     - `monitor`: [monitor and fixes](monitor-and-fixes.md), [log sources](log-sources.md).
     - `connections`, `setup-tools`: [connections](connections.md), [browser and dev tools](browser-and-dev-tools.md) (saving, checks, Results, import).
+    - `servers`: [servers](servers.md).
     - `connectors`, `claude-cli`: [connectors](connectors.md).
     - `mcp`: [MCP servers](mcp-servers.md).
     - `browser`, `processes`, `devtools`: [browser and dev tools](browser-and-dev-tools.md).
@@ -53,16 +56,16 @@ behavior is specified, and what the console stores. Each area's behavior lives i
     - `privacy`, `maintenance`: [privacy and storage](privacy-and-storage.md).
     - `keybindings`, `themes`: [settings and appearance](settings-and-appearance.md).
 13. Frontend folders follow the same areas: `workspace` (Sessions and Pull requests pages), `monitor`, `integrations`,
-    `repos`, `skills`, `activity` and `agent-runs`, `usage`, `settings`, `privacy`, `browser`, `notifications`,
-    `keybindings`, `palette`, `app` (shell, sidebar, routes), `lib` (API client, queries, `/ws` events) and
-    `components/ui` (the shared controls).
+    `servers`, `repos`, `skills`, `activity` and `agent-runs`, `usage`, `settings`, `privacy`, `browser`,
+    `notifications`, `keybindings`, `palette`, `app` (shell, sidebar, routes), `lib` (API client, queries, `/ws` events)
+    and `components/ui` (the shared controls).
 
 ### What the console stores
 
-14. `state.db` holds what the console owns: settings the operator changed, Agent accounts, Sessions, Connections without
-    secrets, Repos, Services, Routes, Scans, Alerts, Reports and Fixes, the Action Log and Approvals, run steps, usage and
-    outcomes, the Usage history, health checks, Custom Skills and installed Skill packs, and Session processes.
-    `backend/src/db/schema.ts` is the full list.
+14. `state.db` holds what the console owns: settings the operator changed, Agent accounts, Sessions, Connections and
+    Servers without secrets, Repos, Services, Routes, Scans, Alerts, Reports and Fixes, the Action Log and Approvals,
+    run steps, usage and outcomes, the Usage history, health checks, Custom Skills and installed Skill packs, and
+    Session processes. `backend/src/db/schema.ts` is the full list.
 15. Pull requests stay on the Git host. Conversations stay in each agent's own store: Claude Code's transcript, the Codex
     thread and Cursor's session, with the console's copy of Cursor turns in `cursor_turns`.
 16. Secrets stay in the OS secret store and in daemon memory only.

@@ -42,6 +42,7 @@ import {
   type ScanStatus,
   type ScanTrigger,
   type ScanWindow,
+  type ServerAuth,
   type SessionKind,
   SessionState,
   type SettledBy,
@@ -331,7 +332,7 @@ export const sessionRounds = sqliteTable(
   ],
 );
 
-/** One check of a Connection, Connector or MCP server, kept for the history stripe and to tell a break from a recovery. */
+/** One check of a Connection, Connector, MCP server or Server, kept for the history stripe and to tell a break from a recovery. */
 export const healthChecks = sqliteTable(
   'health_checks',
   {
@@ -637,6 +638,60 @@ export const connectors = sqliteTable(
   (table) => [check('connectors_config_json', sql`json_valid(${table.config})`)],
 );
 
+/** A machine the console reaches over SSH. Its password, pasted key and passphrase are in the Keychain. */
+export const servers = sqliteTable(
+  'servers',
+  {
+    id: text().primaryKey().notNull(),
+    name: text().notNull().unique(),
+    /** A host, an IP or a `Host` of `~/.ssh/config`. */
+    address: text().notNull(),
+    /** Null leaves it to `ssh`, as `user` does. */
+    port: integer(),
+    user: text(),
+    auth: text().$type<ServerAuth>().notNull(),
+    keyPath: text('key_path'),
+    access: text().$type<AccessLevel>().notNull(),
+    /** The trusted host key, `type base64`; null until the operator trusts one. */
+    hostKey: text('host_key'),
+    /** What the machine last showed, while it is not `host_key`. */
+    seenHostKey: text('seen_host_key'),
+    status: text()
+      .$type<HealthStatus>()
+      .notNull()
+      .default('off' as HealthStatus),
+    statusDetail: text('status_detail'),
+    latencyMs: integer('latency_ms'),
+    lastCheckedAt: text('last_checked_at'),
+    /** `ServerOverview` as the last check read it. */
+    overview: text(),
+    overviewAt: text('overview_at'),
+    createdAt: text('created_at').notNull().default(nowIso),
+  },
+  (table) => [check('servers_overview_json', sql`${table.overview} is null or json_valid(${table.overview})`)],
+);
+
+/** What one check of a Server measured, kept 30 days for its trends. */
+export const serverSamples = sqliteTable(
+  'server_samples',
+  {
+    serverId: text('server_id')
+      .notNull()
+      .references(() => servers.id, { onDelete: 'cascade' }),
+    at: text().notNull(),
+    cpuPercent: real('cpu_percent'),
+    memoryPercent: real('memory_percent'),
+    /** Of the fullest disk. */
+    diskPercent: real('disk_percent'),
+    /** Over the last minute. */
+    load: real(),
+    /** Bytes a second. */
+    received: real(),
+    sent: real(),
+  },
+  (table) => [primaryKey({ columns: [table.serverId, table.at] })],
+);
+
 /** A database the agent can reach. The server is registered under the same name; `config` never holds a secret. */
 export const connections = sqliteTable(
   'connections',
@@ -656,6 +711,9 @@ export const connections = sqliteTable(
     statusDetail: text('status_detail'),
     latencyMs: integer('latency_ms'),
     lastCheckedAt: text('last_checked_at'),
+    /** The Server it goes through, and the database's container there. */
+    serverId: text('server_id').references(() => servers.id),
+    container: text(),
     createdAt: text('created_at').notNull().default(nowIso),
   },
   (table) => [check('connections_config_json', sql`json_valid(${table.config})`)],

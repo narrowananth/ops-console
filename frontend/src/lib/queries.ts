@@ -213,6 +213,8 @@ export const queryKeys = {
   mcpServers: ['mcp-servers'] as const,
   connectors: ['connectors'] as const,
   connections: ['connections'] as const,
+  servers: ['servers'] as const,
+  serverTerminals: (id: string) => ['server-terminals', id] as const,
   repos: ['repos'] as const,
   sessions: ['sessions'] as const,
   agentRuns: ['sessions', 'runs'] as const,
@@ -472,9 +474,7 @@ export function useHealthWatch() {
     retry: false,
     refetchInterval: (query) => {
       const areas = query.state.data?.areas;
-      return areas && (areas.connections.checking !== null || areas.integrations.checking !== null)
-        ? HEALTH_POLL_MS
-        : false;
+      return areas && Object.values(areas).some((area) => area.checking !== null) ? HEALTH_POLL_MS : false;
     },
   });
 }

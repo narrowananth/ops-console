@@ -1,12 +1,17 @@
 import { chmod, mkdir, readdir, readFile, realpath, rm, stat, writeFile } from 'node:fs/promises';
+import { type AddressInfo, connect, createServer } from 'node:net';
 import path from 'node:path';
+import { ServerAuth } from '@ops-console/shared';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { findOnPath } from '../src/common/platform';
 import { HANDOVER_FLAG } from '../src/keychain/handover';
 import { argvKey, filesBase, launcherArgv, runMcpExec, unwrapLauncher } from '../src/mcp/launcher';
 import { NpmPackages } from '../src/mcp/npm-packages';
+import { DOOR_ENTRY } from '../src/servers/door';
+import { Ssh } from '../src/servers/ssh';
 import { FakeKeychain } from './fakes/keychain';
 import { fakeNpm } from './fakes/npm';
+import { fakeSsh } from './fakes/ssh';
 import { tempDir, writeProgram } from './helpers';
 
 /** A server's env vars in the Keychain, bound to the command the console registered for it. */
@@ -497,5 +502,51 @@ if (fs.readFileSync(${JSON.stringify(runs)}, 'utf8').length <= ${failures}) { co
     stderr.mockRestore();
     expect(code).toBe(1);
     expect(fake.state.installs).toBe(1);
+  });
+});
+
+describe.skipIf(process.platform === 'win32')('a server behind a Server door', () => {
+  it('reaches the database over SSH at a port of this machine, and the port is gone once it ends', async () => {
+    const database = createServer((socket) => socket.end('hello from the database'));
+    await new Promise<void>((resolve) => database.listen(0, '127.0.0.1', resolve));
+    const { port } = database.address() as AddressInfo;
+
+    const keychain = new FakeKeychain();
+    const ssh = await fakeSsh();
+    vi.stubEnv('PATH', `${ssh.folder}${path.delimiter}${process.env.PATH}`);
+    await new Ssh(process.env.OPS_CONSOLE_DATA_DIR ?? '', keychain).write({
+      id: 'shop',
+      address: 'shop.example.com',
+      port: null,
+      user: null,
+      auth: ServerAuth.Agent,
+      key_path: null,
+      host_key: 'ssh-ed25519 AAAAC3NzaC1lZDI1NTE5',
+    });
+    const dir = await tempDir();
+    const out = path.join(dir, 'out.json');
+    const script = path.join(dir, 'client.mjs');
+    await writeFile(
+      script,
+      `import { connect } from 'node:net'; import { writeFileSync } from 'node:fs';
+let said = ''; const socket = connect(Number(process.argv[2]), '127.0.0.1'); socket.on('data', (chunk) => { said += chunk; });
+socket.on('close', () => writeFileSync(${JSON.stringify(out)}, JSON.stringify({ said, port: process.argv[2], url: process.env.URL, entry: process.env['@door'] ?? null })));`,
+    );
+    const target = { server: 'shop', host: '127.0.0.1', port, container: null };
+    const env = { [DOOR_ENTRY]: JSON.stringify(target), URL: 'db://127.0.0.1:{{door_port}}/orders' };
+    await store(keychain, 'pg', env, [process.execPath, script, '{{door_port}}']);
+    expect(await runMcpExec(['pg', '--', process.execPath, script, '{{door_port}}'], keychain, await tempDir())).toBe(
+      0,
+    );
+
+    const seen = JSON.parse(await readFile(out, 'utf8'));
+    expect(seen).toMatchObject({ said: 'hello from the database', entry: null });
+    expect(seen.url).toBe(`db://127.0.0.1:${seen.port}/orders`);
+    await expect(
+      new Promise((resolve, reject) =>
+        connect(Number(seen.port), '127.0.0.1', () => resolve('open')).on('error', reject),
+      ),
+    ).rejects.toThrow('ECONNREFUSED');
+    database.close();
   });
 });

@@ -40,6 +40,7 @@ import { MonitorModule } from './monitor/monitor.module';
 import { PrivacyModule } from './privacy/privacy.module';
 import { ProcessesModule } from './processes/processes.module';
 import { ReposModule } from './repos/repos.module';
+import { ServersModule } from './servers/servers.module';
 import { RestartContinuation } from './settings/restart-continuation';
 import { SetupToolsModule } from './setup-tools/setup-tools.module';
 import { ThemesModule } from './themes/themes.module';
@@ -213,6 +214,7 @@ const daemon = await startDaemon({
     SetupToolsModule.forRoot(),
     BrowserModule.forRoot(),
     ProcessesModule.forRoot(),
+    ServersModule.forRoot(),
     ConnectionsModule.forRoot({ tester: new McpConnectionTester(version), launchDir: path.join(appDir, 'launch') }),
     ConnectorsModule.forRoot({ tools: new CliConnectorTools(), google: new LoopbackGoogleAuth(googleClient) }),
     UpdatesModule.forRoot({

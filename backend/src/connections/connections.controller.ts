@@ -29,8 +29,8 @@ export class ConnectionsController {
   @Post('tests')
   @HttpCode(200)
   async test(@Body() body: unknown): Promise<{ data: ConnectionTestResult }> {
-    const { type, config, secret } = parseInput(testConnectionSchema, body, 'body');
-    return { data: await this.connections.test(type, config, secret ?? null) };
+    const { type, config, secret, ...through } = parseInput(testConnectionSchema, body, 'body');
+    return { data: await this.connections.test(type, config, secret ?? null, through) };
   }
 
   @Patch(':id')

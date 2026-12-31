@@ -92,6 +92,7 @@ const HEALTH = {
   areas: {
     connections: { interval: '30m', last_checked_at: ago(2), next_check_at: null, checking: null },
     integrations: { interval: '1h', last_checked_at: ago(2), next_check_at: null, checking: null },
+    servers: { interval: '30m', last_checked_at: ago(2), next_check_at: null, checking: null },
   },
   items: [
     failingItem('gitlab', 'GitLab', 'fail', 'token expired', 25),

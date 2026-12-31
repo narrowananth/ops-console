@@ -62,7 +62,7 @@ Settings › Keybindings lists every command. Click a row and press keys to chan
 
 Settings › Notifications › Session notifications picks Off (the default), Notifications only, Sound only, or both. They fire when a turn finishes, the agent waits for an Approval or an answer, a run hits a usage limit, or a run fails. The count of Sessions with unread notifications shows on the browser tab and the desktop app's icon.
 
-Alert when a connection or integration breaks sends a desktop alert when a check finds one broken, and again when it recovers. A screen reader setting picks how much of the open Session is announced.
+Alert when a connection, integration or server breaks sends a desktop alert when a check finds one broken, and again when it recovers. A screen reader setting picks how much of the open Session is announced.
 
 ## Background work
 

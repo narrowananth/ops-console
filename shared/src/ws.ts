@@ -22,6 +22,7 @@ import { maintenanceSchema } from './maintenance';
 import { CheckTarget, HealthStatus } from './mcp';
 import { FixStage, FixStatus, ReviewDecision, ScanStatus, Severity } from './monitor';
 import { cloneProgressSchema } from './repos';
+import { serverCheckedSchema } from './servers';
 import { UpdateStatus } from './updates';
 import { PrActionState, prRefreshStatus } from './workspace';
 
@@ -184,6 +185,12 @@ export const wsEventSchema = z.discriminatedUnion('event', [
       latency_ms: z.number().nullable(),
     }),
   ),
+  event('server.checked', serverCheckedSchema),
+  /** A Server was saved or trusted. */
+  event('server.changed', z.object({ id: z.string() })),
+  event('server.removed', z.object({ id: z.string() })),
+  /** A terminal on a Server opened, ended or was closed. */
+  event('server.terminals_changed', z.object({ server_id: z.string() })),
   event(
     'pull_request.refreshed',
     z.object({

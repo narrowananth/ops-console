@@ -1,5 +1,5 @@
 import type { SessionProcess } from '@ops-console/shared';
-import { Fragment, type MutableRefObject, type PointerEvent, type ReactNode, useRef, useState } from 'react';
+import { Fragment, type MutableRefObject, type PointerEvent, useRef, useState } from 'react';
 import { z } from 'zod';
 import { consolePx, consoleWindow } from '../app/ui-store';
 import { ActionIcon } from '../components/ui/action-icon';
@@ -7,6 +7,7 @@ import { askFirst } from '../components/ui/ask-first';
 import { Button } from '../components/ui/button';
 import { type ContextMenuEntry, contextMenuHandlers } from '../components/ui/context-menu';
 import { useNow } from '../components/ui/elapsed';
+import { IconButton } from '../components/ui/icon-button';
 import {
   ChevronIcon,
   CloseIcon,
@@ -80,34 +81,6 @@ function HeightHandle({ height, onHeight }: { height: number; onHeight: (height:
       }}
       className="h-1.5 flex-none cursor-row-resize touch-none border-t border-divider outline-none hover:bg-accent-200 focus-visible:bg-accent-300"
     />
-  );
-}
-
-/** A bare icon button of the toolbar: a tooltip and an accessible name, no text. */
-function IconButton({
-  label,
-  title,
-  disabled = false,
-  onClick,
-  children,
-}: {
-  label: string;
-  title?: string;
-  disabled?: boolean;
-  onClick: () => void;
-  children: ReactNode;
-}) {
-  return (
-    <button
-      type="button"
-      aria-label={label}
-      title={title ?? label}
-      disabled={disabled}
-      onClick={onClick}
-      className="flex size-7 flex-none cursor-pointer items-center justify-center rounded-md border-0 bg-transparent p-0 text-neutral-700 transition-colors hover:bg-neutral-200 hover:text-text disabled:cursor-not-allowed disabled:opacity-50"
-    >
-      {children}
-    </button>
   );
 }
 

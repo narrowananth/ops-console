@@ -1,13 +1,20 @@
-import { Inject, Injectable, Logger, type OnApplicationBootstrap, type OnModuleDestroy } from '@nestjs/common';
+import {
+  Inject,
+  Injectable,
+  Logger,
+  type OnApplicationBootstrap,
+  type OnModuleDestroy,
+  Optional,
+} from '@nestjs/common';
 import {
   CheckTarget,
   CONNECTOR_SERVERS,
   ConnectorId,
   ErrorCode,
   HEALTH_CHECKS_DEFAULT,
+  HEALTH_INTERVAL_MS,
   HealthArea,
   type HealthAreaState,
-  HealthInterval,
   type HealthItem,
   type HealthOverview,
   HealthStatus,
@@ -21,26 +28,18 @@ import { ApiError } from '../common/errors';
 import { WsHub } from '../common/ws-hub';
 import { ConnectionsService } from '../connections/connections.service';
 import { ConnectorsService, SERVER_ONLY } from '../connectors/connectors.service';
-import { connections, healthChecks } from '../db/schema';
+import { connections, healthChecks, servers } from '../db/schema';
 import { STORE, type Store } from '../db/store';
 import { ConnectionServers, McpServersService } from '../mcp/mcp-servers.service';
+import { ServersService } from '../servers/servers.service';
 import { SettingsRegistry } from '../settings/settings.registry';
 import { SettingsService } from '../settings/settings.service';
 
 const HEALTH_CHECKS = 'health_checks';
 
 const MINUTE = 60_000;
-const INTERVAL_MS: Record<HealthInterval, number | null> = {
-  [HealthInterval.HalfHour]: 30 * MINUTE,
-  [HealthInterval.Hour]: 60 * MINUTE,
-  [HealthInterval.TwoHours]: 120 * MINUTE,
-  [HealthInterval.SixHours]: 360 * MINUTE,
-  [HealthInterval.TwelveHours]: 720 * MINUTE,
-  [HealthInterval.Day]: 1440 * MINUTE,
-  [HealthInterval.Off]: null,
-};
 
-/** Checks that go at the same time, both areas and retries together (Behavior 15). */
+/** Checks that go at the same time, every area and retries together (Behavior 15). */
 const CONCURRENCY = 2;
 /** After a check reads `fail`, its retries: 1, 5, then 15 minutes after the one before (Behavior 13). */
 const RETRY_AFTER_MS = [1 * MINUTE, 5 * MINUTE, 15 * MINUTE];
@@ -69,6 +68,7 @@ const AREA_OF: Record<CheckTarget, HealthArea> = {
   [CheckTarget.Connection]: HealthArea.Connections,
   [CheckTarget.Connector]: HealthArea.Integrations,
   [CheckTarget.McpServer]: HealthArea.Integrations,
+  [CheckTarget.Server]: HealthArea.Servers,
 };
 
 type Point = { status: HealthStatus; at: string };
@@ -118,8 +118,8 @@ export function readHistory(
 }
 
 /**
- * Checks the Connections, Connectors and MCP servers on a schedule the operator sets, keeps each check, and says when
- * one breaks or recovers. A check is whatever sends `connection.checked`, so a manual Retry counts too.
+ * Checks the Connections, Connectors, MCP servers and Servers on a schedule the operator sets, keeps each check, and
+ * says when one breaks or recovers. A check is whatever sends `connection.checked`, so a manual Retry counts too.
  */
 @Injectable()
 export class HealthWatch implements OnApplicationBootstrap, OnModuleDestroy {
@@ -129,7 +129,7 @@ export class HealthWatch implements OnApplicationBootstrap, OnModuleDestroy {
   private readonly lastRun = new Map<HealthArea, number>();
   private readonly running = new Map<HealthArea, { done: number; total: number }>();
   private readonly retries = new Map<string, Retry>();
-  /** Checks running now, across both areas and retries, and the ones waiting for a place. */
+  /** Checks running now, across every area and retries, and the ones waiting for a place. */
   private busy = 0;
   private readonly waiting: (() => void)[] = [];
   /** The clock at its last reading, and when the Mac last woke; `null` until a sleep was seen. */
@@ -147,6 +147,7 @@ export class HealthWatch implements OnApplicationBootstrap, OnModuleDestroy {
     @Inject(McpServersService) private readonly mcp: McpServersService,
     @Inject(ConnectionServers) private readonly connectionServers: ConnectionServers,
     @Inject(SettingsRegistry) registry: SettingsRegistry,
+    @Optional() @Inject(ServersService) private readonly machines: ServersService | null = null,
   ) {
     registry.register({ key: HEALTH_CHECKS, schema: healthChecksSettingSchema, default: HEALTH_CHECKS_DEFAULT });
     hub.tap((event) => {
@@ -204,7 +205,7 @@ export class HealthWatch implements OnApplicationBootstrap, OnModuleDestroy {
     if (this.wokeAt !== null && now - this.wokeAt < AWAKE_FOR_MS) return;
     const setting = this.intervals();
     for (const area of Object.values(HealthArea)) {
-      const every = INTERVAL_MS[setting[area]];
+      const every = HEALTH_INTERVAL_MS[setting[area]];
       if (every === null) this.wakeRecheck.delete(area);
       // A recheck for an area that is running waits for that run to end.
       if (every === null || this.running.has(area)) continue;
@@ -240,7 +241,7 @@ export class HealthWatch implements OnApplicationBootstrap, OnModuleDestroy {
     }
   }
 
-  /** Runs `work` in one of the `CONCURRENCY` places that the checks of both areas and the retries share. */
+  /** Runs `work` in one of the `CONCURRENCY` places that the checks of every area and the retries share. */
   private async inTurn<T>(work: () => Promise<T>): Promise<T> {
     if (this.busy >= CONCURRENCY) await new Promise<void>((resolve) => this.waiting.push(resolve));
     else this.busy += 1;
@@ -303,6 +304,19 @@ export class HealthWatch implements OnApplicationBootstrap, OnModuleDestroy {
           check: () => this.connections.check(row.id, { scheduled: true }),
         }));
     }
+    if (area === HealthArea.Servers) {
+      const { machines } = this;
+      if (machines === null) return [];
+      return this.store.db
+        .select({ id: servers.id })
+        .from(servers)
+        .all()
+        .map(({ id }) => ({
+          target: CheckTarget.Server,
+          id,
+          check: () => machines.check(id, { scheduled: true }),
+        }));
+    }
     const jobs: Job[] = [];
     for (const connector of (await this.connectors.list()).data) {
       if (connector.status !== HealthStatus.Off) {
@@ -350,7 +364,7 @@ export class HealthWatch implements OnApplicationBootstrap, OnModuleDestroy {
     });
     const wasFailing = previous ? isFailing(previous.status as HealthStatus) : false;
     const nowFailing = isFailing(status);
-    // A Connector or MCP server that never answered was never set up: nothing broke, so nothing to say.
+    // A Connector, MCP server or Server that never answered was never set up: nothing broke, so nothing to say.
     if (target !== CheckTarget.Connection && nowFailing && !this.everAnswered(target, id)) return;
     if (nowFailing === wasFailing && (previous !== undefined || !nowFailing)) return;
     const name = await this.nameOf(target, id);
@@ -389,6 +403,9 @@ export class HealthWatch implements OnApplicationBootstrap, OnModuleDestroy {
   private async nameOf(target: CheckTarget, id: string): Promise<string> {
     if (target === CheckTarget.Connection) {
       return this.store.db.select().from(connections).where(eq(connections.id, id)).get()?.name ?? id;
+    }
+    if (target === CheckTarget.Server) {
+      return this.store.db.select().from(servers).where(eq(servers.id, id)).get()?.name ?? id;
     }
     if (target === CheckTarget.Connector) {
       try {
@@ -441,7 +458,7 @@ export class HealthWatch implements OnApplicationBootstrap, OnModuleDestroy {
     const newestFirst = this.history(base.target, base.id);
     const read = readHistory(newestFirst, now);
     // What the service reads now wins over a stale history row for the pill; the history says since when.
-    // A Connector or MCP server that has never answered was never set up: it is not failing, it is not in use.
+    // A Connector, MCP server or Server that has never answered was never set up: it is not failing, it is not in use.
     const neverSetUp =
       base.target !== CheckTarget.Connection &&
       isFailing(base.status) &&
@@ -457,7 +474,7 @@ export class HealthWatch implements OnApplicationBootstrap, OnModuleDestroy {
     };
   }
 
-  /** Every item the two pages check, as it reads now, with its history. */
+  /** Every item the pages check, as it reads now, with its history. */
   async overview(now = Date.now()): Promise<HealthOverview> {
     const setting = this.intervals();
     const items: HealthItem[] = [];
@@ -479,7 +496,7 @@ export class HealthWatch implements OnApplicationBootstrap, OnModuleDestroy {
         ),
       );
     }
-    const servers = (await this.mcp.list({ probe: false })).data.filter((server) => server.registered);
+    const mcpServers = (await this.mcp.list({ probe: false })).data.filter((server) => server.registered);
     const serverItem = (server: McpServer) =>
       this.item(
         {
@@ -511,7 +528,7 @@ export class HealthWatch implements OnApplicationBootstrap, OnModuleDestroy {
       // A Connector's card stands for its MCP Server, as Integrations shows it: a server that fails while the
       // Connector's own check passes is that Connector's failure, listed once. One that rides only on its server
       // already reads as it.
-      const rider = servers.find((server) => server.name === CONNECTOR_SERVERS[connector.id]?.name);
+      const rider = mcpServers.find((server) => server.name === CONNECTOR_SERVERS[connector.id]?.name);
       const ridden = rider && connector.status === HealthStatus.Ok && !checkedWithConnector(connector.id);
       const read = ridden ? serverItem(rider) : null;
       items.push(
@@ -528,9 +545,26 @@ export class HealthWatch implements OnApplicationBootstrap, OnModuleDestroy {
       );
     }
     // A server a Connector stands for is not listed on its own.
-    for (const server of servers) if (server.used_by === null) items.push(serverItem(server));
+    for (const server of mcpServers) if (server.used_by === null) items.push(serverItem(server));
+    for (const row of this.store.db.select().from(servers).orderBy(servers.createdAt).all()) {
+      items.push(
+        this.item(
+          {
+            target: CheckTarget.Server,
+            id: row.id,
+            name: row.name,
+            kind: 'server',
+            status: row.status,
+            detail: row.statusDetail,
+            latency_ms: row.latencyMs,
+            last_checked_at: row.lastCheckedAt,
+          },
+          now,
+        ),
+      );
+    }
     const area = (which: HealthArea): HealthAreaState => {
-      const every = INTERVAL_MS[setting[which]];
+      const every = HEALTH_INTERVAL_MS[setting[which]];
       const last = this.lastRun.get(which);
       return {
         interval: setting[which],
@@ -540,7 +574,11 @@ export class HealthWatch implements OnApplicationBootstrap, OnModuleDestroy {
       };
     };
     return {
-      areas: { connections: area(HealthArea.Connections), integrations: area(HealthArea.Integrations) },
+      areas: {
+        connections: area(HealthArea.Connections),
+        integrations: area(HealthArea.Integrations),
+        servers: area(HealthArea.Servers),
+      },
       items,
     };
   }

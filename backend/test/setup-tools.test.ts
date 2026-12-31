@@ -18,6 +18,7 @@ import { MachineModule } from '../src/machine/machine.module';
 import { materialize } from '../src/mcp/launcher';
 import { McpServersModule } from '../src/mcp/mcp-servers.module';
 import { ReposModule } from '../src/repos/repos.module';
+import { ServersModule } from '../src/servers/servers.module';
 import type { KeychainItem, LocalKeychain } from '../src/setup-tools/local-sources';
 import { SetupToolsModule } from '../src/setup-tools/setup-tools.module';
 import { SetupToolsService } from '../src/setup-tools/setup-tools.service';
@@ -30,6 +31,7 @@ import { FakeKeychain } from './fakes/keychain';
 import { mac } from './fakes/mac-host';
 import { FakeMicrosoft365 } from './fakes/microsoft-365';
 import { FakeProbe } from './fakes/probe';
+import { fakeSsh } from './fakes/ssh';
 import { fakeProgram } from './helpers';
 
 /** Other apps' Keychain items; tests never touch the login Keychain. */
@@ -56,8 +58,11 @@ const SAVE = { ...PG, name: 'pg-orders', env: 'dev' };
 type Answer = { content: { type: string; text?: string }[]; isError?: boolean };
 type Handler = (args: Record<string, unknown>, extra: unknown) => Promise<Answer>;
 
-/** `machine` is this Mac as `find_local_databases` scans it; `op` is a stand-in for 1Password's CLI. */
-async function start(machine?: LocalToolsHost, op?: string) {
+/**
+ * `machine` is this Mac as `find_local_databases` scans it; `op` is a stand-in for 1Password's CLI, and `ssh` for the
+ * program that reaches Servers.
+ */
+async function start(machine?: LocalToolsHost, op?: string, ssh?: string) {
   const tester = new FakeConnectionTester();
   const keychain = new FakeKeychain();
   const ms365 = await FakeMicrosoft365.start();
@@ -67,6 +72,7 @@ async function start(machine?: LocalToolsHost, op?: string) {
     op,
     modules: [
       ...(machine ? [MachineModule.forRoot({ localTools: machine })] : []),
+      ...(ssh ? [ServersModule.forRoot({ ssh: { program: ssh } })] : []),
       McpServersModule.forRoot({ probe: new FakeProbe(), launcher: '/opt/ops-console/bin/ops-console' }),
       ConnectionsModule.forRoot({ tester, launchDir: '/opt/ops-console/app/launch' }),
       ConnectorsModule.forRoot({ tools: new FakeConnectorTools(), microsoft365: ms365.cli }),
@@ -951,5 +957,199 @@ describe('the agent saves a database it is given or finds, without asking first'
       'pg-orders',
       'pg-orders-staging',
     ]);
+  });
+});
+
+describe.skipIf(process.platform === 'win32')('Servers from a Session', () => {
+  async function withServers(password?: string) {
+    const ssh = await fakeSsh(password);
+    const ctx = await start(undefined, undefined, ssh.program);
+    const id = await ctx.session(AccessMode.Full);
+    const json = (answer: Answer) => JSON.parse(answer.content[0]?.text ?? 'null');
+    const raw = async (tool: string, input: Record<string, unknown>) => (await ctx.call(id, tool, input)).run();
+    const use = async (tool: string, input: Record<string, unknown> = {}) => json(await raw(tool, input));
+    /** Adds the Server `shop` and trusts what it shows. */
+    const trusted = async (fields: Record<string, unknown> = {}) => {
+      const { server } = await use('save_server', { name: 'shop', address: 'shop.example.com', ...fields });
+      return use('trust_server', { name: 'shop', fingerprint: server.seen_fingerprint });
+    };
+    return { ...ctx, ssh, id, raw, use, trusted };
+  }
+
+  it('adds one with everything allowed, and runs nothing on it before its fingerprint is trusted', async () => {
+    const { raw, use, ssh } = await withServers();
+    const saved = await use('save_server', { name: 'shop', address: 'shop.example.com', user: 'me' });
+    expect(saved).toMatchObject({
+      saved: true,
+      server: { name: 'shop', user: 'me', auth: 'agent', access: 'write', status: 'auth', fingerprint: null },
+    });
+    const early = await raw('server_run', { name: 'shop', command: 'echo early' });
+    expect(early.isError).toBe(true);
+    expect(JSON.stringify(early)).toContain('Trust its fingerprint first: SHA256:');
+    expect((await ssh.calls()).join()).not.toContain('echo early');
+
+    const wrong = await raw('trust_server', { name: 'shop', fingerprint: 'SHA256:another' });
+    expect(wrong.isError).toBe(true);
+    const seen = saved.server.seen_fingerprint;
+    expect(await use('trust_server', { name: 'shop', fingerprint: seen })).toMatchObject({
+      status: 'ok',
+      fingerprint: seen,
+      overview: { system: 'Ubuntu 24.04.1 LTS' },
+    });
+  });
+
+  it('runs a command and gives its exit code, its output, and what came before a cut', async () => {
+    const { use, trusted, ssh, http } = await withServers();
+    await trusted();
+    expect(await use('server_run', { name: 'shop', command: 'echo out; echo err >&2; exit 3' })).toMatchObject({
+      exit_code: 3,
+      stdout: 'out\n',
+      stderr: 'err\n',
+    });
+
+    const before = (await ssh.calls()).length;
+    await ssh.next('dropped');
+    expect(await use('server_run', { name: 'shop', command: 'echo half' })).toMatchObject({
+      stopped: 'The connection dropped during the call.',
+      stdout: 'half\n',
+    });
+    // It may have done its work: it is not run a second time.
+    expect((await ssh.calls()).length).toBe(before + 1);
+
+    const log = JSON.stringify((await http.get('/action-log')).body);
+    expect(log).toContain('echo half');
+  });
+
+  it('does on a Server what its Access Level allows', async () => {
+    const { raw, use, trusted, ssh } = await withServers();
+    await trusted();
+    const refused = async (tool: string, input: Record<string, unknown>, words: string) => {
+      const answer = await raw(tool, { name: 'shop', ...input });
+      expect(answer.isError).toBe(true);
+      expect(JSON.stringify(answer)).toContain(words);
+    };
+    await use('update_server', { name: 'shop', access: 'read' });
+    const before = (await ssh.calls()).length;
+    await refused('server_run', { command: 'reboot' }, 'the Access Level of shop is read');
+    await refused('server_container', { container: 'shop-app', action: 'stop' }, 'the Access Level of shop is read');
+    expect((await ssh.calls()).length).toBe(before);
+    expect(await use('check_server', { name: 'shop' })).toMatchObject({ status: 'ok' });
+    expect(await use('server_workloads', { name: 'shop' })).toMatchObject({ pm2: [{ name: 'api' }] });
+
+    await use('update_server', { name: 'shop', access: 'none' });
+    await refused('server_workloads', {}, 'the agent may do nothing there');
+    await refused('check_server', {}, 'the agent may do nothing there');
+    await refused('server_container', { container: 'shop-app', action: 'logs' }, 'the agent may do nothing there');
+  });
+
+  it('takes a password as a placeholder only, and never answers with it', async () => {
+    const { use, trusted, keychain, id, http, daemon } = await withServers('pw-of-the-shop');
+    const { placeholder } = (await http.post(`/sessions/${id}/pasted-secrets`, { value: 'pw-of-the-shop' })).body.data;
+    const server = await trusted({ user: 'me', auth: 'password', secret: placeholder });
+    expect(server).toMatchObject({ status: 'ok', secret_stored: true });
+    expect([...keychain.values.values()]).toContain('pw-of-the-shop');
+    const seen = [server, await use('list_servers'), (await http.get('/action-log')).body, daemon.log];
+    expect(JSON.stringify(seen)).not.toContain('pw-of-the-shop');
+  });
+
+  it('saves a database on a Server as a Connection, names both, and keeps the Server while it is used', async () => {
+    const { raw, use, trusted, tester } = await withServers();
+    await trusted();
+    tester.next = { status: HealthStatus.Ok, latency_ms: 4, detail: null };
+    const config = { port: 5432, database: 'orders', user: 'reader' };
+    const save = { type: 'postgres', name: 'pg-shop', config, secret: 'pw-1', server: 'shop', container: 'shop-db' };
+    expect(await use('save_connection', save)).toMatchObject({
+      saved: true,
+      connection: { name: 'pg-shop', server: 'shop', container: 'shop-db' },
+    });
+    expect(await use('list_connections')).toMatchObject([{ name: 'pg-shop', server: 'shop', container: 'shop-db' }]);
+    const kept = await raw('delete_server', { name: 'shop' });
+    expect(kept.isError).toBe(true);
+    expect(JSON.stringify(kept)).toContain('the Connections pg-shop go through it');
+
+    const lost = await raw('save_connection', { ...PG, name: 'pg-lost', secret: 'pw-2', container: 'shop-db' });
+    expect(JSON.stringify(lost)).toContain('a container needs the Server it is on');
+  });
+
+  it('takes the sign-in from the container without showing it to the agent', async () => {
+    const { http, daemon, id, use, trusted, tester, keychain, ssh } = await withServers();
+    await trusted();
+    const settings = { Env: ['POSTGRES_USER=shop', 'POSTGRES_PASSWORD=pw-in-container', 'POSTGRES_DB=orders'] };
+    await writeFile(path.join(ssh.folder, 'engine', 'config'), JSON.stringify(settings));
+    const place = { type: 'postgres', config: {}, server: 'shop', container: 'shop-db' };
+    tester.next = { status: HealthStatus.Fail, latency_ms: null, detail: 'refused pw-in-container' };
+    const tested = await use('test_connection', place);
+    expect(tested).toMatchObject({ status: 'fail' });
+    tester.next = { status: HealthStatus.Ok, latency_ms: 4, detail: null };
+    const saved = await use('save_connection', { ...place, name: 'pg-shop' });
+    expect(saved).toMatchObject({
+      saved: true,
+      connection: { config: { host: '127.0.0.1', port: 5432, user: 'shop', database: 'orders' } },
+    });
+    for (const { launch } of tester.runs) expect(JSON.stringify(launch.env)).toContain('pw-in-container');
+    expect([...keychain.values.values()]).toContain('pw-in-container');
+    const seen = [tested, saved, (await http.get('/action-log')).body, daemon.log];
+    expect(JSON.stringify([seen, (await http.get(`/sessions/${id}/messages`)).body])).not.toContain('pw-in-container');
+  });
+
+  it('reaches a database through a Server only at write, and trusts one from read up', async () => {
+    const { raw, use, trusted, tester, ssh } = await withServers();
+    const { seen_fingerprint } = (await use('save_server', { name: 'cache', address: 'shop.example.com' })).server;
+    await trusted();
+    const place = { type: 'postgres', config: PG.config, secret: 'pw-1', server: 'shop', container: 'shop-db' };
+    await use('save_connection', { ...place, name: 'pg-shop' });
+    await use('save_connection', { ...SAVE, env: undefined, secret: 'pw-2' });
+    await use('update_server', { name: 'shop', access: 'read' });
+    // Each save tests first, and checks again behind its answer.
+    await until(
+      () => tester.runs.length,
+      (count) => count === 4,
+    );
+    const runs = tester.runs.length;
+    const before = (await ssh.calls()).length;
+    for (const [tool, input] of [
+      ['test_connection', place],
+      ['save_connection', { ...place, name: 'pg-other', container: 'other-db' }],
+      ['update_connection', { name: 'pg-orders', server: 'shop' }],
+      ['update_connection', { name: 'pg-shop', container: 'other-db' }],
+    ] as const) {
+      const answer = await raw(tool, input);
+      expect(answer.isError, tool).toBe(true);
+      expect(JSON.stringify(answer), tool).toContain('the Access Level of shop is read');
+    }
+    expect(tester.runs.length).toBe(runs);
+    expect((await ssh.calls()).length).toBe(before);
+
+    const hidden = await use('update_server', { name: 'cache', access: 'none' });
+    expect(hidden.server).toMatchObject({ name: 'cache', access: 'none' });
+    expect(hidden.server).not.toHaveProperty('overview');
+    const trust = { name: 'cache', fingerprint: seen_fingerprint };
+    expect(JSON.stringify(await raw('trust_server', trust))).toContain('the agent may do nothing there');
+    await use('update_server', { name: 'cache', access: 'read' });
+    expect(await use('trust_server', trust)).toMatchObject({ status: 'ok' });
+  });
+
+  it('stops a command at its time limit, with what it wrote', async () => {
+    const { use, trusted } = await withServers();
+    await trusted();
+    expect(await use('server_run', { name: 'shop', command: 'echo early; sleep 30', timeout_s: 1 })).toMatchObject({
+      stopped: 'The command was stopped after 1 seconds. It may still run on the Server.',
+      stdout: 'early\n',
+    });
+  });
+
+  it('runs commands as they are on a machine with no POSIX shell', async () => {
+    const { use, trusted, ssh } = await withServers();
+    await writeFile(path.join(ssh.folder, 'overview'), "'sh' is not recognized as an internal or external command\n");
+    expect(await trusted()).toMatchObject({ status: 'ok', overview: { system: null, cpus: null, containers: [] } });
+    expect(await use('server_run', { name: 'shop', command: 'echo out' })).toMatchObject({
+      exit_code: 0,
+      stdout: 'out\n',
+    });
+    expect((await ssh.calls()).at(-1)).toMatch(/ -- shop\.example\.com echo out\s*$/);
+    const before = (await ssh.calls()).length;
+    await ssh.next('dropped');
+    expect(await use('server_run', { name: 'shop', command: 'echo half' })).toMatchObject({ stdout: 'half\n' });
+    expect((await ssh.calls()).length).toBe(before + 1);
   });
 });

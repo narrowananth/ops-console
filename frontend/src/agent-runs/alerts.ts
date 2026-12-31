@@ -5,7 +5,7 @@ import { z } from 'zod';
 import { useLiveEvent } from '../lib/live';
 import { readStored, useStored } from '../lib/remember';
 import { hasDesktopNotifications, useNotificationMode } from '../notifications/settings';
-import { connectorPath, mcpServerPath } from '../workspace/links';
+import { connectorPath, mcpServerPath, serverPath } from '../workspace/links';
 
 export const ALERT_HEALTH_KEY = 'notify.alert-health';
 export const alertSchema = z.boolean();
@@ -100,8 +100,8 @@ export async function sendTestAlert(): Promise<TestAlertResult> {
 }
 
 /**
- * An alert about one Session, Connection, Connector or MCP server; a click opens `path`, that thing's page. The page is
- * also the tag, so a newer alert about the same thing takes the older one's place.
+ * An alert about one Session, Connection, Connector, MCP server or Server; a click opens `path`, that thing's page. The
+ * page is also the tag, so a newer alert about the same thing takes the older one's place.
  */
 export const show = (navigate: NavigateFunction, path: string, title: string, body: string) => {
   try {
@@ -145,14 +145,22 @@ const HEALTH_PATH: Record<CheckTarget, (id: string) => string> = {
   [CheckTarget.Connection]: () => '/sessions',
   [CheckTarget.Connector]: connectorPath,
   [CheckTarget.McpServer]: mcpServerPath,
+  [CheckTarget.Server]: serverPath,
+};
+
+const HEALTH_NOUN: Record<CheckTarget, string> = {
+  [CheckTarget.Connection]: 'Connection',
+  [CheckTarget.Connector]: 'Integration',
+  [CheckTarget.McpServer]: 'Integration',
+  [CheckTarget.Server]: 'Server',
 };
 
 const clock = (iso: string) =>
   new Date(iso).toLocaleTimeString('en-US', { hour: '2-digit', minute: '2-digit', hour12: false });
 
 /**
- * Desktop alerts for a Connection, Connector or MCP server that starts failing, and for one that answers again, when
- * the operator turned that on. Same rules as run alerts: allowed by the browser, console open in a tab not in front.
+ * Desktop alerts for a Connection, Connector, MCP server or Server that starts failing, and for one that answers again,
+ * when the operator turned that on. Same rules as run alerts: allowed by the browser, console open in a tab not in front.
  */
 export function useHealthAlerts(): void {
   const navigate = useNavigate();
@@ -164,8 +172,7 @@ export function useHealthAlerts(): void {
     const path = HEALTH_PATH[target](id);
     if (recovered) return show(navigate, path, `Recovered: ${name}`, 'Answers again.');
     if (!isFailing(event.data.status)) return;
-    const what = target === CheckTarget.Connection ? 'Connection' : 'Integration';
     const from = since ? `Failing since ${clock(since)}` : null;
-    show(navigate, path, `${what} failing: ${name}`, [detail, from].filter(Boolean).join('. '));
+    show(navigate, path, `${HEALTH_NOUN[target]} failing: ${name}`, [detail, from].filter(Boolean).join('. '));
   });
 }

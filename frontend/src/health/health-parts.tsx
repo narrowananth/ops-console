@@ -40,6 +40,7 @@ const INTERVALS: { value: HealthInterval; label: string }[] = [
 const NOUNS = {
   [HealthArea.Connections]: { many: 'connections', one: 'connection' },
   [HealthArea.Integrations]: { many: 'integrations', one: 'integration' },
+  [HealthArea.Servers]: { many: 'servers', one: 'server' },
 } as const;
 
 /** The id a row carries, so the banner's Show can scroll to it. An MCP server is known by its name. */

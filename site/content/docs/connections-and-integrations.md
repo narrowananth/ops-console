@@ -34,7 +34,7 @@ Integrations › On this machine also lists programs you already have, such as D
 
 ### Checks, Disconnect and Delete
 
-The console checks every Connector every hour, and every Connection every two hours, with no browser open. A failing one shows why, and the sidebar shows a count. Turn on Alert when a connection or integration breaks in Settings › Notifications for a desktop alert.
+The console checks every Connector every hour, and every Connection every two hours, with no browser open. A failing one shows why, and the sidebar shows a count. Turn on Alert when a connection, integration or server breaks in Settings › Notifications for a desktop alert.
 
 - **Disconnect** stops the console using the Connector, deletes its token and takes access back at the service where it can.
 - **Delete** also resets everything kept for it. Use it to start fresh with another account.
@@ -70,6 +70,31 @@ Rows the agent reads go to the agent's provider. Give a production database read
 </div>
 
 The types: Postgres, MySQL, MariaDB, SQL Server, CockroachDB, TiDB, OceanBase, PGlite, Oracle, SAP HANA, Dameng DM8, KingbaseES, libSQL, SQLite, DuckDB, Firebase, Spanner, MotherDuck, Turso, Cloudflare D1, ClickHouse, StarRocks, Redshift, Databend, BigQuery, Snowflake, InfluxDB 3, Trino, Presto, Teradata, Cloudflare R2 SQL, MongoDB, Redis, DynamoDB and Kafka.
+
+## Servers
+
+A Server is a machine you reach over SSH: a box at home, a cloud VM or one behind a proxy. The console runs your own `ssh` and reads `~/.ssh/config`, so a machine that opens in your terminal opens here too, and nothing is installed on it.
+
+1. Open Servers and click Add server, or ask the agent in a Session: "Add the server web-1 at web-1.example.com, user deploy".
+2. Pick how it signs in: what `ssh` does by itself, a key file, a pasted key or a password.
+3. Compare the fingerprint with the machine's own and press Trust. If the machine later shows another one, the console refuses to connect until you trust that.
+
+| Tab | Shows |
+| --- | ----- |
+| Overview | CPU, memory, disks, what needs attention, trends up to 30 days and the busiest programs |
+| Workloads | What runs there: Docker or Podman containers, Kubernetes, Terraform folders, PM2 apps, `systemd` services and open ports, with logs, Start, Stop and Restart |
+| Databases | The databases in those containers. Connect saves one as a Connection through SSH |
+| Terminal | Shells on the machine or in a container, side by side |
+
+The numbers come from Linux and macOS machines. A Windows machine shows as online, and its Terminal works.
+
+<div class="callout warn">
+
+A new Server gets read and write: the agent may run any command there without asking. Set its Access Level to read, for checks, workloads and logs only, or none in the Server's Settings tab.
+
+</div>
+
+The console checks each Server every 30 minutes, and the sidebar counts the ones that fail.
 
 ## Secrets in the Keychain
 

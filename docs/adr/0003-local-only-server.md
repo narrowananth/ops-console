@@ -17,9 +17,15 @@ goes there. The Console relay listens on `127.0.0.1` as well, on a port of its o
 run that is still going, since it sends each request to Anthropic signed in as one of the operator's Claude accounts
 ([ADR 0005](0005-claude-code-is-the-integration-layer.md)).
 
+A Connection through a Server needs an address its MCP Server can connect to, and no such server speaks SSH. So the
+console opens a Server door for it: a listener on `127.0.0.1`, on a port the OS picks, that carries what it is sent over
+SSH to that one database ([ADR 0035](0035-servers-through-the-machines-own-ssh.md)). The door is open while the MCP Server
+or its check runs, and it holds no credential.
+
 ## Consequences
 
-No second listener, no tunnel, no `0.0.0.0`, no CORS beyond the frontend's own origin. A request whose `Host` or
+Beside the relay, the Server door is the only listener the console adds, and both stay on loopback. No tunnel into the
+console, no `0.0.0.0`, no CORS beyond the frontend's own origin. A request whose `Host` or
 `Origin` does not name this machine is refused, so a page whose domain now resolves to `127.0.0.1` gets nothing. A
 browser request another site started is refused too, except one that opens the home page: `open`'s page is a file, which
 a browser counts as another site. The home page holds no data, and in a signed-in console a link whose token the daemon
@@ -46,8 +52,14 @@ reads the token can stop the daemon too.
 A run's relay key reaches its environment, so its commands can read it; the key reaches only the relay and dies with the
 run.
 
+Any program on this machine, another user's included, can connect to a Server door while it is open. It then stands where
+a program on the Server stands: the database still asks for its own password, and one that asks for none lets it in.
+
 ## Considered Options
 
+- **No listener but the daemon's own port and the relay**: nothing else to connect to on this machine. It kept every
+  database that only its own Server can reach out of the console, unless the operator published its port on a network or
+  ran a tunnel by hand, and that tunnel is a loopback listener too, one that stays open.
 - **Remote access by pairing**: a second listener, the Remote port, on the network or behind Tailscale Serve; devices
   paired with a one-time code into a Device token limited to Scopes; Sign-in codes, Script tokens, Device keys with DPoP
   proofs, approval of new devices, Linked environments over SSH, WSL or another console, and Guest links to one Session.

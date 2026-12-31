@@ -113,6 +113,13 @@ const ICONS = {
     </>,
   ),
   integrations: icon(<path d="M9 7V3M15 7V3M7 7h10v5a5 5 0 0 1-10 0zM12 17v4" />),
+  servers: icon(
+    <>
+      <rect x="3" y="4" width="18" height="7" rx="1.5" />
+      <rect x="3" y="13" width="18" height="7" rx="1.5" />
+      <path d="M7 7.5h.01M7 16.5h.01" strokeLinecap="round" />
+    </>,
+  ),
   repos: icon(<path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z" />),
   settings: icon(
     <>
@@ -153,6 +160,7 @@ const PAGES = [
   { group: 'Work', path: '/monitor', label: 'Monitor', icon: ICONS.monitor },
   { group: 'Set up', path: '/repos', label: 'Repos', icon: ICONS.repos },
   { group: 'Set up', path: '/integrations', label: 'Integrations', icon: ICONS.integrations },
+  { group: 'Set up', path: '/servers', label: 'Servers', icon: ICONS.servers },
   { group: 'Set up', path: '/skills', label: 'Skills', icon: ICONS.skills },
 ] as const;
 
@@ -173,9 +181,9 @@ function useBadges(): Record<string, Badge | undefined> {
   const servers = useMcpServers().data?.data ?? [];
   const repos = useRepos().data?.data;
   const watched = useHealthWatch().data?.items ?? [];
-  const brokenIntegrations = watched.filter(
-    (item) => item.area === HealthArea.Integrations && isFailing(item.status),
-  ).length;
+  const failingIn = (area: HealthArea) => watched.filter((item) => item.area === area && isFailing(item.status)).length;
+  const brokenIntegrations = failingIn(HealthArea.Integrations);
+  const brokenServers = failingIn(HealthArea.Servers);
   const open = useAlertSummary().data?.open ?? 0;
   const needYou = useNeedsYouCount();
   // A per-account sign-in another agent account still lacks counts too, on its Connector or its own row.
@@ -204,6 +212,10 @@ function useBadges(): Record<string, Badge | undefined> {
         : attention > 0
           ? { text: String(attention), tip: `${attention} need you: sign in again or reconnect`, tone: 'attention' }
           : undefined,
+    '/servers':
+      brokenServers > 0
+        ? { text: String(brokenServers), tip: `${brokenServers} Servers failing their automatic check`, tone: 'alert' }
+        : undefined,
     '/repos': repos?.length
       ? { text: String(repos.length), tip: `${repos.length} imported Repos`, tone: 'count' }
       : undefined,
@@ -360,7 +372,8 @@ function TopActions({ collapsed }: { collapsed: boolean }) {
 
 /**
  * The left sidebar: New Session and Search, then Work (Sessions, Pull requests, Monitor) and Set up (Repos,
- * Integrations, Skills); at its foot the Activity and account cards, Settings, and the theme and collapse buttons.
+ * Integrations, Servers, Skills); at its foot the Activity and account cards, Settings, and the theme and collapse
+ * buttons.
  */
 export function Sidebar() {
   const { theme, toggleTheme, collapsed: chosen, toggleCollapsed } = useUi();

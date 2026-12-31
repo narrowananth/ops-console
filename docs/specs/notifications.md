@@ -3,7 +3,7 @@
 **Status:** current
 **Screens:** Settings › Notifications (with Screen reader); toasts on every page of the main window; Desktop alerts; the browser tab's icon and title; the desktop app's dock or taskbar badge; the Alerts pill
 
-The console tells the operator when a Session needs them or finishes, and when a Connection or integration breaks or recovers, whichever part of the console or which app is in front. One setting per browser picks notifications, sound, both or neither for Session events; toasts cover the console while it has focus; a badge counts what is unread; and a screen reader hears what happens in the open Session and in the background. A click on a Desktop alert opens what it is about.
+The console tells the operator when a Session needs them or finishes, and when a Connection, integration or Server breaks or recovers, whichever part of the console or which app is in front. One setting per browser picks notifications, sound, both or neither for Session events; toasts cover the console while it has focus; a badge counts what is unread; and a screen reader hears what happens in the open Session and in the background. A click on a Desktop alert opens what it is about.
 
 ## Behavior
 
@@ -26,8 +26,8 @@ The console tells the operator when a Session needs them or finishes, and when a
 9. With notifications in the mode, permission granted and the console not visible and focused, an event shows one silent system notification. Its tag is a 16-hex-digit FNV-1a hash of the Session id, so a newer one replaces the Session's earlier one; it sets no `renotify`. On Windows (`navigator.platform` starting `win`) each tag adds `-<n>` counted per page load, the Session's earlier one is closed instead, and a completed turn's stays until clicked (`requireInteraction`).
 10. A click on a Session notification brings the console to the front and opens `/sessions?session=<id>`, or brings forward the Session's own window when it has one, and closes the notification.
 11. A Session whose own window has focus gets no toast and no system notification. The main window still toasts a Session popped out to its own window while its placeholder is open. Session windows (`ops-console-session-<id>`) report focus over the `ops-console:session-windows` BroadcastChannel (`state { id, focused }`, `closed { id }`, `hello`).
-12. Health alerts have their own switch, "Alert when a connection or integration breaks" (`notify.alert-health`, off by default), which asks for permission when turned on; a refusal reads "The browser did not allow alerts…". On `health.changed`, with permission granted, the switch on and the document without focus, it shows "Connection failing: <name>" or "Integration failing: <name>" with the detail and "Failing since HH:MM", or "Recovered: <name>" with "Answers again.".
-13. A health alert's tag is the page it opens, with `renotify` set, so a newer alert about the same thing replaces the older one and still pops up. A Connector opens `/integrations?open=connector:<id>`, an MCP server `/integrations?open=mcp:<name>`, and every Connection `/sessions`, where the operator asks the agent to fix it; so a newer alert about any Connection replaces the last. A click brings the tab to the front, opens the page and closes the alert. A Session, Connector or MCP server that is gone opens the page with nothing picked.
+12. Health alerts have their own switch, "Alert when a connection, integration or server breaks" (`notify.alert-health`, off by default), which asks for permission when turned on; a refusal reads "The browser did not allow alerts…". On `health.changed`, with permission granted, the switch on and the document without focus, it shows "Connection failing: <name>", "Integration failing: <name>" or "Server failing: <name>" with the detail and "Failing since HH:MM", or "Recovered: <name>" with "Answers again.".
+13. A health alert's tag is the page it opens, with `renotify` set, so a newer alert about the same thing replaces the older one and still pops up. A Connector opens `/integrations?open=connector:<id>`, an MCP server `/integrations?open=mcp:<name>`, a Server `/servers/<id>`, and every Connection `/sessions`, where the operator asks the agent to fix it; so a newer alert about any Connection replaces the last. A click brings the tab to the front, opens the page and closes the alert. A Session, Connector or MCP server that is gone opens the page with nothing picked.
 14. Send a test alert shows "Test alert from Ops Console" now, whatever is switched on and whatever is in front, asking for permission first, with tag `test` and `renotify`. A click only brings the tab to the front. The line beside it reads the result: sent, blocked, unsupported or failed.
 15. A `role=alert` warning shows on the page when the mode or the health alert wants notifications without permission.
 16. The Alerts pill reads "Alerts blocked" while permission is denied, "Alerts on" when permission is granted and the mode includes notifications or the health alert is on, else "Alerts off". It links to `/settings?tab=notifications`.
@@ -77,7 +77,7 @@ The WebSocket events read, server to client (`shared/src/ws.ts`):
 
 - `session.finished`: `session_id`, `message_id`, `status` (`done` or `failed`; a stop or pause arrives as `done`), `outcome` (`done`, `stopped`, `paused`, `failed`, `rate_limited`, `signed_out`; null on an older event), `started_by` (`operator` or `console`), `state`, `error_code`. A run cut by a daemon restart is written as `interrupted` and sends only `session.updated`.
 - `approval.requested`: `approval_id`, `session_id` (nullable). `question.asked`, `secret.requested`: `session_id`, `request_id`. `session.updated`: `session_id`, `title`, `state`. `session.output`: `session_id`, `message_id`, `part_index`, `part`.
-- `health.changed`: `target` (`connection`, `connector`, `mcp_server`), `id` (an MCP server's name), `name`, `area`, `status`, `detail`, `since`, `recovered`.
+- `health.changed`: `target` (`connection`, `connector`, `mcp_server`, `server`), `id` (an MCP server's name), `name`, `area`, `status`, `detail`, `since`, `recovered`.
 
 Stored keys (`ops-console:` + key):
 
@@ -94,7 +94,7 @@ Stored keys (`ops-console:` + key):
 
 ## UI
 
-- **Settings › Notifications** (`/settings?tab=notifications`, Preferences group; the old `#notifications` and `#screen-reader` anchors redirect here): Session notifications (a dropdown, its refusal shown on its line), Only when a Session needs you, In-app notifications, Volume with Play, Alert when a connection or integration breaks, Alert status with Send a test alert.
+- **Settings › Notifications** (`/settings?tab=notifications`, Preferences group; the old `#notifications` and `#screen-reader` anchors redirect here): Session notifications (a dropdown, its refusal shown on its line), Only when a Session needs you, In-app notifications, Volume with Play, Alert when a connection, integration or server breaks, Alert status with Send a test alert.
 - **Screen reader** section: Screen reader announcements (a dropdown), Screen reader window title (a switch).
 - **Toasts**: top right of every page in the main window; tones success, warning and error.
 

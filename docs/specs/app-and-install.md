@@ -363,8 +363,8 @@ optional window onto that daemon.
     tailnet, which must prove the Ops Console Vite plugin's key, or from a build folder with `index.html`. A native
     trust prompt shows the key's fingerprint for a new address off this machine, and for a saved address, a loopback one
     too, that answers with another key; the first use of a loopback address asks nothing. Only the UI's files change
-    source: `/api`, `/ws`, `/terminals`, `/browser`, `/processes`, `/mcp`, `/oauth` and `/.well-known` stay the
-    daemon's. A server that goes away shows a page with Try again and Use bundled frontend; a folder reloads when its
+    source: `/api`, `/ws`, `/terminals`, `/server-terminals`, `/browser`, `/processes`, `/mcp`, `/oauth` and
+    `/.well-known` stay the daemon's. A server that goes away shows a page with Try again and Use bundled frontend; a folder reloads when its
     `index.html` changes. Restore Bundled Frontend goes back.
 81. On macOS the app can be the default browser. A web page it gets opens a pull request of an imported Repo on its page
     (Settings › Diffs & pull requests › Open pull requests in Ops Console, on by default), else a tab in the open
@@ -452,7 +452,8 @@ optional window onto that daemon.
 ## Settled
 
 - **One port, loopback only**: UI and API on `127.0.0.1:4545` (ADR 0003). `pnpm dev` runs the backend on 4556 and Vite
-  on 4555, proxying `/api`, `/ws`, `/terminals`, `/browser` and `/processes`; its Keychain service is `ops-console-dev`.
+  on 4555, proxying `/api`, `/ws`, `/terminals`, `/server-terminals`, `/browser` and `/processes`; its Keychain service is
+  `ops-console-dev`.
 - **Token**: 32 random bytes, base64url, new each start; REST sends `Authorization: Bearer`, the socket sends
   `["ops-console", "<token>"]` as subprotocols so it stays out of URLs.
 - **Install folder**: `~/.ops-console` (`%LOCALAPPDATA%\ops-console` on Windows) with `versions/<version>` and `current`.

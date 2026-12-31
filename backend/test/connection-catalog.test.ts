@@ -6,7 +6,9 @@ import {
   type ConnectionType,
   catalogEntry,
   importConnectionUrl,
+  portField,
   type ServerPackage,
+  throughServer,
   type WsEvent,
 } from '@ops-console/shared';
 import { afterEach, describe, expect, it } from 'vitest';
@@ -19,6 +21,7 @@ import { joinCommand, splitCommand } from '../src/mcp/command-line';
 import { materialize, parseEnv } from '../src/mcp/launcher';
 import { McpServersModule } from '../src/mcp/mcp-servers.module';
 import { resolvingKeychain } from '../src/secrets/secret-references';
+import { DOOR_HOST, DOOR_PORT, throughDoor } from '../src/servers/door';
 import { type AgentDaemon, api, listen, startAgentDaemon, until } from './agent-fixtures';
 import { FakeConnectionTester } from './fakes/connection-tester';
 import { FakeKeychain } from './fakes/keychain';
@@ -93,6 +96,27 @@ describe('the catalog', () => {
         expect(entry.access, entry.id).toEqual([AccessLevel.None]);
       }
       if (entry.access.length < 3) expect(entry.accessNote, entry.id).not.toBeNull();
+    }
+  });
+
+  it('takes the address of a Server door for every type that can go through a Server', () => {
+    const through = CONNECTION_CATALOG.filter((entry) => throughServer(entry.id));
+    expect(through.map((entry) => entry.id)).toEqual(expect.arrayContaining(['postgres', 'redis', 'clickhouse']));
+    for (const { id, config } of through) {
+      const door = { host: DOOR_HOST, [portField(id) ?? '']: DOOR_PORT };
+      const launch = launchFor({
+        type: id,
+        config: { ...config.parse({ ...SAMPLES[id], host: DOOR_HOST }), ...door },
+        secret: 'pw',
+        access: AccessLevel.Write,
+        launchDir: LAUNCH_DIR,
+      });
+      if (launch === null) throw new Error(`${id} has no launch`);
+      const args = splitCommand(launch.target);
+      expect(JSON.stringify([args, launch.env]), id).toContain(DOOR_PORT);
+      const filled = JSON.stringify(throughDoor(launch.env, args, 40_123));
+      expect(filled, id).toContain('40123');
+      expect(filled, id).not.toMatch(/door_port/);
     }
   });
 

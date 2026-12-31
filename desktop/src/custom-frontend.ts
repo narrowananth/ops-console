@@ -15,7 +15,17 @@ export const BAD_URL =
 export const BAD_FOLDER = 'Enter the full path to a build folder containing index.html.';
 
 /** The daemon's own paths: they always go to the daemon, whatever frontend the window shows. */
-export const DAEMON_PATHS = ['/api', '/ws', '/terminals', '/browser', '/processes', '/mcp', '/oauth', '/.well-known'];
+export const DAEMON_PATHS = [
+  '/api',
+  '/ws',
+  '/terminals',
+  '/server-terminals',
+  '/browser',
+  '/processes',
+  '/mcp',
+  '/oauth',
+  '/.well-known',
+];
 
 export function isDaemonPath(pathname: string): boolean {
   return DAEMON_PATHS.some((prefix) => pathname === prefix || pathname.startsWith(`${prefix}/`));

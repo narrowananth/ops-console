@@ -96,11 +96,11 @@ test('Session notifications are one mode in Settings › General, and choosing n
   await mode.press('Escape');
   await expect(section.getByRole('switch', { name: 'In-app notifications' })).toHaveAttribute('aria-checked', 'false');
   await expect(section).toContainText(
-    'A desktop alert when a Connection, Connector or MCP server stops working, and when it recovers.',
+    'A desktop alert when a Connection, Connector, MCP server or Server stops working, and when it recovers.',
   );
   await pick(mode, 'Notifications with sound');
   await section.getByRole('switch', { name: 'In-app notifications' }).click();
-  await section.getByRole('switch', { name: 'Alert when a connection or integration breaks' }).click();
+  await section.getByRole('switch', { name: 'Alert when a connection, integration or server breaks' }).click();
   await expect.poll(() => stored(page, MODE)).toBe('"notifications-and-sound"');
   await expect.poll(() => stored(page, 'ops-console:notify.in-app')).toBe('true');
   await expect.poll(() => stored(page, HEALTH)).toBe('true');
