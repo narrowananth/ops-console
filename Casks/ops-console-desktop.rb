@@ -1,9 +1,9 @@
 cask "ops-console-desktop" do
   arch arm: "arm64", intel: "x64"
 
-  version "3.1.4"
-  sha256 arm:   "d1a2c0958ea5640495013ab88e622a6f6031e28f89595ef65ff23a46b08db55e",
-         intel: "9cae374b21713b45a898f9fbb4c506247a71bde02728de0102290f5a6d49845f"
+  version "3.2.4"
+  sha256 arm:   "0a66d0ffc8f338873c853b5a9326595a687e872240742dc4af2558ece9517e57",
+         intel: "c6d261307b303e4d241eba3d4267aaf548f4111be8292962fa1f5a3549bb19b0"
 
   url "https://github.com/narrowananth/ops-console/releases/download/v#{version}/ops-console-desktop-mac-#{arch}.dmg"
   name "Ops Console"
