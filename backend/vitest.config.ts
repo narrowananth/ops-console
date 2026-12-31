@@ -54,7 +54,14 @@ export default defineConfig({
       },
       {
         extends: true,
-        test: { ...shared, name: 'alone', include: [...CHROME, ...TIMED], maxWorkers: 1, sequence: { groupOrder: 2 } },
+        test: {
+          ...shared,
+          name: 'alone',
+          include: [...CHROME, ...TIMED],
+          globalSetup: ['test/chrome-copy.setup.ts'],
+          maxWorkers: 1,
+          sequence: { groupOrder: 2 },
+        },
       },
     ],
   },

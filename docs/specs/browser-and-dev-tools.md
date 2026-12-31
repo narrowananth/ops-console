@@ -194,6 +194,14 @@ operator's databases through Connections and hand rows back as tables.
 51. On macOS a Chrome whose app names a framework version not yet on disk is not started, and a launch macOS kills for a
     missing library is not retried until the running Chrome changes; the tab is refused with "Google Chrome has an update
     waiting. Relaunch Chrome, then try again."
+    Tabs and page previews run the console's own copy of the Chrome app, `chrome/<version>/` in the data folder, which
+    shares its disk space with the original. The daemon makes the copy at start, or at the first launch after Chrome
+    updates, and starts it once with `--version`, because macOS scans a new app for up to a minute at its first start.
+    Until the copy is ready, and when it cannot be made, the original runs; when macOS kills that one, the copy still
+    gets its try once it is ready. The next daemon start deletes the copies of other versions. Every other Google Chrome
+    on the Mac links a temporary copy to the original app and deletes it on exit, and macOS can then kill a Chrome being
+    started from the original and show its crash dialog. The console's Chromes make no such copy (`MacAppCodeSignClone`
+    off). A Chrome named by `OPS_CONSOLE_CHROME_PATH` runs from where it is.
 52. One Chrome per Session, on the folder of its cookie profile. A Session's Chrome with no viewer and no agent call for
     10 minutes closes with its tabs; closing the last tab leaves it running until then. Deleting a Session closes its
     tabs, stops its processes and removes its profile folders. The daemon exiting kills Chrome; at start it ends any

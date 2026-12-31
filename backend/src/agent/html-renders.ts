@@ -16,7 +16,7 @@ import {
 } from '@ops-console/shared';
 import { and, asc, eq } from 'drizzle-orm';
 import type { Browser } from 'playwright-core';
-import { chromeSandbox, findChrome, startFailure } from '../browser/browser-options';
+import { chromeSandbox, disableFeatures, findChrome, ownChrome, startFailure } from '../browser/browser-options';
 import { DATA_DIR } from '../common/data-dir';
 import { ApiError } from '../common/errors';
 import { htmlRenders } from '../db/schema';
@@ -589,12 +589,21 @@ export class HtmlRenders {
         const { chromium } = await import('playwright-core');
         browser = await chromium
           .launch({
-            executablePath: executable,
+            executablePath: await ownChrome(executable, this.dataDir),
             headless: true,
             chromiumSandbox: chromeSandbox(),
             proxy: { server: proxy.url },
-            // WebRTC sends UDP past a proxy unless told otherwise.
-            args: ['--webrtc-ip-handling-policy=disable_non_proxied_udp'],
+            args: [
+              // WebRTC sends UDP past a proxy unless told otherwise.
+              '--webrtc-ip-handling-policy=disable_non_proxied_udp',
+              // The entries of Playwright's own list that change how a page loads: `page.route` breaks redirects without two.
+              disableFeatures(
+                'HttpsUpgrades',
+                'PaintHolding',
+                'AvoidCorsURLLoaderRestartOnRedirect',
+                'BlockOriginHeaderModificationOnRedirect',
+              ),
+            ],
           })
           .catch((error: unknown) => {
             throw new ApiError(503, ErrorCode.ChromeMissing, startFailure(error));
