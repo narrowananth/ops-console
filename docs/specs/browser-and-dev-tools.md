@@ -177,6 +177,7 @@ operator's databases through Connections and hand rows back as tables.
 
 46. Frames reach the panel on `/browser/:tabId`. The address carries `w`, `h` and `dpr`, so the first frame is at the
     viewer's size; nothing is drawn before it, and a tab shown a moment ago draws its last frame at once when sizes match.
+    Chrome may send no frame of the page after a pick's crop, so the daemon then takes one screenshot for the panel.
 47. A Fill page asks for the stage's size at most once per frame drawn; the daemon takes the newest size when Chrome is
     free, so a drag of any splitter or window edge shows the page laid out again as it goes.
 48. Two browsers on one Session see the same tabs and terminals. A tab takes the size of whichever viewer sent input last.

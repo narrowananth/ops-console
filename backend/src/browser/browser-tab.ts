@@ -251,10 +251,12 @@ export class BrowserTab {
   private takeover: Fill | null = null;
   private readonly viewerSizes = new Map<WebSocket, Fill>();
   private screencasting = false;
-  /** Counts size changes; `framedSeq` is the one the newest frame sent to viewers was taken at. */
+  /** Counts size changes; `framedSeq` is the one the newest frame sent to viewers was taken at, -1 since a crop. */
   private sizeSeq = 0;
   private framedSeq = 0;
   private settling: NodeJS.Timeout | undefined;
+  /** An element pick took a crop, and no still has been taken since. */
+  private cropped = false;
   private touch: boolean | null = null;
   /** Resolvers of the turns that wait for the next frame of the page's size. */
   private frameWaiters: (() => void)[] = [];
@@ -304,7 +306,11 @@ export class BrowserTab {
     this.picker = new ElementPicker({
       cdp,
       size: () => this.size,
-      turn: (work) => this.turn(work),
+      turn: (work) => {
+        this.cropped = true;
+        this.framedSeq = -1;
+        return this.turn(work).finally(() => this.settle());
+      },
     });
     this.listen();
   }
@@ -479,6 +485,12 @@ export class BrowserTab {
       const ack = () => this.cdp.send('Page.screencastFrameAck', { sessionId }).catch(() => {});
       if (!ofPage) {
         void ack();
+        // Chrome counts it as the page's newest frame, so the still after a crop waits for it. One still per crop: the
+        // frames of a still cannot ask for the next.
+        if (this.cropped) {
+          this.framedSeq = -1;
+          this.settle();
+        }
         return;
       }
       // Chrome sends the next frame after this ack, so a slow viewer slows the page down instead of queueing frames. On a
@@ -859,6 +871,10 @@ export class BrowserTab {
       await this.startScreencast();
       await framed;
     }
+    this.settle();
+  }
+
+  private settle(): void {
     clearTimeout(this.settling);
     this.settling = setTimeout(() => void this.refreshStill(), SETTLE_MS);
     this.settling.unref();
@@ -931,9 +947,13 @@ export class BrowserTab {
     }));
   }
 
-  /** A page that has stopped changing may send no frame after a size change: it gets one screenshot, unless a frame came. */
+  /**
+   * Chrome may send no frame of a page that has stopped changing after a size change or a crop: the viewers get one
+   * screenshot, unless a frame came.
+   */
   private async refreshStill(): Promise<void> {
     if (this.viewers.size === 0 || this.dead || this.framedSeq === this.sizeSeq) return;
+    this.cropped = false;
     const seq = this.sizeSeq;
     const shot = await this.still().catch(() => null);
     // A size that came meanwhile has its own timer.

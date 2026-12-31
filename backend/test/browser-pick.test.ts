@@ -1,3 +1,4 @@
+import type { EventEmitter } from 'node:events';
 import { existsSync } from 'node:fs';
 import { createServer, type Server } from 'node:http';
 import type { AddressInfo } from 'node:net';
@@ -457,6 +458,22 @@ describe.runIf(chromePath)('element pick over the page stream', () => {
       (n) => n > count,
       'a frame after the reload',
     );
+  });
+
+  it('shows the page after a pick, though Chrome sends no frame of it after the crop', async () => {
+    const h = await start();
+    const { x, y } = await h.centre('buy');
+    const { cdp } = h.tab as unknown as { cdp: EventEmitter };
+    const emit = cdp.emit.bind(cdp);
+    cdp.emit = (event, ...values) => event === 'Page.screencastFrame' || emit(event, ...values);
+    const count = h.frames.length;
+    await h.taken(x, y);
+    await until(
+      async () => h.frames.length,
+      (n) => n > count,
+      'a frame after the crop',
+    );
+    expect(jpegSize(Buffer.from(h.frames.at(-1)?.jpeg ?? []))).toEqual({ width: 1280, height: 800 });
   });
 
   it('ignores a click on the page body and a pick from a viewer that is not in pick mode', async () => {
