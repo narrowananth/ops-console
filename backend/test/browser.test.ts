@@ -1164,12 +1164,19 @@ describe.skipIf(!chromePath)('Session browser in a real Chrome', () => {
       expect(await colours((await h.tools.screenshot(session, created.id)).base64)).toEqual(['green', 'blue']);
       // A page that has stopped changing sends no frame, so a viewer that connects is shown a screenshot.
       const viewer = await watch(h.daemon, created.id);
-      const [frame] = await until(
-        () => viewer.frames,
-        (frames) => frames.length > 0,
-        'the first frame',
+      // On a busy machine Chrome's stream can open with a white frame, before the page is drawn on it.
+      const drawn = await until(
+        async () => {
+          for (const { jpeg } of viewer.frames) {
+            const shown: string[] = await colours(Buffer.from(jpeg).toString('base64'));
+            if (shown.some((colour) => colour !== 'white')) return shown;
+          }
+          return [];
+        },
+        (shown) => shown.length > 0,
+        'the first drawn frame',
       );
-      expect(await colours(Buffer.from(frame?.jpeg ?? []).toString('base64'))).toEqual(['green', 'blue']);
+      expect(drawn).toEqual(['green', 'blue']);
     });
 
     it('scrolls at once under a swipe of 150 wheel events, and a click after them still lands', async () => {

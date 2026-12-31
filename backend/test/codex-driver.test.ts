@@ -62,6 +62,11 @@ async function start(plan = 'plus', options: Partial<Parameters<typeof startAgen
         .filter(Boolean)
         .map((line) => JSON.parse(line)),
     sent: async (method: string) => (await codex.log()).filter((one) => one.method === method),
+    /** The arguments of each run's app-server. A short-lived one, such as a usage read's, names no model provider. */
+    runArgs: async () =>
+      (await codex.log())
+        .flatMap((one) => ('start' in one ? [(one.start as { args: string[] }).args] : []))
+        .filter((args) => args.some((arg) => arg.startsWith('model_provider='))),
   };
   return { daemon, accountId, codex, state };
 }
@@ -866,8 +871,7 @@ describe('a Codex run on pull request code', () => {
   it('trusts nothing in its folder and reads no project document, unlike a chat', async () => {
     const { daemon, codex } = await start();
     await codex.script([[{ text: 'Hello.' }], [{ text: 'Reviewed.' }]]);
-    const argsOfLast = async () =>
-      (await codex.log()).flatMap((one) => ('start' in one ? [one.start as { args: string[] }] : [])).at(-1)?.args;
+    const argsOfLast = async () => (await codex.runArgs()).at(-1);
     const id = daemon.createSession({ model: Model.GptAstra, access_mode: AccessMode.Full });
     await converse(daemon, id, 'hi');
     expect((await argsOfLast())?.join('\n')).not.toMatch(/trust_level|project_doc_max_bytes/);
@@ -883,11 +887,7 @@ describe('a Codex run on pull request code', () => {
   it('keeps Codex’s memories off, as a Verification does, whatever a config file says', async () => {
     const { daemon, codex } = await start();
     await codex.script([[{ text: 'Hello.' }], [{ text: 'Reviewed.' }], [{ text: 'Verified.' }]]);
-    const memories = async () =>
-      (await codex.log())
-        .flatMap((one) => ('start' in one ? [one.start as { args: string[] }] : []))
-        .at(-1)
-        ?.args.filter((arg) => arg.includes('memories'));
+    const memories = async () => (await codex.runArgs()).at(-1)?.filter((arg) => arg.includes('memories'));
     const id = daemon.createSession({ model: Model.GptAstra, access_mode: AccessMode.Full });
     await converse(daemon, id, 'hi');
     expect(await memories()).toEqual([]);

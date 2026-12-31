@@ -803,9 +803,15 @@ test('a video streams from its address with a Media ticket, and a stop on an exp
 }) => {
   await open(page, '', { 'clip.webm': { body: 'not really a video', modified_at: T1 } });
   const asked: unknown[] = [];
-  await page.route('**/api/media-tickets', (route) => {
-    asked.push(route.request().postDataJSON());
-    return route.fulfill({ json: { data: { ticket: `t${asked.length}`, expires_at: T2 } } });
+  // The second refusal takes the video off the page, so its ticket waits until the test has seen the video.
+  let renew = () => {};
+  const seen = new Promise<void>((resolve) => {
+    renew = resolve;
+  });
+  await page.route('**/api/media-tickets', async (route) => {
+    const count = asked.push(route.request().postDataJSON());
+    if (count > 1) await seen;
+    return route.fulfill({ json: { data: { ticket: `t${count}`, expires_at: T2 } } });
   });
   const loads: string[] = [];
   await page.route(/\/api\/sessions\/s1\/outputs\/clip\.webm/, (route) => {
@@ -819,6 +825,7 @@ test('a video streams from its address with a Media ticket, and a stop on an exp
     'src',
     /\/api\/sessions\/s1\/outputs\/clip\.webm\?media_ticket=t/,
   );
+  renew();
   expect(asked[0]).toEqual({ path: '/api/sessions/s1/outputs/clip.webm' });
   // Refused, it asks for a fresh ticket once; refused again, it says so.
   await expect(viewer.getByRole('alert')).toHaveText('Could not open the file: The file could not be played.');
