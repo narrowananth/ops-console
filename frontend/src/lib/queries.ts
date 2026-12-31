@@ -2831,11 +2831,18 @@ export const latestZoom = (tab: Tab): number => zoomAsked.get(tab.id)?.zoom ?? t
 
 /** An address, an action (back, forward, reload, stop), a zoom or a viewport for one tab. */
 export function usePatchTab(sessionId: string) {
+  const client = useQueryClient();
   const storeTab = useStoreTab(sessionId);
+  const cachedTab = (tabId: string) =>
+    client.getQueryData<BrowserState>(queryKeys.browser(sessionId))?.tabs.find((tab) => tab.id === tabId);
   const { mutate } = useMutation({
     mutationFn: ({ tabId, body }: { tabId: string; body: PatchTabBody }) =>
       apiSend('PATCH', `/browser/tabs/${tabId}`, body, tabResponse).then((b) => b.data),
-    onSuccess: storeTab,
+    onMutate: ({ tabId }) => ({ before: cachedTab(tabId) }),
+    // The answer is the tab as the change began. News the page stream brought since then is newer.
+    onSuccess: (tab, { tabId }, { before }) => {
+      if (cachedTab(tabId) === before) storeTab(tab);
+    },
     onSettled: (_tab, _error, { tabId, body }) => {
       if (zoomAsked.get(tabId) === body) zoomAsked.delete(tabId);
     },

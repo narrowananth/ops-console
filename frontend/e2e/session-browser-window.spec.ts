@@ -109,6 +109,38 @@ test('a tab opens in a window of its own, at the window size, and the panel step
   await expect(panel.getByText('This tab is open in its own window.')).toHaveCount(0);
 });
 
+test('a window keeps the reloaded page when the answer to Reload arrives after it', async ({ page, request }) => {
+  needsChrome();
+  const { panel } = await openPanelOn(page, request, `${origin}/`);
+  const [popup] = await Promise.all([
+    page.waitForEvent('popup'),
+    panel.getByRole('button', { name: 'Open in a window' }).click(),
+  ]);
+  const canvas = popup.locator('canvas');
+  await expect(canvas).toBeVisible();
+  await clickUntil(popup, canvas, 'br', /hit-br/);
+
+  // The daemon answers as the reload starts, with the old title; the answer waits here until the page is back.
+  let release = () => {};
+  const held = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  await popup.route('**/api/browser/tabs/*', async (route) => {
+    const response = await route.fetch();
+    await held;
+    await route.fulfill({ response });
+  });
+  const answered = popup.waitForResponse((response) => response.request().method() === 'PATCH');
+  await popup.getByRole('button', { name: 'Reload' }).click();
+  await expect(popup).toHaveTitle(/Corners/, { timeout: 20_000 });
+  release();
+  const answer = (await (await answered).json()) as { data: { title: string } };
+  expect(answer.data.title).toBe('hit-br');
+  await popup.evaluate(() => new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done))));
+  expect(await popup.title()).toMatch(/Corners/);
+  await expect(popup.getByRole('button', { name: 'Reload' })).toBeVisible();
+});
+
 test('Bring it back closes the window and the panel draws the tab again (37)', async ({ page, request }) => {
   needsChrome();
   const { panel } = await openPanelOn(page, request, `${origin}/`);
