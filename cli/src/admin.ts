@@ -106,8 +106,9 @@ export async function readPassword(prompt: string): Promise<string | null | unde
       // A terminal that closed meanwhile; the read below ends too.
     }
   };
-  write(prompt);
+  // Before the prompt, so an answer pasted the moment it shows is not echoed.
   input.setRawMode(true);
+  write(prompt);
   const value = await new Promise<string | undefined>((resolve) => {
     let typed: string[] = [];
     input.on('data', (chunk: Buffer) => {

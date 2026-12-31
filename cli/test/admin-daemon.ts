@@ -21,8 +21,6 @@ export async function fakeAdminDaemon(initial: AdminStateName = 'waiting_for_pas
     state: initial as AdminStateName,
     problem: null as string | null,
     requests: 0,
-    /** `GET /machine/admin`: the CLI's last request before it asks for the password. */
-    reads: 0,
     passwords: [] as string[],
     puts: [] as boolean[],
   };
@@ -44,7 +42,6 @@ export async function fakeAdminDaemon(initial: AdminStateName = 'waiting_for_pas
         return send(200, { data: { status: 'ok', version: '1.0.0', started_at: new Date().toISOString() } });
       }
       if (request.url !== '/api/machine/admin') return send(404, { error: { code: 'not_found', message: 'no' } });
-      if (request.method === 'GET') state.reads++;
       if (request.method === 'PUT') {
         const { on, password, record_only } = JSON.parse(body) as {
           on: boolean;
@@ -102,36 +99,46 @@ export async function cli(
     child.stderr.on('data', (chunk) => {
       stderr += chunk;
     });
-    child.on('exit', (code) => resolve({ code, stdout, stderr }));
+    child.on('close', (code) => resolve({ code, stdout, stderr }));
     if (typeof input === 'string') child.stdin.end(input);
     else input().then((text) => child.stdin.end(text), reject);
   });
 }
 
 /**
- * The CLI on a pseudo-terminal, through `script`, typing `keys` a moment after it starts: what it prints there is what
- * the operator sees, echoed input included. The keys reach `script` through a shell pipe; macOS's `script` refuses the
- * sockets Node gives a child for stdin.
+ * The CLI on a pseudo-terminal, through `script`, typing `keys` once it asks for the password: what it prints there is
+ * what the operator sees, echoed input included. `keys` that is a function runs while the CLI waits for them. They reach
+ * `script` through `cat`; macOS's `script` refuses the sockets Node gives a child for stdin.
  */
-export async function cliOnTerminal(dataDir: string, args: string[], keys: string): Promise<Result> {
-  const typed = '(sleep 1.5; printf "%s" "$KEYS"; sleep 3)';
+export async function cliOnTerminal(
+  dataDir: string,
+  args: string[],
+  keys: string | (() => Promise<string>),
+): Promise<Result> {
   const pipeline =
     process.platform === 'darwin'
-      ? `${typed} | script -q /dev/null "$@"`
-      : `${typed} | script -qec "$(printf '%q ' "$@")" /dev/null`;
+      ? `script -q /dev/null "$@" < <(cat)`
+      : `script -qec "$(printf '%q ' "$@")" /dev/null < <(cat)`;
   const isolated = await isolatedEnv();
-  return new Promise((resolve) => {
+  return new Promise((resolve, reject) => {
     const child = spawn('bash', ['-c', pipeline, 'bash', process.execPath, CLI, ...args], {
-      env: { ...isolated, OPS_CONSOLE_DATA_DIR: dataDir, KEYS: keys },
+      env: { ...isolated, OPS_CONSOLE_DATA_DIR: dataDir },
       detached: true,
     });
     let stdout = '';
+    let asked = false;
     child.stdout.on('data', (chunk) => {
       stdout += chunk;
+      if (asked || !stdout.includes('sudo password for')) return;
+      asked = true;
+      if (typeof keys === 'string') child.stdin.write(keys);
+      else keys().then((text) => child.stdin.write(text), reject);
     });
     child.stderr.on('data', (chunk) => {
       stdout += chunk;
     });
-    child.on('exit', (code) => resolve({ code, stdout, stderr: '' }));
+    // `cat` waits for more keys until its input ends.
+    child.on('exit', () => child.stdin.end());
+    child.on('close', (code) => resolve({ code, stdout, stderr: '' }));
   });
 }

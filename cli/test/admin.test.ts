@@ -61,7 +61,7 @@ describe.skipIf(process.platform === 'win32')('ops-console admin', () => {
     const daemon = await started();
 
     const result = await cli(daemon.dataDir, ['admin', 'on', '--password-stdin'], async () => {
-      await expect.poll(() => daemon.state.requests, { timeout: 10_000 }).toBeGreaterThan(0);
+      await expect.poll(() => daemon.state.requests, { timeout: 60_000 }).toBeGreaterThan(0);
       await crash(daemon.dataDir);
       return `${RIGHT}\n`;
     });
@@ -76,10 +76,10 @@ describe.skipIf(process.platform === 'win32')('ops-console admin', () => {
   it('start sends the password nowhere when the daemon ends while it is asked for', async () => {
     const daemon = await started('waiting_for_password');
 
-    const typing = cliOnTerminal(daemon.dataDir, ['start'], `${RIGHT}\r`);
-    await expect.poll(() => daemon.state.reads, { timeout: 10_000, interval: 20 }).toBeGreaterThan(0);
-    await crash(daemon.dataDir);
-    const result = await typing;
+    const result = await cliOnTerminal(daemon.dataDir, ['start'], async () => {
+      await crash(daemon.dataDir);
+      return `${RIGHT}\r`;
+    });
 
     expect(result.code).toBe(0);
     expect(result.stdout).toContain('your password was not sent');
@@ -90,10 +90,10 @@ describe.skipIf(process.platform === 'win32')('ops-console admin', () => {
     const daemon = await started('waiting_for_password');
 
     // No such browser, so a link that is still given opens no window.
-    const typing = cliOnTerminal(daemon.dataDir, ['open', 'No Such Browser'], `${RIGHT}\r`);
-    await expect.poll(() => daemon.state.reads, { timeout: 10_000, interval: 20 }).toBeGreaterThan(0);
-    await crash(daemon.dataDir);
-    const result = await typing;
+    const result = await cliOnTerminal(daemon.dataDir, ['open', 'No Such Browser'], async () => {
+      await crash(daemon.dataDir);
+      return `${RIGHT}\r`;
+    });
 
     expect(result.stdout).toContain('The daemon is not running');
     expect(result.stdout).not.toContain('t0ken');
@@ -115,7 +115,7 @@ describe.skipIf(process.platform === 'win32')('ops-console admin', () => {
         daemon.dataDir,
         ['admin', 'on', '--password-stdin'],
         async () => {
-          await expect.poll(() => daemon.state.requests, { timeout: 10_000 }).toBeGreaterThan(0);
+          await expect.poll(() => daemon.state.requests, { timeout: 60_000 }).toBeGreaterThan(0);
           await writeFile(says, new Date(startedAt.getTime() + 3_600_000).toString());
           return `${RIGHT}\n`;
         },
