@@ -150,8 +150,8 @@ test.describe('Markdown', () => {
 test.describe('Markdown on a pull request', () => {
   const REPO = 'https://bitbucket.org/example/checkout-api';
   const refs: HostRefs = {
-    commitUrl: (sha) => `${REPO}/commits/${sha}`,
-    pullUrl: (number) => `${REPO}/pull-requests/${number}`,
+    commitBase: `${REPO}/commits/`,
+    pullBase: `${REPO}/pull-requests/`,
     people: ['Ananth', 'Ananth Samuel'],
     logins: false,
   };
@@ -188,6 +188,13 @@ test.describe('Markdown on a pull request', () => {
       { t: 'text', text: 'Follows ' },
       { t: 'link', href: `${REPO}/pull-requests/12`, children: [{ t: 'text', text: '#12' }] },
       { t: 'text', text: ', not a#3.' },
+    ]);
+  });
+
+  test('a host address that is not http or https links no hash and no number', () => {
+    const text = `Fixed in ${SHA} for #12`;
+    expect(inline(text, { ...refs, commitBase: 'javascript:commit/', pullBase: 'javascript:pull/' })).toEqual([
+      { t: 'text', text },
     ]);
   });
 
@@ -269,8 +276,8 @@ test.describe('Markdown limits', () => {
     });
 
   const pullRequest: HostRefs = {
-    commitUrl: (sha) => `https://github.com/example/app/commit/${sha}`,
-    pullUrl: (number) => `https://github.com/example/app/pull/${number}`,
+    commitBase: 'https://github.com/example/app/commit/',
+    pullBase: 'https://github.com/example/app/pull/',
     people: ['Ananth', 'Ananth Samuel'],
     logins: true,
   };
