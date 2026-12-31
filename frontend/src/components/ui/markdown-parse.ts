@@ -26,8 +26,10 @@ export type Inline =
  * and `@Name` for a person on the pull request, or any `@login` where `logins` is on, reads as a chip.
  */
 export type HostRefs = {
-  commitUrl: ((sha: string) => string) | null;
-  pullUrl: ((number: number) => string) | null;
+  /** The host's address for a commit up to its hash, such as `https://github.com/example/app/commit/`. */
+  commitBase: string | null;
+  /** The same for a pull request, up to its number. */
+  pullBase: string | null;
   /** Names `@Name` may match. */
   people: readonly string[];
   /** GitHub's `@login`: on GitHub any `@word` is a mention; on Bitbucket a name has spaces and comes from `people`. */
@@ -226,17 +228,17 @@ const inPath = (char: string | undefined) => char === '/' || char === '.';
 function refAt(text: string, at: number, scan: Scan, refs: HostRefs): [Inline[], number] | null {
   const char = text[at] ?? '';
   if (scan.rawOpen > 0 || at < scan.addressSkip || isWord(text[at - 1])) return null;
-  if (refs.commitUrl && /[0-9a-f]/.test(char) && !inPath(text[at - 1])) {
+  if (refs.commitBase && /[0-9a-f]/.test(char) && !inPath(text[at - 1])) {
     const sha = sticky(SHA, text, at)?.[0];
-    if (sha && /[a-f]/.test(sha) && /\d/.test(sha)) {
-      const href = safeHref(refs.commitUrl(sha));
-      if (href) return [[{ t: 'commit', sha: sha.slice(0, 7), href }], sha.length];
-    }
+    if (sha && /[a-f]/.test(sha) && /\d/.test(sha))
+      return [[{ t: 'commit', sha: sha.slice(0, 7), href: refs.commitBase + sha }], sha.length];
   }
-  if (refs.pullUrl && char === '#') {
+  if (refs.pullBase && char === '#') {
     const pull = sticky(PULL, text, at);
-    const href = pull ? safeHref(refs.pullUrl(Number(pull[1]))) : null;
-    if (pull && href) return [[{ t: 'link', href, children: [{ t: 'text', text: pull[0] }] }], pull[0].length];
+    if (pull) {
+      const href = refs.pullBase + Number(pull[1]);
+      return [[{ t: 'link', href, children: [{ t: 'text', text: pull[0] }] }], pull[0].length];
+    }
   }
   if (char === '@') {
     const name = refs.people.find((person) => text.startsWith(person, at + 1) && !isWord(text[at + 1 + person.length]));
@@ -653,9 +655,16 @@ export function parseMarkdown(source: string, refs: HostRefs | null = null, math
   const people = refs
     ? [...new Set(refs.people)].filter((name) => name !== '').sort((a, b) => b.length - a.length)
     : [];
+  // Checked here, once: a text may hold hundreds of thousands of `#123`, and a hash or number adds nothing to check.
+  const checked = refs && {
+    ...refs,
+    people,
+    commitBase: refs.commitBase && safeHref(refs.commitBase),
+    pullBase: refs.pullBase && safeHref(refs.pullBase),
+  };
   readingMath = math;
   try {
-    return parseLines(source.replace(/\r\n?/g, '\n').split('\n'), refs && { ...refs, people });
+    return parseLines(source.replace(/\r\n?/g, '\n').split('\n'), checked);
   } finally {
     readingMath = false;
   }

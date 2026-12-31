@@ -44,8 +44,8 @@ export function pullRequestRefs(pr: PullRequestDetail): HostRefs {
   const page = REPO_PAGE[pr.host];
   const repo = page?.pattern.exec(pr.url)?.[1];
   return {
-    commitUrl: page && repo ? (sha) => `${repo}/${page.commit}/${sha}` : null,
-    pullUrl: page?.pull && repo ? (number) => `${repo}/${page.pull}/${number}` : null,
+    commitBase: page && repo ? `${repo}/${page.commit}/` : null,
+    pullBase: page?.pull && repo ? `${repo}/${page.pull}/` : null,
     people: [pr.author, ...pr.approved_by, ...pr.comments.map((comment) => comment.author)],
     logins: pr.host === GitHost.Github,
   };
