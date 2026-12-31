@@ -24,6 +24,8 @@ const windowsEnv = (): Record<string, string> => {
 
 const shared = {
   testTimeout: fromEnv('OPS_CONSOLE_TEST_TIMEOUT_MS', 60_000),
+  // Vitest goes on to the next test when a hook runs out of time, and the hook, still running, stops that test's servers.
+  hookTimeout: fromEnv('OPS_CONSOLE_TEST_TIMEOUT_MS', 60_000),
   // A slow runner fails one test once; a second attempt tells that from a real failure.
   retry: fromEnv('OPS_CONSOLE_TEST_RETRY', process.env.CI ? 1 : 0),
   env: {
