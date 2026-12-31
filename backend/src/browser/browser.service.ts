@@ -35,12 +35,16 @@ import {
   chromeFrameworkMissing,
   chromeSandbox,
   DEFAULT_IDLE_MS,
+  disableFeatures,
+  dropOldChromes,
   findChrome,
   missingLibrary,
   openInDefaultBrowser,
+  ownChrome,
   runningChromeVersions,
   runningProcesses,
   startFailure,
+  stopCopies,
 } from './browser-options';
 import { BrowserProfiles, cookieKey } from './browser-profiles';
 import { BrowserTab, type TabHooks } from './browser-tab';
@@ -90,7 +94,7 @@ const LAUNCH_ARGS = [
   '--disable-background-networking',
   '--disable-sync',
   '--disable-default-apps',
-  '--disable-features=Translate,MediaRouter,OptimizationHints',
+  disableFeatures(),
   '--password-store=basic',
   // A headless screen is 1x and screencast frames never exceed it; 2x lets a Retina panel get 2x frames.
   '--force-device-scale-factor=2',
@@ -129,8 +133,8 @@ export class BrowserService implements OnModuleInit, OnModuleDestroy {
   private readonly slots = new Map<string, Slot>();
   private readonly byId = new Map<string, BrowserTab>();
   private readonly idleMs: number;
-  /** The Chrome processes running when a launch died for a missing library: none is tried again until they change. */
-  private refusedWith: string | null = null;
+  /** The Chrome that died for a missing library, and the versions running then: it is not tried again until they change. */
+  private refusedWith: { executable: string; versions: string } | null = null;
   /** The sweep for Chromes an earlier daemon left behind. A Chrome starts after it, on a profile nothing holds. */
   private orphansEnded: Promise<unknown> = Promise.resolve();
   private readonly importer: CookieImporter;
@@ -153,11 +157,16 @@ export class BrowserService implements OnModuleInit, OnModuleDestroy {
       return this.dropSession(id);
     });
     // Not awaited: Windows lists its processes through PowerShell, and the port would open that much later.
-    this.orphansEnded = killOrphanChromes(this.dataDir);
+    const chrome = findChrome(this.options.chromePath);
+    this.orphansEnded = killOrphanChromes(this.dataDir)
+      .then(() => dropOldChromes(chrome, this.dataDir))
+      .catch((error: unknown) => this.logger.warn(`could not delete an old copy of Chrome: ${String(error)}`));
+    // Begins the copy now, so it is ready by the time a tab opens.
+    if (chrome !== null) void this.orphansEnded.then(() => ownChrome(chrome, this.dataDir));
   }
 
   async onModuleDestroy(): Promise<void> {
-    await Promise.all([...this.slots.values()].map((slot) => this.stop(slot)));
+    await Promise.all([...[...this.slots.values()].map((slot) => this.stop(slot)), stopCopies(this.dataDir)]);
   }
 
   chrome(): ChromeState {
@@ -289,14 +298,17 @@ export class BrowserService implements OnModuleInit, OnModuleDestroy {
 
   /**
    * Throws while Chrome has an update waiting: its app names a framework that is not on disk, or a launch died for a
-   * missing library and the versions the running Chromes load have not changed since: Chrome was not relaunched.
+   * missing library and the versions the running Chromes load have not changed since: Chrome was not relaunched. When the
+   * original died, the console's copy still gets its try once it is ready.
    */
   private async refuseWhileUpdateWaits(): Promise<void> {
     const executable = findChrome(this.options.chromePath);
     if (executable === null) return;
     const waiting =
       (await chromeFrameworkMissing(executable)) ||
-      (this.refusedWith !== null && this.refusedWith === (await this.chromes(executable)));
+      (this.refusedWith !== null &&
+        this.refusedWith.executable === (await ownChrome(executable, this.dataDir)) &&
+        this.refusedWith.versions === (await this.chromes(executable)));
     if (waiting) throw new ApiError(503, ErrorCode.ChromeUpdateWaiting, UPDATE_WAITING);
     this.refusedWith = null;
   }
@@ -319,10 +331,12 @@ export class BrowserService implements OnModuleInit, OnModuleDestroy {
     const fresh = this.orphansEnded.then(() =>
       slot.choice === INCOGNITO_PROFILE ? rm(slot.profile, { recursive: true, force: true }) : undefined,
     );
-    return Promise.all([import('playwright-core'), fresh])
-      .then(([{ chromium }]) =>
+    const found = findChrome(this.options.chromePath);
+    const started = fresh.then(() => (found === null ? undefined : ownChrome(found, this.dataDir)));
+    return Promise.all([import('playwright-core'), started])
+      .then(([{ chromium }, executablePath]) =>
         chromium.launchPersistentContext(slot.profile, {
-          executablePath: findChrome(this.options.chromePath) ?? undefined,
+          executablePath,
           headless: true,
           chromiumSandbox: chromeSandbox(),
           acceptDownloads: false,
@@ -341,9 +355,9 @@ export class BrowserService implements OnModuleInit, OnModuleDestroy {
         slot.context = null;
         if (slot.tabs.length === 0) this.slots.delete(slot.sessionId);
         const message = error instanceof Error ? error.message : String(error);
-        const executable = findChrome(this.options.chromePath);
-        if (missingLibrary(message) && executable !== null) {
-          this.refusedWith = await this.chromes(executable);
+        const executable = await started.catch(() => undefined);
+        if (missingLibrary(message) && found !== null && executable !== undefined) {
+          this.refusedWith = { executable, versions: await this.chromes(found) };
           throw new ApiError(503, ErrorCode.ChromeUpdateWaiting, UPDATE_WAITING);
         }
         throw new ApiError(503, ErrorCode.ChromeMissing, startFailure(error));

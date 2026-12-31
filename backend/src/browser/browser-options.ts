@@ -1,8 +1,9 @@
 import { existsSync } from 'node:fs';
-import { readdir, readFile } from 'node:fs/promises';
+import { mkdir, readdir, readFile, rename, rm } from 'node:fs/promises';
 import path from 'node:path';
+import { Logger } from '@nestjs/common';
 import { chromeCandidates } from '@ops-console/shared';
-import { findOnPath, openExternal } from '../common/platform';
+import { execProgram, findOnPath, openExternal } from '../common/platform';
 import { commandLines } from '../processes/process-tree';
 import type { CookieImportOptions } from './cookie-import';
 
@@ -33,16 +34,102 @@ async function frameworkVersions(executable: string): Promise<string | null> {
   return found === undefined ? null : path.join(frameworks, found, 'Versions');
 }
 
+/** The version a Chrome app names, and whether its framework is on disk; `null` for an executable outside such an app. */
+async function namedVersion(executable: string): Promise<{ version: string; onDisk: boolean } | null> {
+  const versions = await frameworkVersions(executable);
+  if (versions === null) return null;
+  const plist = await readFile(path.join(versions, '../../../Info.plist'), 'utf8').catch(() => '');
+  const version = /<key>CFBundleShortVersionString<\/key>\s*<string>([^<]+)<\/string>/.exec(plist)?.[1];
+  return version === undefined ? null : { version, onDisk: existsSync(path.join(versions, version)) };
+}
+
 /**
  * Whether the Chrome app names a version whose framework is not on disk, as a half-applied update leaves it: a Chrome
  * started then is killed at launch for a missing library, and macOS shows its crash dialog each time.
  */
 export async function chromeFrameworkMissing(executable: string): Promise<boolean> {
-  const versions = await frameworkVersions(executable);
-  if (versions === null) return false;
-  const plist = await readFile(path.join(versions, '../../../Info.plist'), 'utf8').catch(() => '');
-  const next = /<key>CFBundleShortVersionString<\/key>\s*<string>([^<]+)<\/string>/.exec(plist)?.[1];
-  return next !== undefined && !existsSync(path.join(versions, next));
+  return (await namedVersion(executable))?.onDisk === false;
+}
+
+const chromeCopies = (dataDir: string): string => path.join(dataDir, 'chrome');
+
+/** The copies being made, by where they go. */
+const copying = new Map<string, { made: Promise<void>; stop: AbortController }>();
+
+/** Where the console's copy of the Chrome app of `executable` goes; `null` for an executable it starts as it is. */
+async function copyPlace(executable: string, dataDir: string) {
+  if (process.platform !== 'darwin' || executable === process.env.OPS_CONSOLE_CHROME_PATH) return null;
+  const named = await namedVersion(executable);
+  if (!named?.onDisk) return null;
+  const app = executable.slice(0, executable.indexOf('.app/') + '.app'.length);
+  const folder = path.join(chromeCopies(dataDir), named.version);
+  return { app, folder, inFolder: path.relative(path.dirname(app), executable) };
+}
+
+/**
+ * Makes the console's copy of the Chrome app, which shares its disk space with the original, and answers with its
+ * executable. macOS scans a new app for up to a minute at its first start, so that start happens here, and the copy
+ * gets its place only after it.
+ */
+export async function copyChrome(executable: string, dataDir: string): Promise<string> {
+  const place = await copyPlace(executable, dataDir);
+  if (place === null) return executable;
+  const { app, folder, inFolder } = place;
+  if (!existsSync(folder)) {
+    let copy = copying.get(folder);
+    if (copy === undefined) {
+      const partial = `${folder}.partial`;
+      const stop = new AbortController();
+      const { signal } = stop;
+      const made = rm(partial, { recursive: true, force: true })
+        .then(() => mkdir(partial, { recursive: true }))
+        .then(() => execProgram('/bin/cp', ['-cRp', app, partial], { signal }))
+        .then(() => execProgram(path.join(partial, inFolder), ['--version'], { timeout: 120_000, signal }))
+        .then(() => rename(partial, folder))
+        .finally(() => copying.delete(folder));
+      copy = { made, stop };
+      copying.set(folder, copy);
+    }
+    await copy.made;
+  }
+  return path.join(folder, inFolder);
+}
+
+/**
+ * The executable the console starts for `executable`: on macOS the one in its own copy of the app, once that is ready,
+ * and until then the original. Any Google Chrome there makes a temporary copy of its app, hard-linked to the original's
+ * executable, and deletes it on exit; macOS can take the original for that copy, and then kills the Chrome being started
+ * for a missing framework and shows its crash dialog. Nothing links to the console's copy.
+ */
+export async function ownChrome(executable: string, dataDir: string): Promise<string> {
+  const place = await copyPlace(executable, dataDir);
+  if (place === null) return executable;
+  if (existsSync(place.folder)) return path.join(place.folder, place.inFolder);
+  copyChrome(executable, dataDir).catch((error: unknown) =>
+    new Logger('browser').warn(`could not copy Chrome, so the original runs: ${String(error)}`),
+  );
+  return executable;
+}
+
+/**
+ * Ends the copies being made in this data folder, and the Chrome each may have started: the next daemon deletes an
+ * unfinished copy, and a Chrome still starting from it would lose its framework.
+ */
+export async function stopCopies(dataDir: string): Promise<void> {
+  const mine = [...copying].filter(([folder]) => path.dirname(folder) === chromeCopies(dataDir));
+  for (const [, { stop }] of mine) stop.abort();
+  await Promise.allSettled(mine.map(([, { made }]) => made));
+}
+
+/** Deletes the copies of the versions Chrome has since replaced. Only for when no Chrome of the console runs. */
+export async function dropOldChromes(executable: string | null, dataDir: string): Promise<void> {
+  const current = executable === null ? undefined : (await namedVersion(executable))?.version;
+  const copies = chromeCopies(dataDir);
+  for (const version of await readdir(copies).catch(() => [])) {
+    // A page preview may have begun the current version's copy already.
+    if (version !== current && version !== `${current}.partial`)
+      await rm(path.join(copies, version), { recursive: true, force: true });
+  }
 }
 
 /**
@@ -71,6 +158,14 @@ export async function runningChromeVersions(
 export async function runningProcesses(): Promise<string[]> {
   return (await commandLines()).map((entry) => entry.command);
 }
+
+/**
+ * The switch for the features every Chrome the console starts runs without, `more` added. Chrome obeys only the last
+ * `--disable-features`, so this one replaces Playwright's. `MacAppCodeSignClone` is the temporary copy `ownChrome` tells
+ * of: with it on, the console's Chromes would link to their own app and stop each other.
+ */
+export const disableFeatures = (...more: string[]): string =>
+  `--disable-features=${['Translate', 'MediaRouter', 'OptimizationHints', 'MacAppCodeSignClone', ...more].join(',')}`;
 
 /** A launch macOS's dyld stopped because a library of the version on disk is not there yet; never elsewhere. */
 export const missingLibrary = (message: string, platform: string = process.platform): boolean =>

@@ -165,7 +165,7 @@ describe.skipIf(process.platform === 'win32')('install.sh', () => {
     } finally {
       server.close();
     }
-  }, 60_000);
+  });
 
   it('asks once for a file the release does not have', async () => {
     const m = await machine(release100, 0);

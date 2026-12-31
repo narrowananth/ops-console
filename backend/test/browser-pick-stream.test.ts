@@ -13,7 +13,7 @@ import { afterAll, afterEach, beforeAll, describe, expect, it } from 'vitest';
 import WebSocket from 'ws';
 import { BrowserModule } from '../src/browser/browser.module';
 import { BrowserService } from '../src/browser/browser.service';
-import { findChrome } from '../src/browser/browser-options';
+import { disableFeatures, findChrome } from '../src/browser/browser-options';
 import { type AgentDaemon, api, startAgentDaemon, until } from './agent-fixtures';
 
 // The Chrome the console itself finds on this OS (OPS_CONSOLE_CHROME_PATH first), else Playwright's own.
@@ -39,7 +39,7 @@ let decoder: Browser;
 const running: AgentDaemon[] = [];
 
 beforeAll(async () => {
-  decoder = await chromium.launch({ executablePath: chromePath, headless: true });
+  decoder = await chromium.launch({ executablePath: chromePath, headless: true, args: [disableFeatures()] });
 });
 afterAll(async () => {
   await decoder?.close();

@@ -48,7 +48,7 @@ test/                   # daemon on a temporary data folder; fakes for claude, M
 | `OPS_CONSOLE_APP_DIR` | folder of `main.js`; holds `drizzle/` and `public/` |
 | `OPS_CONSOLE_KEYCHAIN_SERVICE` | Keychain service name; `ops-console` unless set (dev uses `ops-console-dev`) |
 | `OPS_CONSOLE_LAUNCHER` | `bin/ops-console` of the install that `mcp-exec` runs through |
-| `OPS_CONSOLE_CHROME_PATH` | the Chrome a Session's Browser panel runs; Google Chrome in `/Applications` unless set |
+| `OPS_CONSOLE_CHROME_PATH` | the Chrome a Session's Browser panel runs; unless set, Google Chrome in `/Applications`, on macOS run from the console's own copy |
 
 `pnpm build` bundles `dist/main.js` with esbuild. Classes inject with explicit `@Inject(...)`:
 esbuild does not emit decorator metadata.

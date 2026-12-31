@@ -1,6 +1,6 @@
 import { execFile } from 'node:child_process';
 import { existsSync } from 'node:fs';
-import { chmod, mkdir, readdir, readFile, writeFile } from 'node:fs/promises';
+import { chmod, link, mkdir, readdir, readFile, rm, stat, writeFile } from 'node:fs/promises';
 import { createServer, type Server } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import path from 'node:path';
@@ -20,7 +20,7 @@ import WebSocket from 'ws';
 import { sessionTools } from '../src/agent/session-tools';
 import { BrowserModule } from '../src/browser/browser.module';
 import { BrowserService } from '../src/browser/browser.service';
-import { findChrome } from '../src/browser/browser-options';
+import { findChrome, ownChrome } from '../src/browser/browser-options';
 import { BrowserToolsService } from '../src/browser/browser-tools.service';
 import { ApiError } from '../src/common/errors';
 import { commandLines } from '../src/processes/process-tree';
@@ -435,7 +435,7 @@ describe('Session browser without Chrome', () => {
 describe.runIf(process.platform === 'darwin')('Session browser while Chrome has an update waiting', () => {
   const WAITING = 'Google Chrome has an update waiting. Relaunch Chrome, then try again.';
 
-  /** A Chrome app named `name` whose bundle names `next`, with the framework versions `kept`; it records each launch. */
+  /** A Chrome app named `name` whose bundle names `next`, with the framework versions `kept`; it records each launch's command line, `--version` aside, which ends once no file `scanning` is there. */
   async function fakeChrome(name: string, next: string, kept: string[], exitWith: string | null) {
     const app = path.join(await tempDir(), `${name}.app`);
     const versions = path.join(app, `Contents/Frameworks/${name} Framework.framework/Versions`);
@@ -446,17 +446,19 @@ describe.runIf(process.platform === 'darwin')('Session browser while Chrome has 
       `<?xml version="1.0" encoding="UTF-8"?>\n<plist version="1.0"><dict>\n\t<key>CFBundleShortVersionString</key>\n\t<string>${next}</string>\n</dict></plist>\n`,
     );
     const launches = path.join(app, 'launches');
+    const scanning = path.join(app, '../scanning');
     const executable = path.join(app, 'Contents/MacOS', name);
     await writeFile(
       executable,
-      `#!/bin/sh\necho launched >> '${launches}'\n${exitWith === null ? 'sleep 30' : `echo '${exitWith}' >&2\nexit 1`}\n`,
+      `#!/bin/sh\nif [ "$1" = --version ]; then while [ -e '${scanning}' ]; do sleep 0.05; done; exit; fi\necho "$0 $*" >> '${launches}'\n${exitWith === null ? 'sleep 30' : `echo '${exitWith}' >&2\nexit 1`}\n`,
     );
     await chmod(executable, 0o755);
-    const launched = async () =>
-      (await readFile(launches, 'utf8').catch(() => '')).split('\n').filter((line) => line !== '').length;
+    const commands = async () =>
+      (await readFile(launches, 'utf8').catch(() => '')).split('\n').filter((line) => line !== '');
+    const launched = async () => (await commands()).length;
     const helper = (version: string, flags: string) =>
       `${versions}/${version}/Helpers/${name} Helper (Renderer).app/Contents/MacOS/${name} Helper (Renderer) ${flags}`;
-    return { executable, launched, helper };
+    return { executable, commands, launched, helper, scanning };
   }
 
   async function startWith(executable: string, processes: string[]) {
@@ -503,6 +505,11 @@ describe.runIf(process.platform === 'darwin')('Session browser while Chrome has 
       const processes = [`${chrome.executable} --flag`, chrome.helper('158.0.8127.38', '--type=renderer')];
       const daemon = await startWith(chrome.executable, processes);
       const session = daemon.createSession();
+      await until(
+        () => existsSync(path.join(daemon.dataDir, 'chrome/158.0.8127.108')),
+        Boolean,
+        'the copy to be ready',
+      );
       await refused(daemon, session);
       expect(await chrome.launched()).toBe(1);
       // The operator's Chrome opened a tab, and a headless Chrome of the console runs the new version: no relaunch.
@@ -516,6 +523,67 @@ describe.runIf(process.platform === 'darwin')('Session browser while Chrome has 
       expect(await chrome.launched()).toBe(2);
     },
   );
+
+  it('tries its own copy once that is ready, after the original could not load its library', async () => {
+    const version = '158.0.8127.108';
+    const chrome = await fakeChrome('Google Chrome', version, [version], 'dyld[1]: Library not loaded: framework');
+    await writeFile(chrome.scanning, '');
+    const daemon = await startWith(chrome.executable, []);
+    const session = daemon.createSession();
+    await refused(daemon, session);
+    await refused(daemon, session);
+    expect((await chrome.commands()).map((command) => command.startsWith(`${chrome.executable} `))).toEqual([true]);
+    await rm(chrome.scanning);
+    const copy = path.join(daemon.dataDir, 'chrome', version);
+    await until(() => existsSync(copy), Boolean, 'the copy to be ready');
+    await refused(daemon, session);
+    expect((await chrome.commands())[1]?.startsWith(copy)).toBe(true);
+  });
+
+  it('leaves no Chrome starting from an unfinished copy when the console stops', async () => {
+    const version = '158.0.8127.108';
+    const chrome = await fakeChrome('Google Chrome', version, [version], null);
+    await writeFile(chrome.scanning, '');
+    const daemon = await startAgentDaemon({
+      modules: [BrowserModule.forRoot({ chromePath: chrome.executable, processes: async () => [] })],
+    });
+    const unfinished = path.join(daemon.dataDir, 'chrome', `${version}.partial`);
+    const starting = async () => (await commandLines()).some(({ command }) => command.includes(unfinished));
+    await until(starting, Boolean, 'the copy to be started');
+    await daemon.stop();
+    expect(await starting()).toBe(false);
+  });
+
+  it('starts its own copy of the app, which no other Chrome links to, and drops it for the next version', async () => {
+    const dataDir = await tempDir();
+    const copyOf = (version: string) => path.join(dataDir, 'chrome', version, 'Google Chrome.app');
+    const openOnce = async (executable: string, ready: string) => {
+      const daemon = await startAgentDaemon({
+        dataDir,
+        modules: [BrowserModule.forRoot({ chromePath: executable, processes: async () => [] })],
+      });
+      await until(() => existsSync(ready), Boolean, 'the copy to be ready');
+      const response = await api(daemon).post(`/sessions/${daemon.createSession()}/browser/tabs`, {});
+      expect(response.body.error.code).toBe(ErrorCode.ChromeMissing);
+      await daemon.stop();
+    };
+    const first = await fakeChrome('Google Chrome', '158.0.8127.38', ['158.0.8127.38'], 'boom');
+    // What a running Google Chrome does to the app it was started from.
+    await link(first.executable, path.join(await tempDir(), 'code_sign_clone'));
+    // Until the copy is ready the original starts, so nobody waits for it.
+    expect(await ownChrome(first.executable, await tempDir())).toBe(first.executable);
+    await openOnce(first.executable, copyOf('158.0.8127.38'));
+    const started = path.join(copyOf('158.0.8127.38'), 'Contents/MacOS/Google Chrome');
+    const [command] = await first.commands();
+    expect(command?.startsWith(`${started} `)).toBe(true);
+    expect((await stat(started)).nlink).toBe(1);
+    // Chrome obeys the last list of features to turn off, whoever wrote it.
+    expect(command?.split('--disable-features=').at(-1)).toContain('MacAppCodeSignClone');
+
+    const next = await fakeChrome('Google Chrome', '158.0.8127.108', ['158.0.8127.108'], 'boom');
+    await openOnce(next.executable, copyOf('158.0.8127.108'));
+    expect(existsSync(copyOf('158.0.8127.38'))).toBe(false);
+  });
 });
 
 describe('Session browser kinds', () => {

@@ -29,6 +29,9 @@ const shared = {
   env: {
     // Test Repos name a GitHub origin for its host and slug; git reaches only local remotes, never the network.
     GIT_ALLOW_PROTOCOL: 'file',
+    // The console gives every agent run these, and a test run started by an agent must not pass them on to the daemon.
+    NO_PROXY: '',
+    no_proxy: '',
     ...(process.platform === 'win32' ? windowsEnv() : {}),
   },
 };
@@ -54,7 +57,14 @@ export default defineConfig({
       },
       {
         extends: true,
-        test: { ...shared, name: 'alone', include: [...CHROME, ...TIMED], maxWorkers: 1, sequence: { groupOrder: 2 } },
+        test: {
+          ...shared,
+          name: 'alone',
+          include: [...CHROME, ...TIMED],
+          globalSetup: ['test/chrome-copy.setup.ts'],
+          maxWorkers: 1,
+          sequence: { groupOrder: 2 },
+        },
       },
     ],
   },

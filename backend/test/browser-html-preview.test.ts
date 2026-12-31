@@ -87,6 +87,9 @@ describe.skipIf(!chromePath)('html_preview in a real Chrome', () => {
       'the preview Chrome to start',
     );
     expect(mine.some((entry) => entry.command.includes('--no-sandbox'))).toBe(false);
+    const main = mine.find((entry) => !entry.command.includes('--type='));
+    // Chrome obeys the last list of features to turn off, whoever wrote it.
+    expect(main?.command.split('--disable-features=').at(-1)).toContain('MacAppCodeSignClone');
     expect((await preview).contentHeight).toBeGreaterThan(0);
   });
 
