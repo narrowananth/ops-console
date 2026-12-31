@@ -2,12 +2,11 @@ import { execFileSync } from 'node:child_process';
 import { mkdir, realpath, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { PrAction, RunPurpose } from '@ops-console/shared';
-import { eq } from 'drizzle-orm';
 import { afterEach, describe, expect, it } from 'vitest';
 import { AgentRuntime } from '../src/agent/runtime';
 import { ConnectionsModule } from '../src/connections/connections.module';
 import { ConnectorsModule } from '../src/connectors/connectors.module';
-import { sessions } from '../src/db/schema';
+import { sessionRounds } from '../src/db/schema';
 import { STORE, type Store } from '../src/db/store';
 import { DevtoolsModule } from '../src/devtools/devtools.module';
 import { McpServersModule } from '../src/mcp/mcp-servers.module';
@@ -147,7 +146,9 @@ describe('every run reaches every Connection with access', () => {
       .data.id as string;
     daemon.app
       .get<Store>(STORE)
-      .write((tx) => tx.update(sessions).set({ prAction: PrAction.Review }).where(eq(sessions.id, review)).run());
+      .write((tx) =>
+        tx.insert(sessionRounds).values({ sessionId: review, action: PrAction.Review, headSha: 'HEAD' }).run(),
+      );
     await ask(daemon, review, { text: 'ok' });
     expect(deniedDatabases(daemon)).toEqual(['redis-off']);
   });

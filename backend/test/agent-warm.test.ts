@@ -1,7 +1,6 @@
 import { PrAction, SessionKind } from '@ops-console/shared';
-import { eq } from 'drizzle-orm';
 import { afterEach, describe, expect, it } from 'vitest';
-import { sessions } from '../src/db/schema';
+import { sessionRounds } from '../src/db/schema';
 import { STORE, type Store } from '../src/db/store';
 import { type AgentDaemon, api, converse, gate, startAgentDaemon, until } from './agent-fixtures';
 
@@ -58,7 +57,7 @@ describe('a spare Claude Code process for the next message', () => {
     // A pull request action Round loads its Trigger skill, with the bundled skills blocked.
     const round = daemon.createSession();
     daemon.app.get<Store>(STORE).write((tx) => {
-      tx.update(sessions).set({ prAction: PrAction.Review }).where(eq(sessions.id, round)).run();
+      tx.insert(sessionRounds).values({ sessionId: round, action: PrAction.Review, headSha: 'HEAD' }).run();
     });
     await api(daemon).post(`/sessions/${round}/warm`);
     await converse(daemon, round, 'review it');

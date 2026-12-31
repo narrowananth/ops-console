@@ -1,5 +1,6 @@
 import { readFileSync } from 'node:fs';
 import { expect, type Page, test } from '@playwright/test';
+import { routeAlertList } from './alerts-api';
 import { fakeSession } from './fixtures';
 import { DAEMON_FILE } from './global-setup';
 
@@ -75,16 +76,12 @@ async function routeMonitor(page: Page) {
       ]),
     ),
   );
-  await page.route(/\/api\/alerts(\?.*)?$/, (route) =>
-    route.fulfill(
-      list([
-        alertOf('a1', 'low', '/v1/low'),
-        alertOf('a2', 'high', '/v1/orders'),
-        alertOf('a3', 'medium', '/v1/notify'),
-        alertOf('a4', 'high', '/v1/events', { status: 'verified' }),
-      ]),
-    ),
-  );
+  await routeAlertList(page, [
+    alertOf('a1', 'low', '/v1/low'),
+    alertOf('a2', 'high', '/v1/orders'),
+    alertOf('a3', 'medium', '/v1/notify'),
+    alertOf('a4', 'high', '/v1/events', { status: 'verified' }),
+  ]);
   await page.route(/\/api\/monitor\/status-codes/, (route) =>
     route.fulfill(
       list([
@@ -130,24 +127,20 @@ async function routeTwoSources(page: Page) {
   await page.route(/\/api\/scans(\?.*)?$/, (route) =>
     route.fulfill(route.request().method() === 'POST' ? { status: 202, json: { data: { id: 's9' } } } : list([])),
   );
-  await page.route(/\/api\/alerts(\?.*)?$/, (route) =>
-    route.fulfill(
-      list([
-        alertOf('d1', 'high', '/v1/orders', {
-          service: { id: 'sv1', name: 'shopify-auth-proxy', env: 'prod', repo_id: null, repo_url: null },
-        }),
-        // An error log with no HTTP status code: a New Relic Alert of the Service (no service).
-        alertOf('n1', 'high', '/none', {
-          connector: 'new_relic_logs',
-          http_status: null,
-          route: null,
-          title: 'test.error_log failing on (no service)',
-          log_line: 'test.error_log',
-          service: { id: 'sv2', name: '(no service)', env: 'prod', repo_id: null, repo_url: null },
-        }),
-      ]),
-    ),
-  );
+  await routeAlertList(page, [
+    alertOf('d1', 'high', '/v1/orders', {
+      service: { id: 'sv1', name: 'shopify-auth-proxy', env: 'prod', repo_id: null, repo_url: null },
+    }),
+    // An error log with no HTTP status code: a New Relic Alert of the Service (no service).
+    alertOf('n1', 'high', '/none', {
+      connector: 'new_relic_logs',
+      http_status: null,
+      route: null,
+      title: 'test.error_log failing on (no service)',
+      log_line: 'test.error_log',
+      service: { id: 'sv2', name: '(no service)', env: 'prod', repo_id: null, repo_url: null },
+    }),
+  ]);
   await page.route(/\/api\/monitor\/status-codes/, (route) =>
     route.fulfill(
       list([
@@ -435,7 +428,7 @@ async function routeSources(
   );
   await page.route('**/api/services', (route) => route.fulfill(list([])));
   await page.route(/\/api\/scans(\?.*)?$/, (route) => route.fulfill(list(scans)));
-  await page.route(/\/api\/alerts(\?.*)?$/, (route) => route.fulfill(list(alerts)));
+  await routeAlertList(page, alerts);
   for (const alert of alerts) {
     await page.route(`**/api/alerts/${alert.id}`, (route) =>
       route.fulfill({ json: { data: { ...alert, samples: [], latest_report: null, review: null, fix: null } } }),
@@ -808,7 +801,7 @@ async function routeSuspicious(page: Page) {
     alertOf('s2', 'high', '/v1/orders'),
     alertOf('s3', 'medium', '/v1/notify'),
   ];
-  await page.route(/\/api\/alerts(\?.*)?$/, (route) => route.fulfill(list(alerts)));
+  await routeAlertList(page, alerts);
   await page.route('**/api/alerts/s1', (route) =>
     route.fulfill({ json: { data: { ...alerts[0], samples: [], latest_report: null, review: null, fix: null } } }),
   );
@@ -851,4 +844,115 @@ test('searching the word suspicious finds the suspicious Alerts', async ({ page 
   const logs = page.getByRole('table', { name: 'Logs' });
   await expect(logs.getByRole('button', { name: /wp-login/ })).toBeVisible();
   await expect(logs.getByRole('button', { name: /\/v1\// })).toHaveCount(0);
+});
+
+/** 230 High Alerts, /v1/item/000 the newest, and 3 Low ones; a route registered later wins. */
+async function routeMany(page: Page, extra: ReturnType<typeof alertOf>[] = []) {
+  await routeMonitor(page);
+  const high = Array.from({ length: 230 }, (_, index) =>
+    alertOf(`h${index}`, 'high', `/v1/item/${String(index).padStart(3, '0')}`, { last_seen_at: ago(1 + index / 10) }),
+  );
+  const low = ['x', 'y', 'z'].map((name) => alertOf(name, 'low', `/v1/low/${name}`));
+  return routeAlertList(page, [...high, ...low, ...extra]);
+}
+const itemRows = (page: Page) =>
+  page.getByRole('table', { name: 'Logs' }).getByRole('button', { name: /\/v1\/item\// });
+
+test('Alerts are read 100 at a time, the counts are of them all, and the rows drawn survive a reload', async ({
+  page,
+}) => {
+  const asked = await routeMany(page);
+  await page.goto(`${daemon.url}/monitor#token=${daemon.token}`);
+  await expect(itemRows(page)).toHaveCount(100);
+  await expect(page.getByRole('tab', { name: /^Needs attention/ })).toContainText('230');
+  await expect(page.getByRole('tab', { name: /^All \d/ })).toContainText('233');
+  await expect(page.getByText(/^230 logs/)).toBeVisible();
+  expect(asked.every((query) => !query.has('cursor'))).toBe(true);
+
+  await page.getByRole('button', { name: 'Show 100 more · 100 of 230' }).click();
+  await expect(itemRows(page)).toHaveCount(200);
+  await page.reload();
+  await expect(itemRows(page)).toHaveCount(200);
+  await expect(page.getByRole('button', { name: /^Show 3 Low alerts/ })).toHaveCount(0);
+  await page.getByRole('button', { name: 'Show 30 more · 200 of 230' }).click();
+  await expect(itemRows(page)).toHaveCount(230);
+  await expect(page.getByRole('button', { name: /^Show 3 Low alerts/ })).toBeVisible();
+});
+
+test('a page that cannot be read says so beside the button, keeps the rows and is read again on a click', async ({
+  page,
+}) => {
+  await routeMany(page);
+  let refuse = true;
+  await page.route(/\/api\/alerts\?.*cursor=/, (route) =>
+    refuse
+      ? route.fulfill({ status: 500, json: { error: { code: 'internal', message: 'The page did not come' } } })
+      : route.fallback(),
+  );
+  await page.goto(`${daemon.url}/monitor#token=${daemon.token}`);
+  const more = page.getByRole('button', { name: /^Show 100 more/ });
+  await more.click();
+  await expect(page.getByRole('alert').filter({ hasText: 'The page did not come' })).toBeVisible({ timeout: 15_000 });
+  await expect(itemRows(page)).toHaveCount(100);
+  refuse = false;
+  await more.click();
+  await expect(itemRows(page)).toHaveCount(200);
+});
+
+test('the search finds an Alert past the rows read, and the last rows stay while it reads', async ({ page }) => {
+  await routeMany(page);
+  let release = () => {};
+  const held = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  await page.route(/\/api\/alerts\?.*q=/, async (route) => {
+    await held;
+    await route.fallback();
+  });
+  await page.goto(`${daemon.url}/monitor#token=${daemon.token}`);
+  await expect(itemRows(page)).toHaveCount(100);
+  const searched = page.waitForRequest(/\/api\/alerts\?.*q=/);
+  await page.getByRole('searchbox', { name: 'Search logs' }).fill('ITEM/229');
+  await searched;
+  await expect(itemRows(page)).toHaveCount(100);
+  release();
+  await expect(itemRows(page)).toHaveCount(1);
+  await expect(itemRows(page)).toContainText('/v1/item/229');
+  await page.getByRole('searchbox', { name: 'Search logs' }).fill('nothing like it');
+  await expect(page.getByText('No logs match “nothing like it”.')).toBeVisible();
+});
+
+test('Closed lists resolved and dismissed Alerts among the open ones, in the same order', async ({ page }) => {
+  await routeMonitor(page);
+  await routeAlertList(page, [
+    alertOf('o1', 'high', '/v1/open', { last_seen_at: ago(3) }),
+    alertOf('c1', 'high', '/v1/resolved', { status: 'resolved', last_seen_at: ago(2) }),
+    alertOf('c2', 'medium', '/v1/dismissed', { status: 'dismissed', last_seen_at: ago(1) }),
+  ]);
+  await page.goto(`${daemon.url}/monitor#token=${daemon.token}`);
+  const rows = page.getByRole('table', { name: 'Logs' }).getByRole('button', { name: /\/v1\// });
+  await expect(rows).toHaveCount(1);
+  await page.getByRole('switch', { name: 'Closed' }).click();
+  await expect(rows).toHaveText([/\/v1\/resolved/, /\/v1\/open/, /\/v1\/dismissed/]);
+});
+
+test('the open Alert stays drawn past the rows read', async ({ page }) => {
+  await routeMany(page);
+  const alert = alertOf('h229', 'high', '/v1/item/229', { last_seen_at: ago(24) });
+  await page.route('**/api/alerts/h229', (route) =>
+    route.fulfill({ json: { data: { ...alert, samples: [], latest_report: null, review: null, fix: null } } }),
+  );
+  await page.route('**/api/alerts/h229/*', (route) => route.fulfill(list([])));
+  await page.goto(`${daemon.url}/monitor?alert=h229#token=${daemon.token}`);
+  await expect(itemRows(page)).toHaveCount(101);
+  await expect(itemRows(page).last()).toContainText('/v1/item/229');
+});
+
+test('a source tab counts its open Alerts from the overview, past the rows read', async ({ page }) => {
+  await routeMany(page, [alertOf('n1', 'medium', '/v1/basket', { connector: 'new_relic_logs' })]);
+  await page.goto(`${daemon.url}/monitor#token=${daemon.token}`);
+  await expect(page.getByRole('tab', { name: 'Datadog' })).toContainText('230');
+  // New Relic is not connected; it has a tab because it holds an Alert.
+  await page.getByRole('tab', { name: 'New Relic' }).click();
+  await expect(page.getByText(/^1 log ·/)).toBeVisible();
 });

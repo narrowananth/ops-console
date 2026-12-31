@@ -311,8 +311,14 @@ See `backend/src/db/schema.ts`. Not obvious from it:
 - `sessions.run_started_at`, `run_finished_at`, `run_outcome`, `run_subagents`, `run_limit_since`,
   `run_limit_resets_at`: the last run as the tray reads it.
 - `action_log` rows are written before the action; `error_message` is `interrupted` when a restart ended the wait.
-- `run_steps`, `run_agents` (with `tool_use_id`, `error`), `run_usage` and `run_outcomes` are the run detail, kept 90
-  days and not tied to a Session (`usage.md`).
+- `runs`, `run_steps` and `run_agents` (with `tool_use_id`, `error`) are the run detail, kept 90 days and not tied to a
+  Session (`usage.md`). A run is one `runs` row, made by the first thing the run saves: `finished_at` is null until its
+  usage is saved, `ended_at` and `outcome` until it ends. Steps and subagents name it by `run_id` and go with it.
+- `runs.failure` (JSON): a failed run's `message`, `code`, `retryable`, `resetsAt`, `failedTool` and `failedAgentId`;
+  `failure_class` stays a column, since the failure list counts by it.
+- `runs.tool_calls`: the run's calls, failures and time per agent and tool (JSON), written in the transaction that ends
+  the run, and again when a call changes after that. Insights reads it for ended runs and adds up the steps of the
+  others.
 - Settings keys: `pending_resumes`, `restart_continuations`, `agent_runtime` (`auto_resume_limited`),
   `continue_after_restart`, `planned_restart`.
 

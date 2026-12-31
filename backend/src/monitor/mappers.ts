@@ -10,13 +10,13 @@ import {
   type Review,
   type Sample,
 } from '@ops-console/shared';
-import { alertEvents, alerts, fixes, reports, reviews, routes, services } from '../db/schema';
+import { alertEvents, alertSamples, alerts, fixes, reports, reviews, routes, services } from '../db/schema';
 import { parseCopiedSkill } from '../triggers/triggers.service';
 import { suspicionOf } from './suspicious';
 
 export type AlertRow = typeof alerts.$inferSelect;
-/** An Alert without its Samples: what a list reads, since each Alert's Samples are some 9 KB. */
-export type AlertListRow = Omit<AlertRow, 'samples'>;
+/** An Alert's Samples and their source query. */
+export type AlertSamplesRow = typeof alertSamples.$inferSelect;
 export type ReportRow = typeof reports.$inferSelect;
 export type ReviewRow = typeof reviews.$inferSelect;
 export type FixRow = typeof fixes.$inferSelect;
@@ -94,18 +94,23 @@ export function toAlertEvent(row: typeof alertEvents.$inferSelect): AlertEvent {
   };
 }
 
-export function toAlert(
-  row: AlertListRow,
-  route: RouteRow,
+/** What an Alert shows of its Route. */
+type AlertRoute = Pick<RouteRow, 'id' | 'method' | 'path'>;
+
+type AlertExtra = {
+  waitingSince: string | null;
+  sessionId: string | null;
+  lastScannedAt: string | null;
+  scanOverdue: boolean;
+  awaitingProdCheck: boolean;
+};
+
+function alertFields(
+  row: AlertRow,
+  route: AlertRoute,
   service: ServiceRow,
-  extra: {
-    waitingSince: string | null;
-    sessionId: string | null;
-    lastScannedAt: string | null;
-    scanOverdue: boolean;
-    awaitingProdCheck: boolean;
-  },
-): Alert {
+  extra: AlertExtra,
+): Omit<Alert, 'source_query'> {
   return {
     id: row.id,
     route: route.method ? { id: route.id, method: route.method, path: route.path } : null,
@@ -130,7 +135,6 @@ export function toAlert(
     resolved_at: row.resolvedAt,
     regression_count: row.regressionCount,
     waiting_since: row.status === AlertStatus.Verified ? extra.waitingSince : null,
-    source_query: row.sourceQuery,
     session_id: extra.sessionId,
     last_scanned_at: extra.lastScannedAt,
     scan_overdue: extra.scanOverdue,
@@ -139,15 +143,23 @@ export function toAlert(
   };
 }
 
+export const toAlert = (
+  row: AlertRow,
+  held: AlertSamplesRow,
+  route: AlertRoute,
+  service: ServiceRow,
+  extra: AlertExtra,
+): Alert => ({ ...alertFields(row, route, service, extra), source_query: held.sourceQuery });
+
 /** An Alert for a list: no source query, and the log line cut to what a row shows. */
 export function toAlertListItem(
-  row: AlertListRow,
-  route: RouteRow,
+  row: AlertRow,
+  route: AlertRoute,
   service: ServiceRow,
-  extra: Parameters<typeof toAlert>[3],
+  extra: AlertExtra,
 ): AlertListItem {
-  const { source_query: _query, ...alert } = toAlert(row, route, service, extra);
+  const alert = alertFields(row, route, service, extra);
   return { ...alert, log_line: alert.log_line.slice(0, LIST_LOG_LINE_MAX) };
 }
 
-export const samplesOf = (row: AlertRow): Sample[] => parseJson(row.samples, []);
+export const samplesOf = (held: AlertSamplesRow): Sample[] => parseJson(held.samples, []);

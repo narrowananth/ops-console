@@ -1,7 +1,7 @@
 import type { FeedbackTraceEntry } from '@ops-console/shared';
-import { and, desc, eq, inArray } from 'drizzle-orm';
+import { and, desc, eq, exists, inArray } from 'drizzle-orm';
 import { CONSOLE_TOOLS_SERVER } from '../agent/console-tools-bridge';
-import { runSteps } from '../db/schema';
+import { runSteps, runs } from '../db/schema';
 import type { Db } from '../db/store';
 
 /** Most tool calls one report's trace keeps, so a long turn cannot make it huge. */
@@ -13,23 +13,19 @@ const TRACE_STEPS_MAX = 60;
  * operator set up; the console's own tools keep their names.
  */
 export function feedbackTrace(db: Db, sessionId: string, turns: number): FeedbackTraceEntry[] {
-  const runs = db
-    .selectDistinct({ runStartedAt: runSteps.runStartedAt })
-    .from(runSteps)
-    .where(eq(runSteps.sessionId, sessionId))
-    .orderBy(desc(runSteps.runStartedAt))
+  const itsSteps = db.select({ id: runSteps.id }).from(runSteps).where(eq(runSteps.runId, runs.id));
+  const last = db
+    .select({ id: runs.id })
+    .from(runs)
+    .where(and(eq(runs.sessionId, sessionId), exists(itsSteps)))
+    .orderBy(desc(runs.startedAt))
     .limit(turns)
     .all()
-    .map((row) => row.runStartedAt);
-  if (runs.length === 0) return [];
-  const steps = db
-    .select()
-    .from(runSteps)
-    .where(and(eq(runSteps.sessionId, sessionId), inArray(runSteps.runStartedAt, runs)))
-    .orderBy(runSteps.startedAt)
-    .all();
+    .map((row) => row.id);
+  if (last.length === 0) return [];
+  const steps = db.select().from(runSteps).where(inArray(runSteps.runId, last)).orderBy(runSteps.startedAt).all();
   return steps.slice(-TRACE_STEPS_MAX).map((step) => ({
-    turn: runs.indexOf(step.runStartedAt) + 1,
+    turn: last.indexOf(step.runId) + 1,
     tool: toolLabel(step.tool),
     ok: step.ok,
     ms:

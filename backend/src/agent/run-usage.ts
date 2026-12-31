@@ -1,6 +1,7 @@
 import type { AgentUsage, RunAgent, RunUsage, SubagentStatus, TokenCounts } from '@ops-console/shared';
 import { addTokens, costOf, noTokens, sumTokens, type UsageLine } from './pricing';
-import type { AgentRow, UsageRow } from './run-steps';
+import type { AgentRow } from './run-rows';
+import type { UsageRow } from './run-steps';
 
 const tokensOf = (line: TokenCounts): TokenCounts => ({
   input: line.input,

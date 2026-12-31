@@ -38,7 +38,6 @@ const APPROVAL = {
   target: null,
   command: 'git push --force origin main',
   subagent_id: null,
-  trust_cli: null,
 };
 
 const PLAN = '# Guard the empty cart\n\n1. Read the handler.\n2. Return 400 on an empty cart.';

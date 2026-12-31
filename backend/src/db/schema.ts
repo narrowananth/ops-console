@@ -31,6 +31,7 @@ import {
   type McpTransport,
   type ModelId,
   type PrAction,
+  type RepoActionInput,
   type ReportKind,
   type ReviewDecision,
   type ReviewVerdict,
@@ -86,65 +87,81 @@ export const settings = sqliteTable(
 
 const bool = (name: string) => integer(name, { mode: 'boolean' });
 
-export const claudeAccounts = sqliteTable(
-  'claude_accounts',
+/** The usage windows a provider last reported for an account, by name; `five_hour` and `weekly` are the ones the console ranks by. */
+export type ReportedUsage = {
+  seenAt?: string | null;
+  windows?: Partial<Record<'five_hour' | 'weekly', { pct: number; resetsAt: string | null }>>;
+};
+
+/** What the operator set on an account. A key is there only when its value is not the default. */
+export type AccountSetup = {
+  /** The account's own Program: an absolute path; none runs the agent's CLI from the login PATH. */
+  program?: string | null;
+  /** The account's Check timeout in seconds; none keeps each check's own wait. */
+  checkTimeoutS?: number | null;
+  /** The name the account shows by; none keeps its label. */
+  displayName?: string | null;
+  /** `#RRGGBB` for the account's badge; none keeps the colour Usage gives it. */
+  accentColor?: string | null;
+  /** Arguments added to the agent's CLI at every run, as typed. */
+  launchArgs?: string | null;
+  /** The API the account's runs go to through the Console relay; none for the agent's own service. */
+  endpointBaseUrl?: string | null;
+  /** `x-api-key` or `bearer`: how the endpoint takes its key. */
+  endpointAuth?: EndpointAuth | null;
+  /** Whether `account-endpoint:<id>` holds the endpoint's key; the key itself is never here. */
+  endpointHasKey?: boolean;
+  /** Off, the console never reads the account's usage from its provider; its runs still report theirs. */
+  readUsage?: boolean;
+  /** The account's Custom models, in order; `id` is as the picker sends it, `efforts` null for the agent's. */
+  models?: { id: string; name: string | null; efforts: Effort[] | null }[];
+};
+
+/**
+ * An Agent account of any provider. What a query reads by has its own column; what the provider reported and what the
+ * operator set are JSON, so an agent with other limits or settings needs no new column. `accounts/account-rows.ts`
+ * reads and writes the rows.
+ */
+export const providerAccounts = sqliteTable(
+  'provider_accounts',
   {
     id: text().primaryKey().notNull(),
     /** The agent the account runs: `claude`, `codex`. */
     agent: text().$type<Agent>().notNull().default(Agent.Claude),
     label: text().notNull(),
-    /** `CLAUDE_CONFIG_DIR`: one folder per account under the data directory. Every row has one. */
-    configDir: text('config_dir'),
     position: integer().notNull(),
+    /** The agent's own folder for the account, under the data directory. Every row has one. */
+    configDir: text('config_dir'),
     signedIn: bool('signed_in').notNull().default(false),
     /** A disabled account stays signed in, but no run starts or moves onto it. */
     enabled: bool('enabled').notNull().default(true),
     email: text(),
     plan: text(),
-    fiveHourPct: real('five_hour_pct'),
-    fiveHourResetsAt: text('five_hour_resets_at'),
-    weeklyPct: real('weekly_pct'),
-    weeklyResetsAt: text('weekly_resets_at'),
-    usageSeenAt: text('usage_seen_at'),
     lastCheckedAt: text('last_checked_at'),
     createdAt: text('created_at').notNull().default(nowIso),
-    /** The account's own Program: an absolute path; null runs the agent's CLI from the login PATH. */
-    program: text(),
-    /** The account's Check timeout in seconds; null keeps each check's own wait. */
-    checkTimeoutS: integer('check_timeout_s'),
-    /** The name the account shows by; null keeps its label. */
-    displayName: text('display_name'),
-    /** `#RRGGBB` for the account's badge; null keeps the colour Usage gives it. */
-    accentColor: text('accent_color'),
-    /** Arguments added to the agent's CLI at every run, as typed. */
-    launchArgs: text('launch_args'),
-    /** The API the account's runs go to through the Console relay; null for the agent's own service. */
-    endpointBaseUrl: text('endpoint_base_url'),
-    /** `x-api-key` or `bearer`: how the endpoint takes its key. */
-    endpointAuth: text('endpoint_auth').$type<EndpointAuth>(),
-    /** Whether `account-endpoint:<id>` holds the endpoint's key; the key itself is never here. */
-    endpointHasKey: integer('endpoint_has_key', { mode: 'boolean' }).notNull().default(false),
-    /** Off, the console never reads the account's usage from its provider; its runs still report theirs. */
-    readUsage: bool('read_usage').notNull().default(true),
+    usage: text({ mode: 'json' }).$type<ReportedUsage>().notNull().default({}),
+    setup: text({ mode: 'json' }).$type<AccountSetup>().notNull().default({}),
   },
   (table) => [
-    uniqueIndex('claude_accounts_config_dir_idx').on(sql`ifnull(${table.configDir}, '')`),
-    check('claude_accounts_signed_in_bool', sql`${table.signedIn} IN (0, 1)`),
+    uniqueIndex('provider_accounts_config_dir_idx').on(sql`ifnull(${table.configDir}, '')`),
+    index('provider_accounts_agent_idx').on(table.agent, table.position),
+    check('provider_accounts_signed_in_bool', sql`${table.signedIn} IN (0, 1)`),
+    check('provider_accounts_usage_json', sql`json_valid(${table.usage})`),
+    check('provider_accounts_setup_json', sql`json_valid(${table.setup})`),
     check(
-      'claude_accounts_check_timeout',
-      sql`${table.checkTimeoutS} IS NULL OR ${table.checkTimeoutS} BETWEEN 5 AND 300`,
+      'provider_accounts_check_timeout',
+      sql`coalesce(json_extract(${table.setup}, '$.checkTimeoutS') BETWEEN 5 AND 300, 1)`,
     ),
-    index('claude_accounts_agent_idx').on(table.agent, table.position),
   ],
 );
 
 /** An Agent account's Environment variables. A secret's value is in the Keychain (`account-variable:<id>:<name>`). */
-export const accountVariables = sqliteTable(
-  'account_variables',
+export const providerVariables = sqliteTable(
+  'provider_variables',
   {
     accountId: text('account_id')
       .notNull()
-      .references(() => claudeAccounts.id, { onDelete: 'cascade' }),
+      .references(() => providerAccounts.id, { onDelete: 'cascade' }),
     name: text().notNull(),
     /** Null for a secret. */
     value: text(),
@@ -153,45 +170,38 @@ export const accountVariables = sqliteTable(
   },
   (table) => [
     primaryKey({ columns: [table.accountId, table.name] }),
-    check('account_variables_secret_bool', sql`${table.secret} IN (0, 1)`),
+    check('provider_variables_secret_bool', sql`${table.secret} IN (0, 1)`),
     check(
-      'account_variables_secret_value',
+      'provider_variables_secret_value',
       sql`(${table.secret} = 1 AND ${table.value} IS NULL) OR (${table.secret} = 0 AND ${table.value} IS NOT NULL)`,
     ),
   ],
 );
 
-/** An Agent account's Custom models. */
-export const accountModels = sqliteTable(
-  'account_models',
-  {
-    accountId: text('account_id')
-      .notNull()
-      .references(() => claudeAccounts.id, { onDelete: 'cascade' }),
-    /** The id as the picker sends it, with the console's prefix where the agent has one. */
-    model: text().notNull(),
-    name: text(),
-    /** JSON array of Effort; null for the agent's efforts. */
-    efforts: text(),
-    position: integer().notNull(),
-  },
-  (table) => [
-    primaryKey({ columns: [table.accountId, table.model] }),
-    index('account_models_model_idx').on(table.model),
-  ],
-);
-
 /**
- * Claude accounts the operator removed, kept so their usage still reads by email. No key: the history rows hold the
+ * Agent accounts the operator removed, kept so their usage still reads by email. No key: the history rows hold the
  * id. An account added back gets a new id, so the row keeps naming what the old one spent.
  */
-export const removedClaudeAccounts = sqliteTable('removed_claude_accounts', {
+export const removedProviderAccounts = sqliteTable('removed_provider_accounts', {
   id: text().primaryKey().notNull(),
   agent: text().$type<Agent>().notNull().default(Agent.Claude),
   email: text(),
   label: text().notNull(),
   removedAt: text('removed_at').notNull(),
 });
+
+/** What the `spawn_sessions` call that started a Session gave it, and what came back. */
+export type SpawnRecord = {
+  /** That call's tool-use id; null when it was not known. */
+  callId: string | null;
+  /** The kind of work the Session was given; null when the call named none. */
+  role: SpawnRole | null;
+  /** The Session's reply when its last run ended, cut, and when it ended. */
+  result?: string;
+  resultAt?: string;
+  /** When the starting Session's agent got that result: a wait, a status read or a report message. */
+  deliveredAt?: string;
+};
 
 export const sessions = sqliteTable(
   'sessions',
@@ -205,7 +215,7 @@ export const sessions = sqliteTable(
     /** Plan or default, beside the Access mode; read at each run's start. */
     interactionMode: text('interaction_mode').$type<InteractionMode>().notNull().default(InteractionMode.Default),
     /** Holds the transcript; null before the first run. */
-    accountId: text('account_id').references(() => claudeAccounts.id, { onDelete: 'restrict' }),
+    accountId: text('account_id').references(() => providerAccounts.id, { onDelete: 'restrict' }),
     /** The agent of the Session's next run: its first run's, then the agent its model names; null before the first. */
     agent: text().$type<Agent>(),
     /** The Claude Code transcript, which Claude Code and the harness agents share. */
@@ -230,20 +240,8 @@ export const sessions = sqliteTable(
     branch: text(),
     /** The pull request whose code the Session works on: a `pr_review` or PR Session's, or a Fix session's. */
     prNumber: integer('pr_number'),
-    /** The button the current Round of a PR Session was started from; null for any other Session. */
-    prAction: text('pr_action').$type<PrAction>(),
-    /** The commit the current Round works at: the pull request's head then. */
-    prActionHeadSha: text('pr_action_head_sha'),
-    /** JSON of each thread's outcome and what is posted for it, for Address comments and Check replies; for a review, the note and the baseline it compared with. */
-    prActionThreads: text('pr_action_threads'),
-    /** The commit the push made; null before, and when nothing was committed. */
-    prActionCommitSha: text('pr_action_commit_sha'),
-    /** Set once the tool call has posted everything. */
-    prActionSubmittedAt: text('pr_action_submitted_at'),
     /** JSON array of the other Repos' ids the operator opened to this Session's agent; null for none. */
     extraRepoIds: text('extra_repo_ids'),
-    /** JSON array of the integration CLIs whose writes the operator stopped being asked about in this Session; null for none. */
-    trustedClis: text('trusted_clis'),
     /** The Alert a Verification or Fix runs for. */
     alertId: text('alert_id').references((): AnySQLiteColumn => alerts.id, { onDelete: 'set null' }),
     state: text().$type<SessionState>().notNull().default(SessionState.Idle),
@@ -257,18 +255,12 @@ export const sessions = sqliteTable(
     /** When the last run began to wait on the account's usage limit, and when the window resets (ISO). */
     runLimitSince: text('run_limit_since'),
     runLimitResetsAt: text('run_limit_resets_at'),
-    /** The Session whose agent started this one through `spawn_sessions`, and that call's tool-use id; null for any other Session. */
+    /** The Session whose agent started this one through `spawn_sessions`; null for any other Session. */
     spawnedBySessionId: text('spawned_by_session_id').references((): AnySQLiteColumn => sessions.id, {
       onDelete: 'set null',
     }),
-    spawnCallId: text('spawn_call_id'),
-    /** The kind of work a Spawned Session was given (`SpawnRole`); null for any other Session. */
-    spawnRole: text('spawn_role').$type<SpawnRole>(),
-    /** A Spawned Session's reply when its last run ended, cut, and when it ended. */
-    spawnResult: text('spawn_result'),
-    spawnResultAt: text('spawn_result_at'),
-    /** When the starting Session's agent got that result (a wait, a status read or a report message); null until then. */
-    spawnDeliveredAt: text('spawn_delivered_at'),
+    /** What that call gave it and what came back; null for any other Session. */
+    spawn: text({ mode: 'json' }).$type<SpawnRecord>(),
     createdAt: text('created_at').notNull().default(nowIso),
     lastActiveAt: text('last_active_at').notNull().default(nowIso),
     /** Lifecycle (docs/specs/sessions.md). Pinned order, lowest first. */
@@ -310,13 +302,32 @@ export const sessions = sqliteTable(
     index('sessions_run_outcome_idx').on(table.runOutcome),
     index('sessions_active_idx').on(sql`${table.lastActiveAt} DESC`),
     index('sessions_repo_idx').on(table.repoId, sql`${table.lastActiveAt} DESC`),
-    index('sessions_pr_session_idx').on(table.repoId, table.prNumber).where(sql`${table.prAction} IS NOT NULL`),
-    check('sessions_pr_action', sql`${table.prAction} IN ('address_comments', 'check_replies', 'review')`),
-    check(
-      'sessions_pr_action_threads_json',
-      sql`${table.prActionThreads} IS NULL OR json_valid(${table.prActionThreads})`,
-    ),
     uniqueIndex('sessions_one_pr_review_idx').on(table.repoId, table.prNumber).where(sql`${table.kind} = 'pr_review'`),
+  ],
+);
+
+/** The current Round of a PR Session, which the next press replaces; a Session with no row never ran one. */
+export const sessionRounds = sqliteTable(
+  'session_rounds',
+  {
+    sessionId: text('session_id')
+      .primaryKey()
+      .notNull()
+      .references(() => sessions.id, { onDelete: 'cascade' }),
+    /** The button it was started from. */
+    action: text().$type<PrAction>().notNull(),
+    /** The commit it works at: the pull request's head when it began. */
+    headSha: text('head_sha').notNull(),
+    /** JSON of each thread's outcome and what is posted for it, for Address comments and Check replies; for a review, the note and the baseline it compared with. */
+    threads: text(),
+    /** The commit the push made; null before, and when nothing was committed. */
+    commitSha: text('commit_sha'),
+    /** Set once the tool call has posted everything. */
+    submittedAt: text('submitted_at'),
+  },
+  (table) => [
+    check('session_rounds_action', sql`${table.action} IN ('address_comments', 'check_replies', 'review')`),
+    check('session_rounds_threads_json', sql`${table.threads} IS NULL OR json_valid(${table.threads})`),
   ],
 );
 
@@ -324,7 +335,7 @@ export const sessions = sqliteTable(
 export const healthChecks = sqliteTable(
   'health_checks',
   {
-    id: text().primaryKey().notNull(),
+    id: integer().primaryKey(),
     /** `CheckTarget`. */
     target: text().notNull(),
     targetId: text('target_id').notNull(),
@@ -335,9 +346,80 @@ export const healthChecks = sqliteTable(
     checkedAt: text('checked_at').notNull(),
   },
   (table) => [
-    index('health_checks_target_idx').on(table.target, table.targetId, table.checkedAt),
+    // Holds the status too, so the history stripe and the last-seen reads never open the rows.
+    index('health_checks_target_idx').on(table.target, table.targetId, table.checkedAt, table.status),
     // Retention deletes the oldest rows first.
     index('health_checks_checked_idx').on(table.checkedAt),
+  ],
+);
+
+/** Why a run failed, beside its class. */
+export type FailureDetail = {
+  /** The exact error: the SDK's words, what was thrown, or the failed step's error. Cut to 500 characters. */
+  message: string | null;
+  /** The SDK's error code or subtype, or the console's own `ErrorCode`. */
+  code: string | null;
+  /** Whether a Retry may work with nothing changed; null when the console cannot tell. */
+  retryable: boolean | null;
+  /** When the account's usage window resets, for a usage limit. */
+  resetsAt: string | null;
+  /** The tool of the run's last failed step. */
+  failedTool: string | null;
+  /** The subagent that made that step; null for the main agent. */
+  failedAgentId: string | null;
+};
+
+/**
+ * One run of a Session: what it used and how it ended. Its steps and subagents hang off it. The row is made by the first
+ * thing the run saves, so a run still going has one: `finished_at` is null until usage is saved, `ended_at` until the
+ * run ends. Kept 90 days, past its Session: the title and kind are copied when the run ends.
+ */
+export const runs = sqliteTable(
+  'runs',
+  {
+    id: text().primaryKey().notNull(),
+    /** No key: a run's history outlives its Session. */
+    sessionId: text('session_id').notNull(),
+    /** The run's start (`sessions.run_started_at`). */
+    startedAt: text('started_at').notNull(),
+    /** The account the run ended on, `cliproxy` through CLIProxy; null when no account can be named. No key: a removed account's runs stay. */
+    accountId: text('account_id'),
+    /** What the run was for (`RunPurpose`); null for a run kept before purposes were recorded. */
+    purpose: text(),
+    /** When its usage was last saved; null while none was. */
+    finishedAt: text('finished_at'),
+    /** What the SDK reported; the page prices the raw tokens in `breakdown` itself. */
+    costUsd: real('cost_usd').notNull().default(0),
+    /** Every token of the run: input, output, cache read and cache write. */
+    tokens: integer().notNull().default(0),
+    /** Null while the run goes, and for a run kept without its Run outcome. */
+    endedAt: text('ended_at'),
+    outcome: text().$type<RunOutcome>(),
+    sessionTitle: text('session_title'),
+    sessionKind: text('session_kind'),
+    /** `FailureClass`; null for a run that did not fail. */
+    failureClass: text('failure_class').$type<FailureClass>(),
+    /** The rest of why it failed; null for a run that did not. */
+    failure: text({ mode: 'json' }).$type<FailureDetail>(),
+    /**
+     * JSON array of `ToolTally`: the run's steps added up per agent and tool as it ended, so Insights reads a run and not
+     * its steps. Null while the run goes, and for a run kept without its Run outcome.
+     */
+    toolCalls: text('tool_calls'),
+    /**
+     * JSON array of `UsageLine`: raw token counts per agent and model. Null for a run kept before they were. Last, as the
+     * one large value: SQLite walks past it to reach any column after it.
+     */
+    breakdown: text(),
+  },
+  (table) => [
+    uniqueIndex('runs_session_started').on(table.sessionId, table.startedAt),
+    index('runs_finished_idx').on(table.finishedAt),
+    // The failures list reads newest first.
+    index('runs_ended_idx').on(table.endedAt),
+    // Retention deletes the oldest runs first, by the last thing each one saved.
+    index('runs_age_idx').on(sql`coalesce(${table.endedAt}, ${table.finishedAt}, ${table.startedAt})`),
+    check('runs_ended', sql`(${table.endedAt} IS NULL) = (${table.outcome} IS NULL)`),
   ],
 );
 
@@ -347,10 +429,9 @@ export const runSteps = sqliteTable(
   {
     /** The SDK's tool call id. */
     id: text().primaryKey().notNull(),
-    /** No key: a run's history outlives its Session. */
-    sessionId: text('session_id').notNull(),
-    /** The run's start (`sessions.run_started_at`), which ties the step to its run. */
-    runStartedAt: text('run_started_at').notNull(),
+    runId: text('run_id')
+      .notNull()
+      .references(() => runs.id, { onDelete: 'cascade' }),
     /** The subagent that made the call; null for the main agent. */
     agentId: text('agent_id'),
     tool: text().notNull(),
@@ -364,7 +445,7 @@ export const runSteps = sqliteTable(
     error: text(),
   },
   (table) => [
-    index('run_steps_session_idx').on(table.sessionId, table.startedAt),
+    index('run_steps_run_idx').on(table.runId, table.startedAt),
     // Retention deletes the oldest steps first, in small batches.
     index('run_steps_started_idx').on(table.startedAt),
     // The command history reads finished `Bash` steps, newest first.
@@ -377,10 +458,9 @@ export const runAgents = sqliteTable(
   'run_agents',
   {
     id: text().primaryKey().notNull(),
-    /** No key: a run's history outlives its Session. */
-    sessionId: text('session_id').notNull(),
-    /** The run's start (`sessions.run_started_at`), which ties the subagent to its run. */
-    runStartedAt: text('run_started_at').notNull(),
+    runId: text('run_id')
+      .notNull()
+      .references(() => runs.id, { onDelete: 'cascade' }),
     /** The SDK's task id; the `agent_id` of this subagent's steps and usage lines. */
     taskId: text('task_id').notNull(),
     /** The subagent that started this one; null when the main agent did. */
@@ -400,77 +480,9 @@ export const runAgents = sqliteTable(
     toolUseId: text('tool_use_id'),
   },
   (table) => [
-    unique('run_agents_task').on(table.sessionId, table.runStartedAt, table.taskId),
+    uniqueIndex('run_agents_task').on(table.runId, table.taskId),
     index('run_agents_started_idx').on(table.startedAt),
-    index('run_agents_call_idx').on(table.sessionId, table.toolUseId),
-  ],
-);
-
-/** What each run used: raw token counts per agent and model, and the cost the SDK reported. */
-export const runUsage = sqliteTable(
-  'run_usage',
-  {
-    id: text().primaryKey().notNull(),
-    /** No key: a run's history outlives its Session. */
-    sessionId: text('session_id').notNull(),
-    runStartedAt: text('run_started_at').notNull(),
-    finishedAt: text('finished_at').notNull(),
-    /** The account the run ended on, `cliproxy` through CLIProxy; null for runs kept before this column. No key: a removed account's runs stay. */
-    accountId: text('account_id'),
-    /** What the run was for (`RunPurpose`); null for a run kept before purposes were recorded. */
-    purpose: text(),
-    /** What the SDK reported; the page prices the raw tokens in `breakdown` itself. */
-    costUsd: real('cost_usd').notNull(),
-    /** Every token of the run: input, output, cache read and cache write. */
-    tokens: integer().notNull(),
-    /** JSON array of `UsageLine`: raw token counts per agent and model. Null for a run kept before they were. */
-    breakdown: text(),
-  },
-  (table) => [
-    index('run_usage_finished_idx').on(table.finishedAt),
-    index('run_usage_account_idx').on(table.accountId, table.finishedAt),
-    unique('run_usage_run').on(table.sessionId, table.runStartedAt),
-  ],
-);
-
-/**
- * How each run ended, one row per ended run, with why a failed one failed. Kept 90 days, past its Session: the title and
- * kind are copied when the run ends.
- */
-export const runOutcomes = sqliteTable(
-  'run_outcomes',
-  {
-    id: text().primaryKey().notNull(),
-    /** No key: the row outlives its Session. */
-    sessionId: text('session_id').notNull(),
-    sessionTitle: text('session_title').notNull(),
-    sessionKind: text('session_kind').notNull(),
-    runStartedAt: text('run_started_at').notNull(),
-    endedAt: text('ended_at').notNull(),
-    /** As `run_usage.account_id`: `cliproxy` through CLIProxy, null when no account can be named. */
-    accountId: text('account_id'),
-    /** `RunPurpose`. */
-    purpose: text().notNull(),
-    outcome: text().$type<RunOutcome>().notNull(),
-    /** `FailureClass`; null for a run that did not fail. */
-    failureClass: text('failure_class').$type<FailureClass>(),
-    /** The exact error: the SDK's words, what was thrown, or the failed step's error. Cut to 500 characters. */
-    message: text(),
-    /** The SDK's error code or subtype, or the console's own `ErrorCode`. */
-    code: text(),
-    /** Whether a Retry may work with nothing changed; null when the console cannot tell. */
-    retryable: bool('retryable'),
-    /** When the account's usage window resets, for a usage limit. */
-    resetsAt: text('resets_at'),
-    /** The tool of the run's last failed step. */
-    failedTool: text('failed_tool'),
-    /** The subagent that made that step; null for the main agent. */
-    failedAgentId: text('failed_agent_id'),
-  },
-  (table) => [
-    unique('run_outcomes_run').on(table.sessionId, table.runStartedAt),
-    // Retention deletes the oldest rows first; the failures list reads newest first.
-    index('run_outcomes_ended_idx').on(table.endedAt),
+    index('run_agents_call_idx').on(table.toolUseId),
   ],
 );
 
@@ -555,13 +567,11 @@ export const actionLog = sqliteTable(
     finishedAt: text('finished_at'),
     /** The Connection a database query was for. */
     connectionId: text('connection_id').references((): AnySQLiteColumn => connections.id, { onDelete: 'set null' }),
-    alertId: text('alert_id').references((): AnySQLiteColumn => alerts.id, { onDelete: 'set null' }),
   },
   (table) => [
     index('action_log_at_idx').on(sql`${table.at} DESC`),
     index('action_log_session_idx').on(table.sessionId, table.at),
     index('action_log_connection_idx').on(table.connectionId),
-    index('action_log_alert_idx').on(table.alertId),
   ],
 );
 
@@ -578,8 +588,6 @@ export const approvals = sqliteTable(
     summary: text().notNull(),
     /** The subagent whose tool call asked; null when the main agent did, and for Approvals before this column. */
     subagentId: text('subagent_id'),
-    /** The integration CLI the operator may stop being asked about for the Session; null when the Approval offers no such choice. */
-    trustCli: text('trust_cli'),
     status: text().$type<ApprovalStatus>().notNull().default(ApprovalStatus.Pending),
     requestedAt: text('requested_at').notNull().default(nowIso),
     decidedAt: text('decided_at'),
@@ -590,21 +598,24 @@ export const approvals = sqliteTable(
   ],
 );
 
-/** Servers the operator removed. Their config is gone from every account; the row keeps them listed to sign in again. */
-export const removedMcpServers = sqliteTable('removed_mcp_servers', {
-  name: text().primaryKey().notNull(),
-  scope: text().$type<McpScope>().notNull(),
-  transport: text().$type<McpTransport>().notNull(),
-  /** Command or URL. Env vars and headers are not kept. */
-  target: text().notNull(),
-  removedAt: text('removed_at').notNull().default(nowIso),
-});
+/** A removed server as it was registered. `target` is its command or URL; env vars and headers are not kept. */
+export type RemovedMcpServer = { scope: McpScope; transport: McpTransport; target: string };
 
-/** Servers left out of every session the console starts. */
-export const disabledMcpServers = sqliteTable('disabled_mcp_servers', {
-  name: text().primaryKey().notNull(),
-  disabledAt: text('disabled_at').notNull().default(nowIso),
-});
+/** What the console keeps of an MCP server beside its registration, by name. No row: registered or unknown, and on. */
+export const mcpServerStates = sqliteTable(
+  'mcp_server_states',
+  {
+    name: text().primaryKey().notNull(),
+    /** Left out of every session the console starts. */
+    disabled: bool('disabled').notNull().default(false),
+    /** Set once the operator removed it: its config is gone from every account, and this keeps it listed to sign in again. */
+    removed: text({ mode: 'json' }).$type<RemovedMcpServer>(),
+  },
+  (table) => [
+    check('mcp_server_states_disabled_bool', sql`${table.disabled} IN (0, 1)`),
+    check('mcp_server_states_removed_json', sql`${table.removed} IS NULL OR json_valid(${table.removed})`),
+  ],
+);
 
 /** One row per Connector, seeded by the migration. `config` never holds a secret. */
 export const connectors = sqliteTable(
@@ -650,38 +661,47 @@ export const connections = sqliteTable(
   (table) => [check('connections_config_json', sql`json_valid(${table.config})`)],
 );
 
-/** A local git repository, identified by its top folder. Branch and dirty state are read from git, never stored. */
-export const repos = sqliteTable('repos', {
-  id: text().primaryKey().notNull(),
-  name: text().notNull(),
-  path: text().notNull().unique(),
-  host: text().$type<GitHost>().notNull(),
-  /** `owner/name` on the host; null for local. */
-  remoteSlug: text('remote_slug'),
-  /** The `owner/name` the folder's `origin` named when the console last read it; `remote_slug` follows it until the host says otherwise. */
-  originSlug: text('origin_slug'),
-  defaultBranch: text('default_branch').notNull(),
-  createdAt: text('created_at').notNull().default(nowIso),
-  /** Set when the operator removed it and kept its Sessions; importing the folder again clears it. */
-  removedAt: text('removed_at'),
-  /** The operator's Issue tracker address for the Repo; null works it out from the folder's `origin` remote. */
-  issueTrackerUrl: text('issue_tracker_url'),
-  /** JSON array of the Repo's own Actions (`RepoActionInput`), in order; null for none. */
-  actions: text(),
-  /** A theme accent name for its badge; null for the default (docs/specs/git-and-diffs.md). */
-  color: text(),
-  /** An emoji for its badge; null for the monogram, or the Project file's icon. */
-  icon: text(),
+/** How the operator set a Repo up. A key is there only once set. */
+export type RepoPreferences = {
+  /** The operator's Issue tracker address for the Repo; none works it out from the folder's `origin` remote. */
+  issueTrackerUrl?: string | null;
+  /** The Repo's own Actions, in order. */
+  actions?: RepoActionInput[] | null;
+  /** A theme accent name for its badge; none for the default (docs/specs/git-and-diffs.md). */
+  color?: string | null;
+  /** An emoji for its badge; none for the monogram, or the Project file's icon. */
+  icon?: string | null;
   /** Pinned Repos sort first; hidden ones stay out of New Session and the Repo filter. */
-  pinnedAt: text('pinned_at'),
-  hiddenAt: text('hidden_at'),
-  /** The Repo group it lists under; null for none. */
-  groupName: text('group_name'),
+  pinnedAt?: string | null;
+  hiddenAt?: string | null;
+  /** The Repo group it lists under. */
+  groupName?: string | null;
   /** Moves the clean folder forward to origin's default branch after each background fetch. */
-  autoPull: bool('auto_pull').notNull().default(false),
-  /** New Session's Access mode for this Repo; null takes the console's. */
-  defaultAccessMode: text('default_access_mode').$type<AccessMode>(),
-});
+  autoPull?: boolean;
+  /** New Session's Access mode for this Repo; none takes the console's. */
+  defaultAccessMode?: AccessMode | null;
+};
+
+/** A local git repository, identified by its top folder. Branch and dirty state are read from git, never stored. */
+export const repos = sqliteTable(
+  'repos',
+  {
+    id: text().primaryKey().notNull(),
+    name: text().notNull(),
+    path: text().notNull().unique(),
+    host: text().$type<GitHost>().notNull(),
+    /** `owner/name` on the host; null for local. */
+    remoteSlug: text('remote_slug'),
+    /** The `owner/name` the folder's `origin` named when the console last read it; `remote_slug` follows it until the host says otherwise. */
+    originSlug: text('origin_slug'),
+    defaultBranch: text('default_branch').notNull(),
+    createdAt: text('created_at').notNull().default(nowIso),
+    /** Set when the operator removed it and kept its Sessions; importing the folder again clears it. */
+    removedAt: text('removed_at'),
+    preferences: text({ mode: 'json' }).$type<RepoPreferences>().notNull().default({}),
+  },
+  (table) => [check('repos_preferences_json', sql`json_valid(${table.preferences})`)],
+);
 
 /** Files of a pull request the operator ticked Viewed, on a host that keeps no ticks of its own. */
 export const prViewedFiles = sqliteTable(
@@ -692,7 +712,6 @@ export const prViewedFiles = sqliteTable(
       .references(() => repos.id, { onDelete: 'cascade' }),
     prNumber: integer('pr_number').notNull(),
     path: text().notNull(),
-    viewedAt: text('viewed_at').notNull().default(nowIso),
   },
   (table) => [primaryKey({ columns: [table.repoId, table.prNumber, table.path] })],
 );
@@ -707,7 +726,6 @@ export const pushHookApprovals = sqliteTable('push_hook_approvals', {
     .notNull()
     .references(() => repos.id, { onDelete: 'cascade' }),
   digest: text().notNull(),
-  approvedAt: text('approved_at').notNull().default(nowIso),
 });
 
 /** The agent's submitted review of a pull request, tied to the commit it read. Written once `submit_review` succeeds. */
@@ -751,7 +769,6 @@ export const agentComments = sqliteTable(
     commentId: text('comment_id').notNull(),
     /** Null for a thread reply. */
     agentReviewId: text('agent_review_id').references(() => prAgentReviews.id, { onDelete: 'set null' }),
-    postedAt: text('posted_at').notNull().default(nowIso),
   },
   (table) => [primaryKey({ columns: [table.repoId, table.prNumber, table.commentId] })],
 );
@@ -836,22 +853,26 @@ export const scans = sqliteTable(
   ],
 );
 
+/**
+ * What one Scan found on one Route. The table is its own index (`WITHOUT ROWID`, which only the migration can say): a
+ * Route's results lie together, newest first, so its newest few are one short read.
+ */
 export const scanRouteResults = sqliteTable(
   'scan_route_results',
   {
-    scanId: text('scan_id')
-      .notNull()
-      .references(() => scans.id, { onDelete: 'cascade' }),
     routeId: text('route_id')
       .notNull()
       .references(() => routes.id, { onDelete: 'cascade' }),
     scannedAt: text('scanned_at').notNull(),
+    scanId: text('scan_id')
+      .notNull()
+      .references(() => scans.id, { onDelete: 'cascade' }),
     errorCount: integer('error_count').notNull(),
     state: text().$type<RouteState>().notNull(),
   },
   (table) => [
-    primaryKey({ columns: [table.scanId, table.routeId] }),
-    index('scan_route_results_route_idx').on(table.routeId, sql`${table.scannedAt} DESC`),
+    primaryKey({ columns: [table.routeId, table.scannedAt, table.scanId] }),
+    uniqueIndex('scan_route_results_scan_route').on(table.scanId, table.routeId),
   ],
 );
 
@@ -876,9 +897,6 @@ export const alerts = sqliteTable(
       .$type<AlertStatus>()
       .notNull()
       .default('open' as AlertStatus),
-    title: text().notNull(),
-    /** Message of the newest Sample. */
-    logLine: text('log_line').notNull(),
     eventCount: integer('event_count').notNull(),
     firstSeenAt: text('first_seen_at').notNull(),
     lastSeenAt: text('last_seen_at').notNull(),
@@ -886,19 +904,35 @@ export const alerts = sqliteTable(
     /** The latest Scan that covered the Alert's Service and did not see it: a healthy sighting. */
     clearedAt: text('cleared_at'),
     regressionCount: integer('regression_count').notNull().default(0),
-    samples: text().notNull().default('[]'),
-    /** Datadog: the query string. OpenTelemetry logs: a JSON filter `{service, env, status, method, path}`. CloudWatch logs: `{log_group, status, method, path}`. */
-    sourceQuery: text('source_query').notNull(),
     createdAt: text('created_at').notNull().default(nowIso),
     updatedAt: text('updated_at').notNull().default(nowIso),
+    title: text().notNull(),
+    /** Message of the newest Sample. */
+    logLine: text('log_line').notNull(),
   },
   (table) => [
     index('alerts_status_idx').on(table.status, sql`${table.lastSeenAt} DESC`),
-    index('alerts_route_idx').on(table.routeId),
-    // The sidebar badge counts open Alerts from this index alone, with no walk over the Alerts' Samples.
+    index('alerts_route_idx').on(table.routeId, table.status),
+    // The sidebar badge counts open Alerts from this index alone.
     index('alerts_summary_idx').on(table.status, table.httpStatus),
+  ],
+);
+
+/** An Alert's Samples and where they came from, one row per Alert: most of the database's bytes, read only by one Alert's page. */
+export const alertSamples = sqliteTable(
+  'alert_samples',
+  {
+    alertId: text('alert_id')
+      .primaryKey()
+      .notNull()
+      .references(() => alerts.id, { onDelete: 'cascade' }),
+    /** Datadog: the query string. OpenTelemetry logs: a JSON filter `{service, env, status, method, path}`. CloudWatch logs: `{log_group, status, method, path}`. */
+    sourceQuery: text('source_query').notNull(),
+    samples: text().notNull().default('[]'),
+  },
+  (table) => [
     check(
-      'alerts_samples_json',
+      'alert_samples_json',
       sql`json_valid(${table.samples}) AND json_type(${table.samples}) = 'array' AND json_array_length(${table.samples}) <= 25`,
     ),
   ],
@@ -1075,7 +1109,6 @@ export const skills = sqliteTable(
 /** The Skill packs the operator installed. The catalog of packs lives in code. */
 export const installedSkillPacks = sqliteTable('installed_skill_packs', {
   packId: text('pack_id').primaryKey().notNull(),
-  installedAt: text('installed_at').notNull().default(nowIso),
 });
 
 /**
@@ -1122,7 +1155,8 @@ export const clearedConversations = sqliteTable(
 
 /**
  * A Session's Turn checkpoints: its folder after each turn as a commit under `refs/ops-console/checkpoints/<session>/<n>`
- * in the folder's repository. Ordinal 0 is the folder before the first turn.
+ * in the folder's repository. Ordinal 0 is the folder before the first turn. A row with a `repo_id` is an Opened Repo's
+ * folder after the same turn, a commit in that Repo under `refs/ops-console/checkpoints/<session>/repos/<repo>/<n>`.
  */
 export const sessionCheckpoints = sqliteTable(
   'session_checkpoints',
@@ -1131,8 +1165,10 @@ export const sessionCheckpoints = sqliteTable(
     sessionId: text('session_id')
       .notNull()
       .references(() => sessions.id, { onDelete: 'cascade' }),
+    /** The Opened Repo the checkpoint is of; null for the Session's own folder. */
+    repoId: text('repo_id').references(() => repos.id, { onDelete: 'cascade' }),
     ordinal: integer().notNull(),
-    /** The prompt turn `ordinal` began with, as the agent's store names it; null for 0. */
+    /** The prompt turn `ordinal` began with, as the agent's store names it; null for 0 and for an Opened Repo's. */
     messageId: text('message_id'),
     status: text().$type<'ready' | 'missing'>().notNull(),
     /** Null when `missing`. */
@@ -1142,58 +1178,13 @@ export const sessionCheckpoints = sqliteTable(
     createdAt: text('created_at').notNull(),
   },
   (table) => [
-    uniqueIndex('session_checkpoints_ordinal').on(table.sessionId, table.ordinal),
+    uniqueIndex('session_checkpoints_ordinal').on(table.sessionId, table.ordinal).where(sql`${table.repoId} IS NULL`),
+    uniqueIndex('session_checkpoints_repo_ordinal')
+      .on(table.sessionId, table.repoId, table.ordinal)
+      .where(sql`${table.repoId} IS NOT NULL`),
+    // A Session's delete and a rewind take both kinds, which neither unique index can find alone.
+    index('session_checkpoints_session_idx').on(table.sessionId, table.ordinal),
     check('session_checkpoints_status', sql`${table.status} IN ('ready', 'missing')`),
-  ],
-);
-
-/**
- * An Opened Repo's folder after one turn of a Session, saved as a commit in a hidden ref of that Repo
- * (`refs/ops-console/checkpoints/<session>/repos/<repo>/<n>`). `ordinal` is the Session's own Turn checkpoint's.
- */
-export const openedRepoCheckpoints = sqliteTable(
-  'opened_repo_checkpoints',
-  {
-    id: text().primaryKey().notNull(),
-    sessionId: text('session_id')
-      .notNull()
-      .references(() => sessions.id, { onDelete: 'cascade' }),
-    repoId: text('repo_id')
-      .notNull()
-      .references(() => repos.id, { onDelete: 'cascade' }),
-    ordinal: integer().notNull(),
-    status: text().$type<'ready' | 'missing'>().notNull(),
-    /** Null when `missing`. */
-    commitSha: text('commit_sha'),
-    /** JSON `[{ path, additions, deletions }]` against the Repo's checkpoint before it. */
-    files: text().notNull().default('[]'),
-    createdAt: text('created_at').notNull(),
-  },
-  (table) => [
-    uniqueIndex('opened_repo_checkpoints_ordinal').on(table.sessionId, table.repoId, table.ordinal),
-    check('opened_repo_checkpoints_status', sql`${table.status} IN ('ready', 'missing')`),
-  ],
-);
-
-/**
- * A Claude Code or Codex conversation imported from its own store into a Session. One per conversation: importing it
- * again opens the same Session.
- */
-export const importedSessions = sqliteTable(
-  'imported_sessions',
-  {
-    id: text().primaryKey().notNull(),
-    agent: text().$type<'claude' | 'codex'>().notNull(),
-    /** The conversation's id in its agent's store: Claude Code's session id, Codex's thread id. */
-    nativeId: text('native_id').notNull(),
-    sessionId: text('session_id')
-      .notNull()
-      .references(() => sessions.id, { onDelete: 'cascade' }),
-    importedAt: text('imported_at').notNull(),
-  },
-  (table) => [
-    uniqueIndex('imported_sessions_native').on(table.agent, table.nativeId),
-    check('imported_sessions_agent', sql`${table.agent} IN ('claude', 'codex')`),
   ],
 );
 
@@ -1334,17 +1325,6 @@ export const commandReceipts = sqliteTable(
     check('command_receipts_response_json', sql`json_valid(${table.response})`),
   ],
 );
-
-/** A Repo's own model for new Sessions (t3code's project default model); a null column inherits the Session defaults. */
-export const repoSessionDefaults = sqliteTable('repo_session_defaults', {
-  repoId: text('repo_id')
-    .primaryKey()
-    .notNull()
-    .references(() => repos.id, { onDelete: 'cascade' }),
-  model: text().$type<ModelId>(),
-  effort: text().$type<Effort>(),
-  updatedAt: text('updated_at').notNull().default(nowIso),
-});
 
 /**
  * A Feedback report, kept on this machine only: nothing sends it. `trace` is JSON, the tool names of the Session's last

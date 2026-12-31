@@ -10,7 +10,6 @@ import {
   createRepoSessionSchema,
   ErrorCode,
   type FolderTarget,
-  type PrAction,
   PrActionState,
   type Session,
   SessionKind,
@@ -23,6 +22,7 @@ import { and, eq, isNull } from 'drizzle-orm';
 import { ActionLogService } from '../action-log/action-log.service';
 import { ReachableConnections } from '../agent/reachable-connections';
 import { SessionKinds } from '../agent/session-kinds';
+import type { Round } from '../agent/session-rounds';
 import { extraRepoIds, type SessionRow, SessionsService } from '../agent/sessions.service';
 import { DATA_DIR } from '../common/data-dir';
 import { ApiError, parseInput, validationFailed } from '../common/errors';
@@ -93,8 +93,8 @@ export class WorkspaceSessionsService {
         this.announceAction(session.id);
         this.gitChanged(session.id);
       },
-      removed: async (session, options) => {
-        this.announceAction(session.id, PrActionState.NotSubmitted, session);
+      removed: async (session, options, round) => {
+        this.announceAction(session.id, PrActionState.NotSubmitted, { row: session, round });
         await this.release(session, options.worktree);
         await this.removeOpenedRepos(session.id);
       },
@@ -106,15 +106,19 @@ export class WorkspaceSessionsService {
   }
 
   /** A PR action Session's run began or ended, or the Session was deleted: its state in the pull request view changes. */
-  private announceAction(sessionId: string, started?: PrActionState, removed?: SessionRow): void {
-    const row = removed ?? this.sessions.get(sessionId);
-    if (row.prAction === null || row.repoId === null || row.prNumber === null) return;
-    const state = started ?? (row.prActionSubmittedAt !== null ? PrActionState.Submitted : PrActionState.NotSubmitted);
+  private announceAction(
+    sessionId: string,
+    started?: PrActionState,
+    removed?: { row: SessionRow; round: Round | null },
+  ): void {
+    const { row, round } = removed ?? { row: this.sessions.get(sessionId), round: this.sessions.round(sessionId) };
+    if (round === null || row.repoId === null || row.prNumber === null) return;
+    const state = started ?? (round.submittedAt !== null ? PrActionState.Submitted : PrActionState.NotSubmitted);
     this.store.write((_tx, emit) =>
       emit('pull_request.action_changed', {
         repo_id: row.repoId as string,
         number: row.prNumber as number,
-        action: row.prAction as PrAction,
+        action: round.action,
         session_id: row.id,
         state,
       }),
@@ -145,7 +149,7 @@ export class WorkspaceSessionsService {
 
   /** Where a `repo` Session works: its worktree, or the Repo folder in Repo folder mode. */
   dirOf(session: SessionRow): string {
-    if (session.workspaceMode === WorkspaceMode.Folder && session.repoId !== null && session.prActionHeadSha === null) {
+    if (session.workspaceMode === WorkspaceMode.Folder && session.repoId !== null) {
       return this.folder(session.repoId);
     }
     return this.worktreeDir(session.id);
@@ -208,7 +212,9 @@ export class WorkspaceSessionsService {
       }
     }
     if (mode === WorkspaceMode.Folder) await this.checkOutInFolder(folder, input.branch);
-    const repoAccess = this.settings.locked('session_defaults.access_mode') ? null : repoRow?.defaultAccessMode;
+    const repoAccess = this.settings.locked('session_defaults.access_mode')
+      ? null
+      : repoRow?.preferences.defaultAccessMode;
     const row = this.sessions.create({
       kind: SessionKind.Repo,
       repoId: input.repo_id,
@@ -238,17 +244,22 @@ export class WorkspaceSessionsService {
   /**
    * The Session's worktree, made when it is missing: the Repo's default branch is fetched from origin first, and a
    * Session on that branch starts at its newest commit on a detached HEAD, since the Repo's own folder may hold the
-   * branch. A Session on another branch checks that branch out, moved forward to origin when it is behind.
+   * branch. A Session on another branch checks that branch out, moved forward to origin when it is behind. A PR Session
+   * works at `head`, its Round's commit, on no branch of its own.
    */
-  async ensure(session: SessionRow, fetch = true): Promise<string> {
+  async ensure(
+    session: SessionRow,
+    fetch = true,
+    head = this.sessions.round(session.id)?.headSha ?? null,
+  ): Promise<string> {
     const dir = this.dirOf(session);
     if (dir !== this.worktreeDir(session.id)) return dir;
     if (await isWorktree(dir)) return dir;
     const running = this.making.get(session.id);
     if (running) return running;
-    const card = session.prActionHeadSha === null ? this.setups : undefined;
+    const card = head === null ? this.setups : undefined;
     card?.making(session.id);
-    const work = this.make(session, dir, fetch)
+    const work = this.make(session, dir, fetch, head)
       .then(
         (made) => {
           card?.done(session.id);
@@ -415,7 +426,7 @@ export class WorkspaceSessionsService {
    */
   async moveWorkspace(sessionId: string, mode: WorkspaceMode): Promise<Session> {
     const session = this.sessions.get(sessionId);
-    if (session.kind !== SessionKind.Repo || session.repoId === null || session.prActionHeadSha !== null) {
+    if (session.kind !== SessionKind.Repo || session.repoId === null || this.sessions.round(sessionId)) {
       throw new ApiError(
         409,
         ErrorCode.InvalidState,
@@ -460,11 +471,9 @@ export class WorkspaceSessionsService {
     return this.sessions.view(this.sessions.get(sessionId));
   }
 
-  private async make(session: SessionRow, dir: string, fetch: boolean): Promise<string> {
+  private async make(session: SessionRow, dir: string, fetch: boolean, head: string | null): Promise<string> {
     const repo = this.repo(session.repoId);
-    // A PR action Session works at the pull request's head commit, on no branch of its own.
-    if (session.prActionHeadSha !== null) {
-      const head = session.prActionHeadSha;
+    if (head !== null) {
       await this.logged(session.id, repo.path, `git worktree add --detach ${dir} ${head}`, () =>
         this.git.addWorktree(repo.path, dir, head),
       );

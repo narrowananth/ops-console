@@ -8,9 +8,10 @@ import {
   type RouteView,
   type Service,
 } from '@ops-console/shared';
-import { and, asc, count, desc, eq, isNull, lte, max, notInArray, type SQL, sql } from 'drizzle-orm';
+import { and, asc, count, eq, isNull, notInArray, type SQL, sql } from 'drizzle-orm';
 import type { z } from 'zod';
 import { ApiError } from '../common/errors';
+import { groupBy } from '../common/group-by';
 import { alerts, repos, routes, scanRouteResults, scans, services } from '../db/schema';
 import { STORE, type Store } from '../db/store';
 import type { RouteRow, ServiceRow } from './mappers';
@@ -18,16 +19,42 @@ import type { RouteRow, ServiceRow } from './mappers';
 /** Scans a Route's trend covers. */
 const TREND = 7;
 
-/** A Route with its newest results, newest first: its state is the newest one's, its trend the counts oldest first. */
-function routeView(route: RouteRow, recent: { state: RouteState; errorCount: number }[]): RouteView {
+/** One of a Route's newest results: its state, its error count and its Scan. */
+type Result = [state: RouteState, errors: number, scanId: string];
+type RouteRead = { route: RouteRow; recent: Result[] };
+
+/** Reads the results of many Routes: most are healthy and read by the same Scans, so few of the texts differ. */
+function resultsReader(): (json: string) => Result[] {
+  const read = new Map<string, Result[]>();
+  return (json) => {
+    let results = read.get(json);
+    if (!results) {
+      results = JSON.parse(json) as Result[];
+      read.set(json, results);
+    }
+    return results;
+  };
+}
+
+/**
+ * A Route's newest results, newest first, as one value of its row. Each Route is a short read of its own few results, so
+ * the read does not grow with the Scans the console keeps, as a window or a join over every result does.
+ */
+const RECENT = sql<string>`(select json_group_array(json_array(state, error_count, scan_id)) from (
+  select ${scanRouteResults.state} state, ${scanRouteResults.errorCount} error_count, ${scanRouteResults.scanId} scan_id
+  from ${scanRouteResults} where ${scanRouteResults.routeId} = ${routes.id}
+  order by ${scanRouteResults.scannedAt} desc limit ${TREND}))`;
+
+/** A Route with its newest results: its state is the newest one's, its trend the counts oldest first. */
+function routeView(route: RouteRow, recent: Result[]): RouteView {
   return {
     id: route.id,
     method: route.method,
     path: route.path,
     ignored: route.ignored,
     note: route.note,
-    state: recent[0]?.state ?? null,
-    trend: recent.map((result) => result.errorCount).reverse(),
+    state: recent[0]?.[0] ?? null,
+    trend: recent.map(([, errors]) => errors).reverse(),
   };
 }
 
@@ -76,7 +103,8 @@ export class ServicesService {
     if (Object.keys(values).length > 0) {
       this.store.write((tx) => tx.update(routes).set(values).where(eq(routes.id, id)).run());
     }
-    return this.routeViewOf(this.store.db.select().from(routes).where(eq(routes.id, id)).get() as RouteRow);
+    const { route, recent } = this.routesOf(eq(routes.id, id))[0] as RouteRead;
+    return routeView(route, recent);
   }
 
   get(id: string): Service {
@@ -94,19 +122,11 @@ export class ServicesService {
   }
 
   /**
-   * The Services of `scope` (every one when undefined) as the API shows them, from a few grouped reads of their Routes,
-   * open Alerts, Scans and Route results, not a few reads per Service.
+   * The Services of `scope` (every one when undefined) as the API shows them, from one read each of their Routes with
+   * their newest results, their open Alerts and the Scans, not a few reads per Service.
    */
   private views(rows: ServiceRow[], scope: SQL | undefined): Service[] {
     const db = this.store.db;
-    const routeRows = db
-      .select({ route: routes })
-      .from(routes)
-      .innerJoin(services, eq(services.id, routes.serviceId))
-      .where(scope)
-      .orderBy(asc(routes.path), asc(routes.method))
-      .all()
-      .map((found) => found.route);
     const openCounts = new Map(
       db
         .select({ serviceId: routes.serviceId, open: count() })
@@ -118,41 +138,14 @@ export class ServicesService {
         .all()
         .map((found) => [found.serviceId, found.open]),
     );
-    const lastScans = new Map(
+    const ends = new Map(
       db
-        .select({ serviceId: routes.serviceId, at: max(scans.finishedAt) })
-        .from(scanRouteResults)
-        .innerJoin(scans, eq(scans.id, scanRouteResults.scanId))
-        .innerJoin(routes, eq(routes.id, scanRouteResults.routeId))
-        .innerJoin(services, eq(services.id, routes.serviceId))
-        .where(scope)
-        .groupBy(routes.serviceId)
+        .select({ id: scans.id, finishedAt: scans.finishedAt })
+        .from(scans)
         .all()
-        .map((found) => [found.serviceId, found.at]),
+        .map((scan) => [scan.id, scan.finishedAt]),
     );
-    // The newest results of each Route: a window over the Route's results, newest first.
-    const ranked = db
-      .select({
-        routeId: scanRouteResults.routeId,
-        state: scanRouteResults.state,
-        errorCount: scanRouteResults.errorCount,
-        rank: sql<number>`row_number() over (partition by ${scanRouteResults.routeId} order by ${scanRouteResults.scannedAt} desc)`.as(
-          'rank',
-        ),
-      })
-      .from(scanRouteResults)
-      .innerJoin(routes, eq(routes.id, scanRouteResults.routeId))
-      .innerJoin(services, eq(services.id, routes.serviceId))
-      .where(scope)
-      .as('ranked');
-    const recent = new Map<string, { state: RouteState; errorCount: number }[]>();
-    for (const result of db.select().from(ranked).where(lte(ranked.rank, TREND)).orderBy(asc(ranked.rank)).all()) {
-      const list = recent.get(result.routeId) ?? [];
-      list.push({ state: result.state, errorCount: result.errorCount });
-      recent.set(result.routeId, list);
-    }
-    const byService = new Map<string, RouteRow[]>();
-    for (const route of routeRows) byService.set(route.serviceId, [...(byService.get(route.serviceId) ?? []), route]);
+    const byService = groupBy(this.routesOf(scope), ({ route }) => route.serviceId);
     return rows.map((row) => ({
       id: row.id,
       connector: row.connector,
@@ -164,21 +157,34 @@ export class ServicesService {
       created_at: row.createdAt,
       // Logs with no request hang on a blank Route; it is no Route to the operator.
       routes: (byService.get(row.id) ?? [])
-        .filter((route) => route.method !== '')
-        .map((route) => routeView(route, recent.get(route.id) ?? [])),
+        .filter(({ route }) => route.method !== '')
+        .map(({ route, recent }) => routeView(route, recent)),
       open_alert_count: openCounts.get(row.id) ?? 0,
-      last_scan_at: lastScans.get(row.id) ?? null,
+      last_scan_at: lastEnd(byService.get(row.id) ?? [], ends),
     }));
   }
 
-  private routeViewOf(route: RouteRow): RouteView {
-    const recent = this.store.db
-      .select()
-      .from(scanRouteResults)
-      .where(eq(scanRouteResults.routeId, route.id))
-      .orderBy(desc(scanRouteResults.scannedAt))
-      .limit(TREND)
-      .all();
-    return routeView(route, recent);
+  private routesOf(scope: SQL | undefined): RouteRead[] {
+    const resultsOf = resultsReader();
+    return this.store.db
+      .select({ route: routes, recent: RECENT })
+      .from(routes)
+      .innerJoin(services, eq(services.id, routes.serviceId))
+      .where(scope)
+      .orderBy(asc(routes.path), asc(routes.method))
+      .all()
+      .map(({ route, recent }) => ({ route, recent: resultsOf(recent) }));
   }
+}
+
+/** When the last of the Scans behind these Routes' newest results ended; null when none has. */
+function lastEnd(read: RouteRead[], ends: Map<string, string | null>): string | null {
+  let last: string | null = null;
+  for (const recent of new Set(read.map((one) => one.recent))) {
+    for (const [, , scanId] of recent) {
+      const end = ends.get(scanId) ?? null;
+      if (end !== null && (last === null || end > last)) last = end;
+    }
+  }
+  return last;
 }

@@ -41,7 +41,7 @@ import { StartupQueue } from '../common/startup-queue';
 import { WsHub } from '../common/ws-hub';
 import type { ClaudeCredentials } from '../connectors/claude-credentials';
 import { HostedAuthError, type HostedOpen, HostedUnreachable, hostedMcp } from '../connectors/hosted-mcp';
-import { disabledMcpServers, healthChecks, removedMcpServers } from '../db/schema';
+import { healthChecks } from '../db/schema';
 import { STORE, type Store } from '../db/store';
 import { KEYCHAIN_HANDOVER, type KeychainHandoverTracker } from '../keychain/handover-state';
 import { KEYCHAIN, type Keychain } from '../keychain/keychain';
@@ -74,6 +74,14 @@ import {
 } from './launcher';
 import { onDemandPlaces, readStartList, writeStartList } from './on-demand';
 import { PROBE, type Probe, type ProbedServer, RETRY_WAIT_MS } from './probe';
+import {
+  clearServerRemoved,
+  disabledServers,
+  forgetServer,
+  markServerRemoved,
+  removedServers,
+  setServerDisabled,
+} from './server-states';
 import type { SignInChecks } from './sign-in-checks';
 
 /** Names of the servers that back a Connection. Settings › Connections owns them; the MCP list leaves them out. */
@@ -614,13 +622,7 @@ export class McpServersService implements OnApplicationBootstrap, OnModuleDestro
           holders.set(entry.name, [...(holders.get(entry.name) ?? []), { folder: source, entry }]);
         }
       }
-      const removed = new Set(
-        this.store.db
-          .select()
-          .from(removedMcpServers)
-          .all()
-          .map((row) => row.name),
-      );
+      const removed = new Set(removedServers(this.store.db).map((row) => row.name));
       const changes = new Map<string, { scope: McpScope; name: string; entry: unknown | null; keep?: boolean }[]>();
       const change = (
         folder: Account,
@@ -1208,10 +1210,7 @@ export class McpServersService implements OnApplicationBootstrap, OnModuleDestro
     // Leaving before anything is awaited, so no copy between folders puts it back while it goes.
     this.leaving.add(name);
     this.store.write((tx) => {
-      tx.insert(removedMcpServers)
-        .values({ name, scope: current.scope, transport: current.transport, target: current.target })
-        .onConflictDoNothing()
-        .run();
+      markServerRemoved(tx, name, { scope: current.scope, transport: current.transport, target: current.target });
     });
     this.queue = this.queue.then(async () =>
       this.announceRemoval(name, await this.removeInTurn(name, current.scope, repo)),
@@ -1239,8 +1238,8 @@ export class McpServersService implements OnApplicationBootstrap, OnModuleDestro
 
   /**
    * Signs Claude Code out of `name` and removes it wherever it is registered, then drops every Keychain item the console
-   * holds for it (env vars, the registered command, the Daemon sign-in, the client secret), its refusal, its Removed and
-   * Disabled rows and its check history. A name nothing registers has only what is kept dropped. Throws
+   * holds for it (env vars, the registered command, the Daemon sign-in, the client secret), its refusal, its row of
+   * server states and its check history. A name nothing registers has only what is kept dropped. Throws
    * `upstream_failed` when a removal fails; the server then lists as registered again, as after a failed Remove.
    */
   async purge(name: string): Promise<void> {
@@ -1252,10 +1251,7 @@ export class McpServersService implements OnApplicationBootstrap, OnModuleDestro
       this.leaving.add(name);
       // Listed as removed while it goes, so no copy between folders puts it back.
       this.store.write((tx) => {
-        tx.insert(removedMcpServers)
-          .values({ name, scope: current.scope, transport: current.transport, target: current.target })
-          .onConflictDoNothing()
-          .run();
+        markServerRemoved(tx, name, { scope: current.scope, transport: current.transport, target: current.target });
       });
       const removal = this.queue.then(() => this.removeInTurn(name, current.scope, repo));
       this.queue = removal.then(() => undefined);
@@ -1269,8 +1265,7 @@ export class McpServersService implements OnApplicationBootstrap, OnModuleDestro
     this.checks.delete(name);
     this.accountReads.delete(name);
     this.store.write((tx) => {
-      tx.delete(removedMcpServers).where(eq(removedMcpServers.name, name)).run();
-      tx.delete(disabledMcpServers).where(eq(disabledMcpServers.name, name)).run();
+      forgetServer(tx, name);
       tx.delete(healthChecks)
         .where(and(eq(healthChecks.target, CheckTarget.McpServer), eq(healthChecks.targetId, name)))
         .run();
@@ -1580,8 +1575,7 @@ export class McpServersService implements OnApplicationBootstrap, OnModuleDestro
 
   private setEnabled(name: string, enabled: boolean): void {
     this.store.write((tx) => {
-      if (enabled) tx.delete(disabledMcpServers).where(eq(disabledMcpServers.name, name)).run();
-      else tx.insert(disabledMcpServers).values({ name }).onConflictDoNothing().run();
+      setServerDisabled(tx, name, !enabled);
     });
   }
 
@@ -1592,7 +1586,7 @@ export class McpServersService implements OnApplicationBootstrap, OnModuleDestro
 
   private dropRemoved(name: string): void {
     this.store.write((tx) => {
-      tx.delete(removedMcpServers).where(eq(removedMcpServers.name, name)).run();
+      clearServerRemoved(tx, name);
     });
   }
 
@@ -1871,15 +1865,9 @@ export class McpServersService implements OnApplicationBootstrap, OnModuleDestro
     // Remove and ends after it sees the server in the config and no longer leaving: read at its end, the Removed row
     // would pass for a server added again outside the console and be dropped.
     const leaving = new Set(this.leaving);
-    const removed = this.store.db.select().from(removedMcpServers).all();
+    const removed = removedServers(this.store.db);
     const views = await this.views(read);
-    const disabled = new Set(
-      this.store.db
-        .select()
-        .from(disabledMcpServers)
-        .all()
-        .map((row) => row.name),
-    );
+    const disabled = new Set(disabledServers(this.store.db));
     const startList = new Set(await readStartList(this.startListFile));
     // A removed server only the Claude Code home still holds is left from a Remove made before the home kept every
     // server, not one added again: it stays removed, and the next copy between folders takes it out of the home.

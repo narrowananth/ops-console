@@ -272,7 +272,7 @@ fresh an Alert is and how close a Verification came to prod.
   pauses runs, the way Pause and Play do.
 - **Thresholds are t3code's**: the 1 GiB offer, 1.1 copy factor, pressure grades, 40% exit, 30 s episode gap, 60 s
   keep-awake grace, 5 s to 10 min inhibitor backoff, background profile values.
-- **Auto-vacuum stays off**: retention already rebuilds the file after a prune.
+- **Auto-vacuum stays off**: the clean-up already rebuilds the file once enough of it is free.
 - **Health checks run in the daemon**, with one interval per area, since a Connection's check starts a server and an
   Integration's reads a CLI.
 - **Warn, never block**: Freshness, the Recheck and Prod parity never stop Verify, Fix or a merge. Freshness and the
@@ -301,7 +301,7 @@ checks and the Recheck are reads, the same reach as a Scan.
 
 - `feedback_reports`: id, created_at, source (`agent`, `cli`, `console`), session_id, kind, subject, expected, actual,
   workaround, version, platform, trace (JSON). The newest 200 are kept.
-- `health_checks`: id, target (`connection`, `connector`, `mcp_server`), target_id, status (`ok`, `fail`, `auth`),
+- `health_checks`: id (a number, in the order checked), target (`connection`, `connector`, `mcp_server`), target_id, status (`ok`, `fail`, `auth`),
   detail, latency_ms, checked_at; indexed on (target, target_id, checked_at) and checked_at; pruned at 90 days.
 - Settings keys: `daemon_log`, `otlp_export` (`traces_url`, `logs_url`, `metrics_url`, null by default), `feedback`
   (`mode`), `keep_awake_while_agents_work`, `background_activity` (`profile`, `overrides`), `health_checks`.

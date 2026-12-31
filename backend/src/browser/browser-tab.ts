@@ -905,15 +905,30 @@ export class BrowserTab {
     await still;
   }
 
+  /**
+   * A JPEG of the part of the page on show. It is always clipped: without a clip, Chrome scales the page while it takes
+   * the screenshot, unless the page is at Chrome's own device scale of 2, and a click sent meanwhile lands off its point.
+   */
+  private async screenshot(quality: number, scale: number): Promise<string> {
+    const { cssVisualViewport: view } = await this.cdp.send('Page.getLayoutMetrics');
+    // A phone shows a page made for a desktop zoomed out, so the part on show is larger than its screen.
+    const clip = {
+      x: view.pageX,
+      y: view.pageY,
+      width: this.size.width / view.scale,
+      height: this.size.height / view.scale,
+      scale: view.scale * scale,
+    };
+    const { data } = await this.cdp.send('Page.captureScreenshot', { format: 'jpeg', quality, clip });
+    return data;
+  }
+
   /** A JPEG of the page and the size it was taken at, read together inside the turn so they cannot disagree. */
   private still(): Promise<{ data: string; width: number; height: number }> {
-    return this.turn(async () => {
-      const { data } = await within(
-        STILL_WAIT_MS,
-        this.cdp.send('Page.captureScreenshot', { format: 'jpeg', quality: FRAME_QUALITY }),
-      );
-      return { data, ...this.size };
-    });
+    return this.turn(async () => ({
+      data: await within(STILL_WAIT_MS, this.screenshot(FRAME_QUALITY, 1)),
+      ...this.size,
+    }));
   }
 
   /** A page that has stopped changing may send no frame after a size change: it gets one screenshot, unless a frame came. */
@@ -925,15 +940,12 @@ export class BrowserTab {
     if (shot && seq === this.sizeSeq) void this.sendFrame(shot.data, shot);
   }
 
-  /** The page as a base64 JPEG for the agent. Through CDP because Playwright's own screenshot clears the size the panel set. */
+  /**
+   * The page as a base64 JPEG for the agent, at its CSS size whatever the viewer's screen, so the image does not grow
+   * with a Retina panel. Through CDP because Playwright's own screenshot clears the size the panel set.
+   */
   capture(): Promise<string> {
-    return this.turn(async () => {
-      // At the page's CSS size whatever the viewer's screen, so the agent's image does not grow with a Retina panel.
-      const { width, height, scale } = this.size;
-      const clip = { x: 0, y: 0, width, height, scale: 1 / scale };
-      const { data } = await this.cdp.send('Page.captureScreenshot', { format: 'jpeg', quality: SHOT_QUALITY, clip });
-      return data;
-    });
+    return this.turn(() => this.screenshot(SHOT_QUALITY, 1 / this.size.scale));
   }
 
   async detach(viewer: WebSocket): Promise<void> {

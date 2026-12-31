@@ -13,7 +13,7 @@ import {
   type StartPrAction,
   ThreadOutcome,
 } from '@ops-console/shared';
-import { and, desc, eq, isNotNull } from 'drizzle-orm';
+import { and, desc, eq } from 'drizzle-orm';
 import { z } from 'zod';
 import {
   PR_ACTION_TOOLS,
@@ -24,12 +24,13 @@ import {
   submitThreadResultsInputSchema,
 } from '../agent/pull-request-tool';
 import { AgentRuntime } from '../agent/runtime';
+import type { Round } from '../agent/session-rounds';
 import { type SessionRow, SessionsService, turnRunning } from '../agent/sessions.service';
 import { DATA_DIR } from '../common/data-dir';
 import { ApiError, validationFailed } from '../common/errors';
 import { mapLimit } from '../common/map-limit';
 import { StartupRecovery } from '../common/recovery';
-import { sessions } from '../db/schema';
+import { sessionRounds, sessions } from '../db/schema';
 import { STORE, type Store } from '../db/store';
 import { BranchMoved, GIT, Git, GitFailed, RebaseConflict } from '../repos/git';
 import type { SkillTrigger } from '../triggers/trigger-skills';
@@ -56,8 +57,8 @@ const storedThreadSchema = z.object({
 
 type StoredThread = z.infer<typeof storedThreadSchema>;
 
-const storedThreads = (row: SessionRow): StoredThread[] =>
-  z.array(storedThreadSchema).parse(JSON.parse(row.prActionThreads ?? '[]'));
+const storedThreads = (round: Round): StoredThread[] =>
+  z.array(storedThreadSchema).parse(JSON.parse(round.threads ?? '[]'));
 
 const reviewStartSchema = z.object({
   note: z.string().nullable(),
@@ -232,16 +233,16 @@ export class PrActionsService implements PrActionTools {
     if (!moved) {
       try {
         // A Session whose worktree is gone gets one at the new head commit; its Round is not replaced yet.
-        await this.workspace.ensure({ ...row, prActionHeadSha: pr.head_sha }, false);
+        await this.workspace.ensure(row, false, pr.head_sha);
       } catch (error) {
         if (!existing) this.sessions.remove(row.id);
         const why = error instanceof ApiError ? error.message : 'git failed';
         throw new ApiError(502, ErrorCode.UpstreamFailed, `Could not make a worktree at the head commit: ${why}`);
       }
     }
-    const current = existing ? this.nextRound(existing.id, action, pr.head_sha, kept) : row;
+    if (existing) this.nextRound(existing.id, action, pr.head_sha, kept);
     this.sessions.update(row.id, { title: prSessionTitle(number) });
-    this.announce(current, PrActionState.Working);
+    this.announce(row, action, PrActionState.Working);
     this.runtime.send(row.id, openingPrompt(action, brief, skill, existing !== undefined), undefined, { round: true });
     return this.sessions.view(this.sessions.get(row.id), []);
   }
@@ -249,23 +250,17 @@ export class PrActionsService implements PrActionTools {
   /** The pull request's PR Session: its newest Session opened by a button. */
   private prSession(repoId: string, number: number): SessionRow | undefined {
     return this.store.db
-      .select()
-      .from(sessions)
-      .where(and(eq(sessions.repoId, repoId), eq(sessions.prNumber, number), isNotNull(sessions.prAction)))
+      .select({ row: sessions })
+      .from(sessionRounds)
+      .innerJoin(sessions, eq(sessions.id, sessionRounds.sessionId))
+      .where(and(eq(sessions.repoId, repoId), eq(sessions.prNumber, number)))
       .orderBy(desc(sessions.createdAt), desc(sessions.id))
-      .get();
+      .get()?.row;
   }
 
   /** The press replaces the PR Session's Round: the last one's threads, commit and submit go. */
-  private nextRound(id: string, action: PrAction, headSha: string, threads: string | null): SessionRow {
-    this.keep(id, {
-      prAction: action,
-      prActionHeadSha: headSha,
-      prActionThreads: threads,
-      prActionCommitSha: null,
-      prActionSubmittedAt: null,
-    });
-    return this.sessions.get(id);
+  private nextRound(id: string, action: PrAction, headSha: string, threads: string | null): void {
+    this.keep(id, { action, headSha, threads, commitSha: null, submittedAt: null });
   }
 
   private open(repoId: string, number: number, action: PrAction, headSha: string, threads: string | null): SessionRow {
@@ -310,23 +305,25 @@ export class PrActionsService implements PrActionTools {
   /** The tool call that ends a Round of `action`; throws an `ApiError` the agent reads. */
   async submit(sessionId: string, action: PrAction, input: unknown): Promise<string> {
     const row = this.sessions.get(sessionId);
-    if (row.prAction === null) throw new ApiError(409, ErrorCode.InvalidState, 'This Session has nothing to submit');
-    if (row.prAction !== action) {
+    const round = this.sessions.round(sessionId);
+    if (round === null) throw new ApiError(409, ErrorCode.InvalidState, 'This Session has nothing to submit');
+    if (round.action !== action) {
       throw new ApiError(
         409,
         ErrorCode.InvalidState,
-        `Nothing was posted. This Round is ${ROUND_NAME[row.prAction]}: call ${PR_ACTION_TOOLS[row.prAction]}.`,
+        `Nothing was posted. This Round is ${ROUND_NAME[round.action]}: call ${PR_ACTION_TOOLS[round.action]}.`,
       );
     }
-    if (row.prActionSubmittedAt !== null) {
+    if (round.submittedAt !== null) {
       throw new ApiError(409, ErrorCode.InvalidState, 'Already submitted: this Round posted its results.');
     }
-    switch (row.prAction) {
+    switch (round.action) {
       case PrAction.AddressComments:
-        return this.submitThreads(row, submitThreadResultsInputSchema.parse(input).threads);
+        return this.submitThreads(row, round, submitThreadResultsInputSchema.parse(input).threads);
       case PrAction.CheckReplies:
         return this.submitThreads(
           row,
+          round,
           submitReplyVerdictsInputSchema.parse(input).threads.map(({ comment_id, verdict, reply }) => ({
             comment_id,
             outcome: VERDICT_OUTCOME[verdict],
@@ -334,17 +331,18 @@ export class PrActionsService implements PrActionTools {
           })),
         );
       case PrAction.Review:
-        return this.submitReview(row, submitReviewInputSchema.parse(input));
+        return this.submitReview(row, round, submitReviewInputSchema.parse(input));
     }
   }
 
   /** Address comments and Check replies: commit and push (Address only), then a reply in each thread and a resolve for each settled one. */
   private async submitThreads(
     row: SessionRow,
+    round: Round,
     given: { comment_id: string; outcome: ThreadOutcome; reply: string }[],
   ): Promise<string> {
-    const check = row.prAction === PrAction.CheckReplies;
-    const threads = storedThreads(row);
+    const check = round.action === PrAction.CheckReplies;
+    const threads = storedThreads(round);
     const ids = new Set(threads.map((thread) => thread.comment_id));
     const byId = new Map(given.map((thread) => [thread.comment_id, thread]));
     const missing = [...ids].filter((id) => !byId.has(id));
@@ -365,11 +363,11 @@ export class PrActionsService implements PrActionTools {
     }
     const repo = this.pulls.repoRow(row.repoId as string);
     const number = row.prNumber as number;
-    let commitSha = row.prActionCommitSha;
-    this.keep(row.id, { prActionThreads: JSON.stringify(threads) });
+    let commitSha = round.commitSha;
+    this.keep(row.id, { threads: JSON.stringify(threads) });
     if (!check && commitSha === null && threads.some((thread) => thread.outcome === ThreadOutcome.Done)) {
-      commitSha = await this.commitAndPush(row, repo, number, threads);
-      if (commitSha !== null) this.keep(row.id, { prActionCommitSha: commitSha });
+      commitSha = await this.commitAndPush(round, repo, number, threads);
+      if (commitSha !== null) this.keep(row.id, { commitSha });
     }
     const short = commitSha?.slice(0, 7) ?? null;
     let misses: { count: number; first: string } | null = null;
@@ -400,7 +398,7 @@ export class PrActionsService implements PrActionTools {
         }
       }
     });
-    this.keep(row.id, { prActionThreads: JSON.stringify(threads) });
+    this.keep(row.id, { threads: JSON.stringify(threads) });
     this.pulls.wrote(repo.id, number);
     const missed = misses as { count: number; first: string } | null;
     if (missed) {
@@ -416,7 +414,7 @@ export class PrActionsService implements PrActionTools {
         `Could not post or resolve ${missed.count} thread${missed.count === 1 ? '' : 's'}: ${missed.first}. Still without a reply or a resolve: ${left.join(', ')}. Call again to post only those.`,
       );
     }
-    this.submitted(row.id);
+    this.submitted(row, round.action);
     const resolved = threads.filter((thread) => thread.resolved).length;
     return `Posted ${threads.length} repl${threads.length === 1 ? 'y' : 'ies'} and resolved ${resolved}.${short ? ` Pushed ${short} to the pull request's branch.` : ''}`;
   }
@@ -428,21 +426,21 @@ export class PrActionsService implements PrActionTools {
 
   /** One commit of every uncommitted change, pushed to the branch without force; null when there is nothing new. */
   private async commitAndPush(
-    row: SessionRow,
+    round: Round,
     repo: ReturnType<PullRequestsService['repoRow']>,
     number: number,
     threads: StoredThread[],
   ): Promise<string | null> {
-    const dir = this.workspace.worktreeDir(row.id);
+    const dir = this.workspace.worktreeDir(round.sessionId);
     const { pr } = await this.pulls.adapter(repo).get(repo.remoteSlug as string, number);
     try {
       // A run wrote in this folder: the daemon's `git` runs here only while it is still the worktree the console made.
       await this.git.requireWorktree(dir, repo.path);
       const commit =
-        (await this.writes.commit(repo, number, row.id, dir, commitMessage(number, threads))) ??
+        (await this.writes.commit(repo, number, round.sessionId, dir, commitMessage(number, threads))) ??
         (await this.git.head(dir));
-      if (!commit || commit === row.prActionHeadSha) return null;
-      await this.writes.push(repo, number, row.id, dir, pr.branch);
+      if (!commit || commit === round.headSha) return null;
+      await this.writes.push(repo, number, round.sessionId, dir, pr.branch);
       // A branch that moved is caught up with by a rebase, which gives the commit a new sha.
       return (await this.git.head(dir)) ?? commit;
     } catch (error) {
@@ -460,35 +458,28 @@ export class PrActionsService implements PrActionTools {
     }
   }
 
-  private async submitReview(row: SessionRow, output: ReviewOutput): Promise<string> {
-    const start = reviewStartSchema.parse(JSON.parse(row.prActionThreads ?? '{}'));
-    const { posted, failed } = await this.reviews.submit(row, output, start);
-    this.submitted(row.id);
+  private async submitReview(row: SessionRow, round: Round, output: ReviewOutput): Promise<string> {
+    const start = reviewStartSchema.parse(JSON.parse(round.threads ?? '{}'));
+    const { posted, failed } = await this.reviews.submit(row, round.headSha, output, start);
+    this.submitted(row, round.action);
     return `Posted ${posted} finding${posted === 1 ? '' : 's'} and the summary.${failed > 0 ? ` ${failed} finding${failed === 1 ? '' : 's'} could not be posted.` : ''}`;
   }
 
-  private keep(id: string, values: Partial<typeof sessions.$inferInsert>): void {
-    this.store.write((tx) => tx.update(sessions).set(values).where(eq(sessions.id, id)).run());
+  private keep(sessionId: string, values: Partial<Omit<Round, 'sessionId'>>): void {
+    this.store.write((tx) => tx.update(sessionRounds).set(values).where(eq(sessionRounds.sessionId, sessionId)).run());
   }
 
-  private submitted(id: string): void {
-    const row = this.store.write((tx) =>
-      tx
-        .update(sessions)
-        .set({ prActionSubmittedAt: new Date().toISOString() })
-        .where(eq(sessions.id, id))
-        .returning()
-        .get(),
-    );
-    if (row) this.announce(row, PrActionState.Submitted);
+  private submitted(row: SessionRow, action: PrAction): void {
+    this.keep(row.id, { submittedAt: new Date().toISOString() });
+    this.announce(row, action, PrActionState.Submitted);
   }
 
-  private announce(row: SessionRow, state: PrActionState): void {
+  private announce(row: SessionRow, action: PrAction, state: PrActionState): void {
     this.store.write((_tx, emit) =>
       emit('pull_request.action_changed', {
         repo_id: row.repoId as string,
         number: row.prNumber as number,
-        action: row.prAction as PrAction,
+        action,
         session_id: row.id,
         state,
       }),

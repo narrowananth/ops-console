@@ -182,7 +182,6 @@ export class ApprovalsService {
           target,
           command,
           subagent_id: approval.subagentId,
-          trust_cli: approval.trustCli,
         },
       }));
   }

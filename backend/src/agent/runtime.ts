@@ -100,8 +100,9 @@ import { ReachableConnections } from './reachable-connections';
 import { ResumeAtReset } from './resume-at-reset';
 import { classOf } from './run-failure';
 import { activityOf } from './run-insight';
+import { RESTARTED } from './run-rows';
 import { DEFAULT_JOB_RUN_LIMIT, RunSlots } from './run-slots';
-import { RESTARTED, RunStepsLog } from './run-steps';
+import { RunStepsLog } from './run-steps';
 import { type NativeCommand, type OpenQuestion, type Run, RunRegistry, type RunSummary } from './runs';
 import { type SessionKindHandler, SessionKinds } from './session-kinds';
 import { sessionTitle, shortTitle } from './session-title';
@@ -679,8 +680,8 @@ export class AgentRuntime implements OnModuleDestroy {
    * Sessions. `typed` is what they wrote; `before` is the text an edit replaces.
    */
   private openTagged(session: SessionRow, typed: string | undefined, before?: string): void {
-    if (typed === undefined || session.prAction !== null) return;
-    if (session.kind !== SessionKind.Repo && session.kind !== SessionKind.Anonymous) return;
+    if (typed === undefined || (session.kind !== SessionKind.Repo && session.kind !== SessionKind.Anonymous)) return;
+    if (this.sessions.round(session.id)) return;
     const repoIds = this.sessions.withRepoMentions(session, typed, before);
     if (repoIds) this.sessions.update(session.id, { extra_repo_ids: repoIds });
   }
@@ -693,7 +694,7 @@ export class AgentRuntime implements OnModuleDestroy {
     const named = this.skillMenu.resolve(session, text, picked);
     const sideChat = this.sideChatLines(session);
     if (!named) {
-      const { lines, skills } = this.triggers.forSession(session);
+      const { lines, skills } = this.triggers.forSession(session, this.sessions.round(session.id)?.action ?? null);
       return this.begin(session.id, text, null, null, { lines: joinLines(lines, sideChat), skills, ...extra });
     }
     const run = this.begin(session.id, text, null, null, {
@@ -1039,7 +1040,7 @@ export class AgentRuntime implements OnModuleDestroy {
       background: 0,
       silent: false,
       projectSettings: options.projectSettings ?? this.loadsProjectSettings(session),
-      prAction: session.prAction,
+      prAction: this.sessions.round(session.id)?.action ?? null,
       readOnly: options.readOnly ?? false,
       purpose: options.purpose ?? RunPurpose.Chat,
       failure: null,
@@ -1699,7 +1700,7 @@ export class AgentRuntime implements OnModuleDestroy {
           result === 'done' &&
           run.reminders > 0 &&
           run.prAction !== null &&
-          this.sessions.get(run.sessionId).prActionSubmittedAt === null
+          this.sessions.round(run.sessionId)?.submittedAt === null
         ) {
           run.reminders--;
           run.resumeAt = null;

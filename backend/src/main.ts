@@ -185,6 +185,7 @@ const daemon = await startDaemon({
   keychain,
   keychainWait,
   keychainHandover,
+  readThread: true,
   uiDir: existsSync(uiDir) ? uiDir : null,
   migrationsDir: path.join(appDir, 'drizzle'),
   // The page's first requests come before the probes, polls and catch-up scans of a start.

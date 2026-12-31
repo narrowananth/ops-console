@@ -19,7 +19,7 @@ import { CLIPROXY_KEY } from '../src/accounts/cliproxy.service';
 import { AgentSignIns } from '../src/accounts/sign-in/agent-sign-ins';
 import { AgentRuntime } from '../src/agent/runtime';
 import { SessionsService } from '../src/agent/sessions.service';
-import { actionLog, clearedConversations, runUsage, sessions } from '../src/db/schema';
+import { actionLog, clearedConversations, runs, sessions } from '../src/db/schema';
 import { STORE, type Store } from '../src/db/store';
 import { KEYCHAIN, type Keychain } from '../src/keychain/keychain';
 import { type AgentDaemon, api, converse, listen, startAgentDaemon, until } from './agent-fixtures';
@@ -135,7 +135,7 @@ describe('a Codex Session runs on the Codex app-server', () => {
       outcome: string;
     }[];
     expect(rows).toEqual([expect.objectContaining({ command: 'ls -la', outcome: 'ok' })]);
-    const usage = daemon.app.get<Store>(STORE).db.select().from(runUsage).where(eq(runUsage.sessionId, id)).get();
+    const usage = daemon.app.get<Store>(STORE).db.select().from(runs).where(eq(runs.sessionId, id)).get();
     expect(usage).toMatchObject({ accountId, tokens: 1500, costUsd: 0 });
     const messages = (await api(daemon).get(`/sessions/${id}/messages`)).body.data as { parts: object[] }[];
     expect(messages.at(-1)?.parts).toEqual([

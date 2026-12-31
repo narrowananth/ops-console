@@ -25,9 +25,9 @@ class MigrationFailedError extends Error {
  *
  * Foreign keys are off while they run, since `PRAGMA foreign_keys` does nothing inside a transaction and SQLite's
  * table rebuild (copy, drop, rename) would otherwise fire `ON DELETE CASCADE` on every table that points at the one
- * dropped. They are back on afterwards, whether the migrations ran or threw.
+ * dropped. They are back on afterwards, whether the migrations ran or threw. Returns how many it applied.
  */
-export function applyMigrations(sqlite: Database.Database, dir: string, log: (message: string) => void): void {
+export function applyMigrations(sqlite: Database.Database, dir: string, log: (message: string) => void): number {
   const journal = journalSchema.parse(JSON.parse(readFileSync(path.join(dir, 'meta', '_journal.json'), 'utf8')));
   sqlite.exec(
     'CREATE TABLE IF NOT EXISTS __drizzle_migrations (id INTEGER PRIMARY KEY AUTOINCREMENT, hash text NOT NULL, created_at numeric)',
@@ -36,7 +36,7 @@ export function applyMigrations(sqlite: Database.Database, dir: string, log: (me
   const pending = journal.entries.filter((entry) => entry.when > (last.at ?? 0)).sort((a, b) => a.idx - b.idx);
   if (pending.length === 0) {
     log('migrations up to date');
-    return;
+    return 0;
   }
 
   const record = sqlite.prepare('INSERT INTO __drizzle_migrations (hash, created_at) VALUES (?, ?)');
@@ -60,4 +60,5 @@ export function applyMigrations(sqlite: Database.Database, dir: string, log: (me
     sqlite.pragma('foreign_keys = ON');
   }
   for (const entry of pending) log(`applied migration ${entry.tag}`);
+  return pending.length;
 }

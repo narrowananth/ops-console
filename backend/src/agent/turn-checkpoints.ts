@@ -13,10 +13,10 @@ import {
   type SessionCheckpoints,
   type SessionDiff,
 } from '@ops-console/shared';
-import { and, asc, eq, gte, inArray, isNull } from 'drizzle-orm';
+import { and, asc, eq, gte, inArray, isNotNull, isNull } from 'drizzle-orm';
 import { ActionLogService } from '../action-log/action-log.service';
 import { ApiError } from '../common/errors';
-import { openedRepoCheckpoints, repos, sessionCheckpoints, sessions } from '../db/schema';
+import { repos, sessionCheckpoints, sessions } from '../db/schema';
 import { STORE, type Store } from '../db/store';
 import {
   type ChangedFile,
@@ -31,7 +31,6 @@ import { SessionKinds } from './session-kinds';
 import { emitSessionUpdated, extraRepoIds, type SessionRow, SessionsService } from './sessions.service';
 
 type CheckpointRow = typeof sessionCheckpoints.$inferSelect;
-type RepoCheckpointRow = typeof openedRepoCheckpoints.$inferSelect;
 /** One of the Session's Opened Repos and the folder the Session works in for it. */
 type OpenedRepo = { id: string; name: string; path: string; dir: string };
 
@@ -80,8 +79,7 @@ export class TurnCheckpoints {
     // An Opened Repo opened since the last turn gets the checkpoint that turn ended on, so the next turn has a before.
     const at = this.rows(session.id).at(-1)?.ordinal ?? 0;
     for (const repo of this.openedRepos(session)) {
-      if (!this.repoRows(session.id, repo.id).some((row) => row.ordinal === at))
-        await this.saveRepo(session.id, repo, at);
+      if (!this.rows(session.id, repo.id).some((row) => row.ordinal === at)) await this.saveRepo(session.id, repo, at);
     }
   }
 
@@ -115,9 +113,9 @@ export class TurnCheckpoints {
     const isolated = this.kinds.get(session.kind) ? await this.isolated(session) : true;
     const opened = this.store.db
       .select()
-      .from(openedRepoCheckpoints)
-      .where(eq(openedRepoCheckpoints.sessionId, sessionId))
-      .orderBy(asc(openedRepoCheckpoints.ordinal))
+      .from(sessionCheckpoints)
+      .where(and(eq(sessionCheckpoints.sessionId, sessionId), isNotNull(sessionCheckpoints.repoId)))
+      .orderBy(asc(sessionCheckpoints.ordinal))
       .all();
     return {
       data: this.rows(sessionId).map((row) =>
@@ -255,7 +253,7 @@ export class TurnCheckpoints {
     };
     const unrestored: string[] = [];
     for (const repo of this.openedRepos(session)) {
-      const row = this.repoRows(session.id, repo.id).find((one) => one.ordinal === target.ordinal);
+      const row = this.rows(session.id, repo.id).find((one) => one.ordinal === target.ordinal);
       if (!row?.commitSha || !(await this.isolatedFolder(session.id, repo.dir))) {
         unrestored.push(repo.name);
         continue;
@@ -302,35 +300,18 @@ export class TurnCheckpoints {
     const rows = this.rows(session.id);
     const first = rows.find((row) => row.messageId !== null && prompts.includes(row.messageId));
     if (first === undefined) return;
-    const gone = rows.filter((row) => row.ordinal >= first.ordinal);
-    this.store.write((tx) =>
-      tx
-        .delete(sessionCheckpoints)
-        .where(and(eq(sessionCheckpoints.sessionId, session.id), gte(sessionCheckpoints.ordinal, first.ordinal)))
-        .run(),
-    );
+    const fromFirst = and(eq(sessionCheckpoints.sessionId, session.id), gte(sessionCheckpoints.ordinal, first.ordinal));
+    const gone = this.store.write((tx) => tx.delete(sessionCheckpoints).where(fromFirst).returning().all());
     const dir = this.folderOf(session);
+    const paths = this.repoPaths(gone.flatMap((row) => row.repoId ?? []));
     for (const row of gone) {
-      if (row.commitSha !== null) {
+      if (row.commitSha === null) continue;
+      if (row.repoId === null) {
         await this.git.deleteRef(dir, checkpointRef(session.id, row.ordinal)).catch(() => undefined);
+        continue;
       }
-    }
-    const repoGone = this.store.db
-      .select()
-      .from(openedRepoCheckpoints)
-      .where(and(eq(openedRepoCheckpoints.sessionId, session.id), gte(openedRepoCheckpoints.ordinal, first.ordinal)))
-      .all();
-    if (repoGone.length === 0) return;
-    this.store.write((tx) =>
-      tx
-        .delete(openedRepoCheckpoints)
-        .where(and(eq(openedRepoCheckpoints.sessionId, session.id), gte(openedRepoCheckpoints.ordinal, first.ordinal)))
-        .run(),
-    );
-    const paths = this.repoPaths(repoGone.map((row) => row.repoId));
-    for (const row of repoGone) {
       const repoPath = paths.get(row.repoId);
-      if (row.commitSha === null || repoPath === undefined) continue;
+      if (repoPath === undefined) continue;
       await this.git.deleteRef(repoPath, repoCheckpointRef(session.id, row.repoId, row.ordinal)).catch(() => undefined);
     }
   }
@@ -372,11 +353,17 @@ export class TurnCheckpoints {
     return kind.workingDir(session);
   }
 
-  private rows(sessionId: string): CheckpointRow[] {
+  /** The checkpoints of the Session's own folder, or with `repoId` of that Opened Repo's, oldest first. */
+  private rows(sessionId: string, repoId: string | null = null): CheckpointRow[] {
     return this.store.db
       .select()
       .from(sessionCheckpoints)
-      .where(eq(sessionCheckpoints.sessionId, sessionId))
+      .where(
+        and(
+          eq(sessionCheckpoints.sessionId, sessionId),
+          repoId === null ? isNull(sessionCheckpoints.repoId) : eq(sessionCheckpoints.repoId, repoId),
+        ),
+      )
       .orderBy(asc(sessionCheckpoints.ordinal))
       .all();
   }
@@ -402,7 +389,11 @@ export class TurnCheckpoints {
     this.store.write((tx, emit) => {
       tx.insert(sessionCheckpoints)
         .values({ id: crypto.randomUUID(), sessionId, ordinal, ...values })
-        .onConflictDoUpdate({ target: [sessionCheckpoints.sessionId, sessionCheckpoints.ordinal], set: values })
+        .onConflictDoUpdate({
+          target: [sessionCheckpoints.sessionId, sessionCheckpoints.ordinal],
+          targetWhere: isNull(sessionCheckpoints.repoId),
+          set: values,
+        })
         .run();
       // The turn ended before its checkpoint landed: the Diff panel reads its turns again now.
       const row = tx.select().from(sessions).where(eq(sessions.id, sessionId)).get();
@@ -457,30 +448,18 @@ export class TurnCheckpoints {
     );
   }
 
-  private repoRows(sessionId: string, repoId: string): RepoCheckpointRow[] {
-    return this.store.db
-      .select()
-      .from(openedRepoCheckpoints)
-      .where(and(eq(openedRepoCheckpoints.sessionId, sessionId), eq(openedRepoCheckpoints.repoId, repoId)))
-      .orderBy(asc(openedRepoCheckpoints.ordinal))
-      .all();
-  }
-
   /**
    * The checkpoints a read goes through and their folder: the Session's own, or with `repoId` one of its Opened
    * Repos'. A Repo not opened to the Session is a 404.
    */
-  private scope(
-    sessionId: string,
-    repoId: string | undefined,
-  ): { rows: (CheckpointRow | RepoCheckpointRow)[]; dir: string } {
+  private scope(sessionId: string, repoId: string | undefined): { rows: CheckpointRow[]; dir: string } {
     const session = this.sessions.get(sessionId);
     if (repoId === undefined || repoId === session.repoId) {
       return { rows: this.rows(sessionId), dir: this.folderOf(session) };
     }
     const repo = this.openedRepos(session).find((one) => one.id === repoId);
     if (repo === undefined) throw new ApiError(404, ErrorCode.NotFound, 'no such Repo opened to this Session');
-    return { rows: this.repoRows(sessionId, repoId), dir: repo.dir };
+    return { rows: this.rows(sessionId, repoId), dir: repo.dir };
   }
 
   /** Saves the Opened Repo's checkpoint `ordinal`; `missing` when its folder is no repository's top or git refuses. */
@@ -489,7 +468,7 @@ export class TurnCheckpoints {
     let files: ChangedFile[] = [];
     if (await this.git.isRoot(repo.dir)) {
       commit = await this.git.capture(repo.dir, repoCheckpointRef(sessionId, repo.id, ordinal)).catch(() => null);
-      const previous = this.repoRows(sessionId, repo.id).find((row) => row.ordinal === ordinal - 1)?.commitSha;
+      const previous = this.rows(sessionId, repo.id).find((row) => row.ordinal === ordinal - 1)?.commitSha;
       if (commit !== null && previous) files = await this.turnFiles(repo.dir, previous, commit).catch(() => []);
     }
     const values = {
@@ -501,10 +480,11 @@ export class TurnCheckpoints {
     if (!this.store.db.select({ id: sessions.id }).from(sessions).where(eq(sessions.id, sessionId)).get()) return;
     this.store.write((tx) =>
       tx
-        .insert(openedRepoCheckpoints)
+        .insert(sessionCheckpoints)
         .values({ id: crypto.randomUUID(), sessionId, repoId: repo.id, ordinal, ...values })
         .onConflictDoUpdate({
-          target: [openedRepoCheckpoints.sessionId, openedRepoCheckpoints.repoId, openedRepoCheckpoints.ordinal],
+          target: [sessionCheckpoints.sessionId, sessionCheckpoints.repoId, sessionCheckpoints.ordinal],
+          targetWhere: isNotNull(sessionCheckpoints.repoId),
           set: values,
         })
         .run(),
@@ -512,7 +492,7 @@ export class TurnCheckpoints {
   }
 }
 
-function toCheckpoint(row: CheckpointRow, opened: RepoCheckpointRow[]): SessionCheckpoint {
+function toCheckpoint(row: CheckpointRow, opened: CheckpointRow[]): SessionCheckpoint {
   const files = JSON.parse(row.files) as ChangedFile[];
   return {
     ordinal: row.ordinal,
@@ -522,7 +502,8 @@ function toCheckpoint(row: CheckpointRow, opened: RepoCheckpointRow[]): SessionC
     additions: sum(files, 'additions'),
     deletions: sum(files, 'deletions'),
     created_at: row.createdAt,
-    repos: opened.map((one) => {
+    repos: opened.flatMap((one) => {
+      if (one.repoId === null) return [];
       const changed = JSON.parse(one.files) as ChangedFile[];
       return {
         repo_id: one.repoId,

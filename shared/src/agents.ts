@@ -1548,8 +1548,6 @@ export const approvalSchema = z.object({
   command: z.string().nullable(),
   /** The subagent whose tool call asked; null when the main agent did. */
   subagent_id: z.string().nullable(),
-  /** The integration CLI a yes may also cover for the rest of the Session; null when the Approval offers no such choice. */
-  trust_cli: z.string().nullable(),
 });
 
 export type Approval = z.infer<typeof approvalSchema>;

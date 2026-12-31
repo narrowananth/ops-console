@@ -146,8 +146,8 @@ agent has no tool for any of it.
 ## Database
 
 None of its own. `privacy` and `storage_cleanup` are keys of the settings table with defaults
-(`shared/src/privacy.ts`, `shared/src/storage-cleanup.ts`). Compaction sets `alerts.samples` to `[]` and
-`alerts.log_line` to empty; `resolved_with_samples` counts the resolved Alerts that hold either.
+(`shared/src/privacy.ts`, `shared/src/storage-cleanup.ts`). Compaction sets `alert_samples.samples` to `[]`
+and `alerts.log_line` to empty; `resolved_with_samples` counts the resolved Alerts that hold either.
 
 ## API
 

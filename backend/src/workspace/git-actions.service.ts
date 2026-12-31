@@ -140,8 +140,8 @@ export class GitActionsService {
     this.store.write((tx) =>
       tx
         .insert(pushHookApprovals)
-        .values({ repoId, digest, approvedAt: new Date().toISOString() })
-        .onConflictDoUpdate({ target: pushHookApprovals.repoId, set: { digest, approvedAt: new Date().toISOString() } })
+        .values({ repoId, digest })
+        .onConflictDoUpdate({ target: pushHookApprovals.repoId, set: { digest } })
         .run(),
     );
   }

@@ -66,7 +66,7 @@ and only their shared lifecycle is here.
 17. Delete (`DELETE /connectors/:id`) does what Disconnect does, then also: purges its server from the Claude Code home
     and every Claude account with `claude mcp logout` and `claude mcp remove` while registered there; deletes every
     Keychain item for the server (`mcp:<name>`, `mcp-argv:<name>`, `mcp-sign-in:<name>`), its `hosted_sign_ins`
-    refusal, its `removed_mcp_servers` and `disabled_mcp_servers` rows and its check history; deletes the Connector's
+    refusal, its `mcp_server_states` row and its check history; deletes the Connector's
     own items (Loki logs' Grafana sign-in and both setups' tokens, New Relic's User API key); puts config back to
     `DEFAULT_CONNECTOR_CONFIG`; deletes its `health_checks` rows.
 18. Outlook and Teams first run Softeria's `--logout` for that app. A failed `--logout` does not stop Disconnect or

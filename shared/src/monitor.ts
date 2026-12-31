@@ -298,6 +298,33 @@ export const alertSummarySchema = z.object({
 
 export type AlertSummary = z.infer<typeof alertSummarySchema>;
 
+export const alertCountsSchema = z.object({
+  high: z.number().int(),
+  medium: z.number().int(),
+  low: z.number().int(),
+});
+
+export type AlertCounts = z.infer<typeof alertCountsSchema>;
+
+/** A page of Alerts, with how many Alerts of each severity the list holds under its other filters. */
+export const alertPageSchema = z.object({
+  data: z.array(alertListItemSchema),
+  meta: z.object({ next_cursor: z.string().nullable(), counts: alertCountsSchema }),
+});
+
+export type AlertPage = z.infer<typeof alertPageSchema>;
+
+/** A log source that holds an open Alert. */
+export const alertOverviewSchema = z.object({
+  connector: logSourceSchema,
+  /** Its open Alerts per severity, of the status codes asked for. */
+  counts: alertCountsSchema,
+  /** The Services with an open Alert of any code whose Scan is overdue, by name. */
+  overdue: z.array(z.string()),
+});
+
+export type AlertOverview = z.infer<typeof alertOverviewSchema>;
+
 export const alertDetailSchema = alertSchema.extend({
   samples: z.array(sampleSchema),
   latest_report: reportSchema.nullable(),
@@ -488,16 +515,29 @@ const monitorEnvSchema = z.object({
 export type MonitorEnv = z.infer<typeof monitorEnvSchema>;
 
 export const alertsQuerySchema = z.object({
+  /** Only this status; `scope` is then not read. */
   status: z.enum(AlertStatus).optional(),
   service_id: z.string().min(1).optional(),
-  severity: z.enum(Severity).optional(),
+  /** Comma-separated severities; every one when left out. */
+  severity: commaList.pipe(z.array(z.enum(Severity)).min(1)).optional(),
   /** Only the Alerts of this log source. */
   connector: logSourceSchema.optional(),
-  /** `closed` lists only resolved and dismissed Alerts, a page at a time; the default lists every other Alert. */
-  scope: z.enum(['active', 'closed']).default('active'),
-  /** With `scope=closed`: Alerts per page, and where the last page ended (`meta.next_cursor`). */
+  /** Comma-separated HTTP status codes. With codes named, an Alert with no code is left out. */
+  codes: codeList.optional(),
+  /** Only the Alerts that look like an attack probe. */
+  suspicious: z.literal('true').optional(),
+  /** Words that must all be in the Alert's route, message, title, code, Service or status. */
+  q: z.string().max(200).optional(),
+  /** `closed` lists the resolved and dismissed Alerts, `active` every other one, `all` both. */
+  scope: z.enum(['active', 'closed', 'all']).default('active'),
+  /** Alerts per page, and where the last page ended (`meta.next_cursor`). */
   limit: z.coerce.number().int().min(1).max(200).default(50),
   cursor: z.string().min(1).optional(),
+});
+
+export const alertOverviewQuerySchema = z.object({
+  /** Comma-separated HTTP status codes the counts follow; every code when left out. */
+  codes: codeList.optional(),
 });
 
 export const reviewAlertSchema = z

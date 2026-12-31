@@ -1,7 +1,8 @@
-import { AccessMode, ErrorCode, FailureClass } from '@ops-console/shared';
+import { AccessMode, ErrorCode, FailureClass, RunPhase } from '@ops-console/shared';
 import { sql } from 'drizzle-orm';
 import { afterEach, describe, expect, it } from 'vitest';
-import { runDaily, usageDaily } from '../src/db/schema';
+import { RunStepsLog } from '../src/agent/run-steps';
+import { runDaily, runSteps, runs, usageDaily } from '../src/db/schema';
 import { STORE, type Store } from '../src/db/store';
 import { type AgentDaemon, api, converse, startAgentDaemon, until } from './agent-fixtures';
 
@@ -281,6 +282,38 @@ describe('GET /agent-runs/insights', () => {
     expect(body.tool_agents).toEqual([expect.objectContaining({ tool: 'Read', calls: 1, failed: 0 })]);
   });
 
+  it('counts the wait of a call whose Approval is decided after its run ended', async () => {
+    const daemon = await start();
+    await runOnce(daemon, { tool: 'Read', input: { file_path: 'a.ts' } }, { text: 'done' });
+    const step = daemon.app.get<Store>(STORE).db.select({ id: runSteps.id }).from(runSteps).get();
+    daemon.app.get(RunStepsLog).waited(step?.id ?? '', 5000);
+
+    const body = (await api(daemon).get('/agent-runs/insights?range=today')).body.data;
+    expect(body.tool_agents).toEqual([
+      expect.objectContaining({ tool: 'Read', calls: 1, waited_calls: 1, avg_wait_ms: 5000 }),
+    ]);
+  });
+
+  it('counts the recent calls of a run with no Run outcome, however long ago it began', async () => {
+    const daemon = await start();
+    const sessionId = daemon.createSession();
+    const now = new Date().toISOString();
+    const longAgo = new Date(Date.now() - 20 * 86_400_000).toISOString();
+    daemon.app.get<Store>(STORE).write((tx) => {
+      tx.insert(runs).values({ id: 'long', sessionId, startedAt: longAgo, finishedAt: now, tokens: 10 }).run();
+      const step = { runId: 'long', tool: 'Read', summary: 'a.ts', phase: RunPhase.Reading, ok: true };
+      tx.insert(runSteps)
+        .values([
+          { ...step, id: 'old', startedAt: longAgo, finishedAt: longAgo },
+          { ...step, id: 'new', startedAt: now, finishedAt: now },
+        ])
+        .run();
+    });
+
+    const body = (await api(daemon).get('/agent-runs/insights?range=today')).body.data;
+    expect(body.tool_agents).toEqual([expect.objectContaining({ tool: 'Read', calls: 1 })]);
+  });
+
   it('counts a Session deleted since as a deleted Session, and refuses all time', async () => {
     const daemon = await start();
     const id = await runOnce(daemon, { text: 'hi' });
@@ -379,7 +412,7 @@ describe('GET /agent-runs/insights', () => {
       { agent_id: 'tu-nobody', model: 'claude-sonnet-5-5', input: 50, output: 5, cache_read: 0, cache_write: 0 },
     ];
     daemon.app.get<Store>(STORE).write((tx) => {
-      tx.run(sql`update run_usage set breakdown = ${JSON.stringify(lines)} where session_id = ${id}`);
+      tx.run(sql`update runs set breakdown = ${JSON.stringify(lines)} where session_id = ${id}`);
     });
 
     const report = (await api(daemon).get('/agent-runs/insights?range=today')).body.data;

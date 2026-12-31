@@ -2,10 +2,9 @@ import { existsSync } from 'node:fs';
 import { readFile, rm, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { AccessMode, PrAction, SKILL_LIMITS } from '@ops-console/shared';
-import { eq } from 'drizzle-orm';
 import { afterEach, describe, expect, it } from 'vitest';
 import { AgentRuntime } from '../src/agent/runtime';
-import { sessions } from '../src/db/schema';
+import { sessionRounds } from '../src/db/schema';
 import { STORE, type Store } from '../src/db/store';
 import { type AgentDaemon, api, converse, gate, startAgentDaemon, until } from './agent-fixtures';
 
@@ -103,7 +102,7 @@ describe('Skills in a run', () => {
   function reviewRound(daemon: AgentDaemon): string {
     const id = daemon.createSession();
     daemon.app.get<Store>(STORE).write((tx) => {
-      tx.update(sessions).set({ prAction: PrAction.Review }).where(eq(sessions.id, id)).run();
+      tx.insert(sessionRounds).values({ sessionId: id, action: PrAction.Review, headSha: 'HEAD' }).run();
     });
     return id;
   }

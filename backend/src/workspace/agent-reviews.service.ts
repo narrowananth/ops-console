@@ -221,7 +221,7 @@ export class AgentReviewsService {
     const session = this.threadSession(repoId, repo.name, number);
     // One answer at a time in this Session.
     while (this.runtime.busy(session)) await new Promise((resolve) => setTimeout(resolve, 1000));
-    const { lines, skills } = this.triggers.forSession(this.sessions.get(session));
+    const { lines, skills } = this.triggers.forSession(this.sessions.get(session), null);
     const text = `The operator replied in a review thread you started on pull request #${number} of ${slug}${
       rootComment?.file_path ? `, on ${rootComment.file_path}${rootComment.line ? `:${rootComment.line}` : ''}` : ''
     }.
@@ -261,16 +261,16 @@ Answer the last message in plain text, in a few sentences.`;
 
   /**
    * `submit_review`: posts each finding on its line and the summary as one comment, then records the review against
-   * the commit the Session read. A finding the host refuses stays in the record with its error.
+   * `headSha`, the commit the Session read. A finding the host refuses stays in the record with its error.
    */
   async submit(
     session: SessionRow,
+    headSha: string,
     output: ReviewOutput,
     start: ReviewStart,
   ): Promise<{ posted: number; failed: number }> {
     const repo = this.pulls.repoRow(session.repoId as string);
     const number = session.prNumber as number;
-    const headSha = session.prActionHeadSha as string;
     const slug = repo.remoteSlug as string;
     const adapter = this.pulls.adapter(repo);
     const reviewId = crypto.randomUUID();

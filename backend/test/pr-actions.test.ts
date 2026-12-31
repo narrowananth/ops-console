@@ -2,13 +2,14 @@ import { execFileSync } from 'node:child_process';
 import { existsSync } from 'node:fs';
 import { mkdir, writeFile } from 'node:fs/promises';
 import path from 'node:path';
-import { ConnectorId, HealthStatus, type PrAction, PrState, type WsEvent } from '@ops-console/shared';
+import { ConnectorId, HealthStatus, PrAction, PrState, type WsEvent } from '@ops-console/shared';
 import { eq } from 'drizzle-orm';
 import { afterEach, describe, expect, it } from 'vitest';
 import { ADDRESS_COMMIT_RULE } from '../src/agent/pull-request-tool';
+import { SessionsService } from '../src/agent/sessions.service';
 import { BrowserModule } from '../src/browser/browser.module';
 import { ConnectorsModule } from '../src/connectors/connectors.module';
-import { actionLog, connectors, prAgentReviews, sessions } from '../src/db/schema';
+import { actionLog, connectors, prAgentReviews, sessionRounds, sessions } from '../src/db/schema';
 import { STORE, type Store } from '../src/db/store';
 import { McpServersModule } from '../src/mcp/mcp-servers.module';
 import { ProcessesModule } from '../src/processes/processes.module';
@@ -184,11 +185,7 @@ async function press(ctx: Ctx, body: Record<string, unknown>) {
 const submit = (ctx: Ctx, sessionId: string, input: unknown, action?: PrAction) =>
   ctx.daemon.app
     .get(PrActionsService)
-    .submit(
-      sessionId,
-      action ?? (ctx.store.db.select().from(sessions).where(eq(sessions.id, sessionId)).get()?.prAction as PrAction),
-      input,
-    );
+    .submit(sessionId, action ?? (ctx.daemon.app.get(SessionsService).round(sessionId)?.action as PrAction), input);
 
 const worktree = (ctx: Ctx, sessionId: string) => path.join(ctx.daemon.dataDir, 'session-worktrees', sessionId);
 
@@ -436,18 +433,21 @@ describe('starting a PR action', () => {
     const oldest = await address(ctx, ['c1']);
     // An older Session of the pull request, with a newer row of its own.
     const [row] = ctx.store.db.select().from(sessions).where(eq(sessions.id, oldest.body.data.id)).all();
-    const legacy = ctx.store.write((tx) =>
-      tx
+    const id = crypto.randomUUID();
+    const legacy = ctx.store.write((tx) => {
+      const added = tx
         .insert(sessions)
         .values({
           ...(row as typeof sessions.$inferSelect),
-          id: crypto.randomUUID(),
+          id,
           sdkSessionId: null,
           createdAt: '2999-01-01T00:00:00.000Z',
         })
         .returning()
-        .get(),
-    );
+        .get();
+      tx.insert(sessionRounds).values({ sessionId: id, action: PrAction.AddressComments, headSha: 'HEAD' }).run();
+      return added;
+    });
     const again = await press(ctx, { action: 'check_replies' });
     expect(again.body.data.id).toBe(legacy.id);
     const listed = (await detail(ctx)).action_sessions;

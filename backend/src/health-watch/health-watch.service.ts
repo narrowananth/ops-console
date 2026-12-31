@@ -346,9 +346,7 @@ export class HealthWatch implements OnApplicationBootstrap, OnModuleDestroy {
       return;
     }
     this.store.write((tx) => {
-      tx.insert(healthChecks)
-        .values({ id: crypto.randomUUID(), target, targetId: id, status, detail, latencyMs: latency, checkedAt: at })
-        .run();
+      tx.insert(healthChecks).values({ target, targetId: id, status, detail, latencyMs: latency, checkedAt: at }).run();
     });
     const wasFailing = previous ? isFailing(previous.status as HealthStatus) : false;
     const nowFailing = isFailing(status);

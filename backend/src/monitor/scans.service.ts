@@ -30,13 +30,13 @@ import { and, desc, eq, inArray, isNull, lt, max } from 'drizzle-orm';
 import { ApiError, validationFailed } from '../common/errors';
 import { StartupRecovery } from '../common/recovery';
 import { ConnectorsService } from '../connectors/connectors.service';
-import { alerts, reports, reviews, routes, scanRouteResults, scans, services } from '../db/schema';
+import { alertSamples, alerts, reports, reviews, routes, scanRouteResults, scans, services } from '../db/schema';
 import { type Emit, STORE, type Store, type Tx } from '../db/store';
 import { Scheduler } from '../scheduler/scheduler';
 import { AlertsService } from './alerts.service';
 import { CodeFinder } from './code-finder';
 import { fingerprint, maskSignature } from './fingerprint';
-import { HOURS, scanReads } from './freshness';
+import { HOURS, scanReads, scopedScan } from './freshness';
 import {
   ERROR_LEVEL,
   FATAL_ERROR_LEVEL,
@@ -53,6 +53,9 @@ type ScanRow = typeof scans.$inferSelect;
 
 /** The finest interval; every slot of a longer interval is also one of these. */
 const GRID_HOURS = 6;
+
+/** Route results stored per statement: their five values each stay well under SQLite's limit on bound values. */
+const RESULTS_PER_INSERT = 1_000;
 
 /** Failure groups stored per transaction: a Service with hundreds of Routes yields the thread between slices. */
 const GROUPS_PER_TRANSACTION = 25;
@@ -122,6 +125,21 @@ const NO_ROUTE = { method: '', path: '' };
 const ENVS_TTL_MS = 10 * 60_000;
 /** How long one range and env pick's list of Services is kept. */
 const SERVICES_TTL_MS = 2 * 60_000;
+
+function insertResults(tx: Tx, results: (typeof scanRouteResults.$inferInsert)[]): void {
+  for (let from = 0; from < results.length; from += RESULTS_PER_INSERT) {
+    tx.insert(scanRouteResults)
+      .values(results.slice(from, from + RESULTS_PER_INSERT))
+      .run();
+  }
+}
+
+const keepSamples = (tx: Tx, alertId: string, samples: Sample[]) =>
+  tx
+    .update(alertSamples)
+    .set({ samples: JSON.stringify(samples) })
+    .where(eq(alertSamples.alertId, alertId))
+    .run();
 
 /** The error kind of a reading: the most common masked message among its Samples, the newest on a tie. */
 function signatureOf(samples: Sample[]): string {
@@ -515,7 +533,7 @@ export class ScansService {
       env,
       checkInterval: existing?.checkInterval ?? null,
     };
-    return scanReads(scan, target, config.default_interval as CheckInterval);
+    return scanReads(scopedScan(scan), target, config.default_interval as CheckInterval);
   }
 
   /**
@@ -598,13 +616,14 @@ export class ScansService {
       results.set(route.id, result);
     }
     if (!last) return;
-    for (const [routeId, result] of results) {
-      seenRoutes.add(routeId);
-      const state = result.rapid ? RouteState.Rapid : RouteState.Failing;
-      tx.insert(scanRouteResults)
-        .values({ scanId: scan.id, routeId, scannedAt: now, errorCount: result.errors, state })
-        .run();
-    }
+    insertResults(
+      tx,
+      [...results].map(([routeId, result]) => {
+        seenRoutes.add(routeId);
+        const state = result.rapid ? RouteState.Rapid : RouteState.Failing;
+        return { scanId: scan.id, routeId, scannedAt: now, errorCount: result.errors, state };
+      }),
+    );
   }
 
   /** A known Route that logged nothing this time is healthy, and so is an Alert of a covered Service that this Scan did not see. */
@@ -618,12 +637,18 @@ export class ScansService {
     // A known Route that logged nothing this time is healthy; a Scan of some codes only cannot tell.
     for (const service of codes.length > 0 ? [] : scope) {
       const known = tx.select().from(routes).where(eq(routes.serviceId, service.id)).all();
-      for (const route of known) {
-        if (seenRoutes.has(route.id) || route.method === '') continue;
-        tx.insert(scanRouteResults)
-          .values({ scanId: scan.id, routeId: route.id, scannedAt: now, errorCount: 0, state: RouteState.Ok })
-          .run();
-      }
+      insertResults(
+        tx,
+        known
+          .filter((route) => !seenRoutes.has(route.id) && route.method !== '')
+          .map((route) => ({
+            scanId: scan.id,
+            routeId: route.id,
+            scannedAt: now,
+            errorCount: 0,
+            state: RouteState.Ok,
+          })),
+      );
     }
     // So is an Alert of a covered Service that this Scan did not see: a healthy sighting (Behavior 5).
     const scopeIds = scope.map((service) => service.id);
@@ -703,11 +728,12 @@ export class ScansService {
           eventCount: read.errors,
           firstSeenAt: now,
           lastSeenAt: now,
-          samples: JSON.stringify(mergeSamples([], fresh)),
-          sourceQuery: read.query,
         })
         .returning()
         .get();
+      tx.insert(alertSamples)
+        .values({ alertId: row.id, sourceQuery: read.query, samples: JSON.stringify(mergeSamples([], fresh)) })
+        .run();
       this.alerts.record(tx, row.id, AlertEventKind.Detected, AlertActor.Scan, { event_count: read.errors, severity });
       emit('alert.detected', {
         alert_id: row.id,
@@ -732,10 +758,10 @@ export class ScansService {
           lastSeenAt: now,
           resolvedAt: null,
           regressionCount: existing.regressionCount + 1,
-          samples: JSON.stringify(mergeSamples([], after)),
           logLine: after[0]?.message ?? fresh[0]?.message ?? existing.logLine,
         },
       );
+      keepSamples(tx, existing.id, mergeSamples([], after));
       if (existing.status === AlertStatus.Dismissed) this.undoDismissal(tx, existing.id, now);
       emit('alert.regressed', { alert_id: existing.id, regression_count: existing.regressionCount + 1 });
       return existing.id;
@@ -745,7 +771,7 @@ export class ScansService {
       tx.update(alerts).set({ updatedAt: now }).where(eq(alerts.id, existing.id)).run();
       return existing.id;
     }
-    const merged = mergeSamples(samplesOf(existing), fresh);
+    const merged = mergeSamples(samplesOf(this.alerts.samples(existing.id)), fresh);
     const eventCount = existing.eventCount + read.errors;
     tx.update(alerts)
       .set({
@@ -753,11 +779,11 @@ export class ScansService {
         eventCount,
         lastSeenAt: now,
         updatedAt: now,
-        samples: JSON.stringify(merged),
         logLine: merged[0]?.message ?? existing.logLine,
       })
       .where(eq(alerts.id, existing.id))
       .run();
+    keepSamples(tx, existing.id, merged);
     emit('alert.updated', { alert_id: existing.id, event_count: eventCount, last_seen_at: now });
     return existing.id;
   }

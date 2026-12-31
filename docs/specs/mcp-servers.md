@@ -85,7 +85,7 @@ Connectors and the servers they register are in [connectors](connectors.md); ser
     Code home included, then connects that one server alone in the active account (a second or two). A stdio server
     that fails that first start is tried once more for up to 8 seconds. A removed server is refused with
     `invalid_state`.
-25. Disable (`PATCH` `enabled: false`) adds a `disabled_mcp_servers` row. Claude runs pass disabled names as
+25. Disable (`PATCH` `enabled: false`) sets `disabled` on the server's `mcp_server_states` row. Claude runs pass disabled names as
     `deniedMcpServers`; Codex and Cursor runs leave them out of the servers they start. Config and sign-in stay.
 
 ### Start with every Session
@@ -100,7 +100,7 @@ Connectors and the servers they register are in [connectors](connectors.md); ser
 
 ### Remove and Delete
 
-28. Remove (`DELETE /mcp-servers/:name/credentials`) writes a `removed_mcp_servers` row and answers at once with
+28. Remove (`DELETE /mcp-servers/:name/credentials`) sets `removed` on its `mcp_server_states` row and answers at once with
     `registered: false`, status `auth`. In the background, one Remove after another and after every queued config
     write, it runs `claude mcp logout` and `claude mcp remove -s <scope>` in every folder (a project server once, in its
     Repo), deletes `mcp:<name>`, then sends `connection.checked`. A failure lists it as registered again, and the event
@@ -293,9 +293,9 @@ Connectors and the servers they register are in [connectors](connectors.md); ser
 
 `backend/src/db/schema.ts`:
 
-- `removed_mcp_servers`: `name` (key), `scope`, `transport`, `target` (command or URL; no env or headers),
-  `removed_at`. A server no folder registers that still lists.
-- `disabled_mcp_servers`: `name` (key), `disabled_at`. Left out of every run.
+- `mcp_server_states`: one row per server the operator disabled or removed, keyed by `name`; a server with neither has
+  none. `disabled`: left out of every run. `removed` (JSON: `scope`, `transport`, `target`, a command or URL with no env
+  or headers): a server no folder registers that still lists.
 
 Files in the data folder: `mcp-local/` (local scope folder), `mcp-files/`, `mcp-packages/<pkg>/<version>/` with
 `current.json` (`version`, `checkedAt`), `mcp-packages/.empty/` and `mcp-packages/.npx-shell` (42),

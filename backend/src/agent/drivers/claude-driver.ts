@@ -51,10 +51,11 @@ import { classifyCall, mcpTool } from '../../action-log/classify';
 import { claudeEnv } from '../../claude-cli/claude-cli';
 import { DATA_DIR } from '../../common/data-dir';
 import { pastProxy } from '../../common/outbound-http';
-import { alerts, connectors, disabledMcpServers, repos as repoRows } from '../../db/schema';
+import { alerts, connectors, repos as repoRows } from '../../db/schema';
 import { STORE, type Store } from '../../db/store';
 import { KEYCHAIN, type Keychain } from '../../keychain/keychain';
 import { storedEnvVar } from '../../mcp/launcher';
+import { disabledServers } from '../../mcp/server-states';
 import { SIGN_IN_CHECKS, type SignInChecks } from '../../mcp/sign-in-checks';
 import { lokiLogsConfig } from '../../monitor/log-source-config';
 import { TriggersService } from '../../triggers/triggers.service';
@@ -298,7 +299,7 @@ export class ClaudeDriver implements AgentDriver, OnModuleDestroy {
     session: SessionRow,
     makeDraft: (options: { lines: string | null; skills: SkillCopy[] }) => Run,
   ): Promise<void> {
-    const { lines, skills } = this.triggers.forSession(session);
+    const { lines, skills } = this.triggers.forSession(session, this.sessions.round(session.id)?.action ?? null);
     // The skills' plugin folder is written when the run starts.
     if (skills.length > 0) return;
     const draft = makeDraft({ lines, skills });
@@ -695,11 +696,7 @@ export class ClaudeDriver implements AgentDriver, OnModuleDestroy {
     const scope = mcpScope(run.purpose, logSource, lokiDirect);
     // Servers the operator disabled, and Connections with Access Level none, stay out of the run.
     const deniedServers = [
-      ...this.store.db
-        .select()
-        .from(disabledMcpServers)
-        .all()
-        .map(({ name }) => name),
+      ...disabledServers(this.store.db),
       ...this.reachable.outOfReach(),
       ...scope.withoutConnectors,
     ];

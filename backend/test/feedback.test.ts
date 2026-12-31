@@ -1,7 +1,7 @@
 import { FEEDBACK_PER_HOUR, FEEDBACK_PER_SESSION_HOUR, FeedbackMode, SessionKind } from '@ops-console/shared';
 import { afterEach, describe, expect, it } from 'vitest';
 import { ConnectorsModule } from '../src/connectors/connectors.module';
-import { runSteps } from '../src/db/schema';
+import { runSteps, runs } from '../src/db/schema';
 import { STORE, type Store } from '../src/db/store';
 import { FeedbackModule } from '../src/feedback/feedback.module';
 import { toolLabel } from '../src/feedback/trace';
@@ -66,8 +66,7 @@ describe('Feedback reports (server-remaining)', () => {
     const store = daemon.app.get<Store>(STORE);
     const step = (n: number, run: string, tool: string, ok: boolean) => ({
       id: `step-${n}`,
-      sessionId: id,
-      runStartedAt: run,
+      runId: run,
       tool,
       summary: 'what the step did',
       phase: 'tool' as never,
@@ -76,16 +75,17 @@ describe('Feedback reports (server-remaining)', () => {
       waitedMs: 0,
       ok,
     });
-    store.write((tx) =>
-      tx
-        .insert(runSteps)
+    store.write((tx) => {
+      for (const run of ['2026-12-01T10:00:00.000Z', '2026-12-02T10:00:00.000Z'])
+        tx.insert(runs).values({ id: run, sessionId: id, startedAt: run }).run();
+      tx.insert(runSteps)
         .values([
           step(1, '2026-12-01T10:00:00.000Z', 'Bash', true),
           step(2, '2026-12-02T10:00:00.000Z', 'mcp__ops-console__browser_click', false),
           step(3, '2026-12-02T10:00:00.000Z', 'mcp__acme__query', true),
         ])
-        .run(),
-    );
+        .run();
+    });
     const saved = await http.post('/feedback', {
       ...report,
       actual: 'It timed out\n  after 30 s in /srv/orders',

@@ -57,7 +57,7 @@ the Keychain. One account is active at a time across the agents with a driver; n
 **Account settings**:
 What one Agent account runs with beyond its sign-in: its Display name and Accent colour, Custom endpoint, Program,
 Launch arguments, Check timeout, Custom models and Environment. Empty settings keep the agent's defaults. t3code calls
-an account with these a provider instance.
+an account with these a provider instance. The database calls accounts provider accounts (`provider_accounts`).
 _Avoid_: instance, provider instance, profile
 
 **Display name**:
@@ -1151,6 +1151,10 @@ until tomorrow.
 The daemon holding the machine's sleep off while an agent works, and for 60 seconds after: `caffeinate` on macOS,
 `systemd-inhibit` on Linux, `SetThreadExecutionState` on Windows. A run waiting on the operator does not count.
 
+**Kept copy**:
+The database as it was before an update that changed its tables, held 3 days in `db-backup/before-<version>`.
+_Avoid_: backup, snapshot
+
 **Reclaim**:
 Rebuilding `state.db` with `VACUUM` so its free pages go back to the disk. Settings offers it once 1 GiB is
 reclaimable, and holds and pauses runs while it rebuilds. `ops-console doctor` stops the daemon for it instead.
@@ -1343,7 +1347,7 @@ no header, so a video streams and seeks without loading whole.
 
 **Server-internal file**:
 A file in the console's own data that no route naming a file will read or save, and no `read_local_file` will read:
-`runtime.json`, `service.env`, the database files in the data folder and the copy an update keeps in `db-backup/`, the
+`runtime.json`, `service.env`, the database files in the data folder and the copies in `db-backup/`, the
 pages `ops-console open` writes to `open-pages/`, and paths that can name any file, such as `/dev/fd` and macOS's
 `/.vol`.
 

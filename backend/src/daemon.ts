@@ -39,9 +39,11 @@ import { type Keychain, LoginKeychain } from './keychain/keychain';
 import { KeychainWaitTracker } from './keychain/keychain-wait';
 import { MachineHost } from './machine/local-tools';
 import { ManagedPolicy } from './policy/managed-policy';
+import { InlineReader, ThreadReader } from './reads/reader';
 import { Scheduler } from './scheduler/scheduler';
 import { findOp } from './secrets/op-bin';
 import { resolvingKeychain } from './secrets/secret-references';
+import { keepUpdateCopy } from './updates/kept-copy';
 
 const HOST = '127.0.0.1';
 
@@ -49,6 +51,8 @@ export type DaemonOptions = {
   dataDir: string;
   port: number;
   version: string;
+  /** Runs the heavy reads on a second thread; off by default, so tests read on the daemon's own. */
+  readThread?: boolean;
   /** Built frontend; `null` in development, where Vite serves it. */
   uiDir: string | null;
   migrationsDir: string;
@@ -136,10 +140,18 @@ export async function startDaemon(options: DaemonOptions): Promise<Daemon> {
     cleanups.push(() => {
       sqlite.close();
     });
-    applyMigrations(sqlite, options.migrationsDir, (message) => log.log(message));
+    const applied = applyMigrations(sqlite, options.migrationsDir, (message) => log.log(message));
+    // Before the daemon answers: the update's watcher deletes its copy at the first answer.
+    if (applied > 0) await keepUpdateCopy(options.dataDir, log);
 
     const session = new Session(options.version);
     const hub = new WsHub(session);
+    const store = new Store(sqlite, hub);
+    const reader = options.readThread ? new ThreadReader(store.file) : new InlineReader(store);
+    // Runs before the database closes: cleanups go newest first.
+    cleanups.push(function closeReader() {
+      return reader.close();
+    });
     const address = new DaemonAddress();
     const startup = new StartupQueue();
     cleanups.push(function stopStartupQueue() {
@@ -158,7 +170,8 @@ export async function startDaemon(options: DaemonOptions): Promise<Daemon> {
         dataDir: options.dataDir,
         address,
         session,
-        store: new Store(sqlite, hub),
+        store,
+        reader,
         hub,
         startup,
         keychain,

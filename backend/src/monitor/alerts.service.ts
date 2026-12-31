@@ -2,48 +2,49 @@ import { Inject, Injectable } from '@nestjs/common';
 import {
   type Alert,
   type AlertActor,
+  type AlertCounts,
   type AlertDetail,
   type AlertEvent,
   AlertEventKind,
   type AlertListItem,
+  type AlertOverview,
+  type AlertPage,
   AlertStatus,
   type AlertSummary,
   alertsQuerySchema,
   type CheckInterval,
   ErrorCode,
+  LIST_LOG_LINE_MAX,
   LOG_SOURCES,
   type LogSource,
-  type Page,
   type Report,
   ScanStatus,
+  SEVERITIES,
+  type Severity,
 } from '@ops-console/shared';
-import {
-  and,
-  asc,
-  count,
-  desc,
-  eq,
-  getTableColumns,
-  inArray,
-  isNotNull,
-  isNull,
-  lt,
-  ne,
-  notInArray,
-  or,
-  type SQL,
-  sql,
-} from 'drizzle-orm';
+import { and, asc, count, desc, eq, inArray, isNotNull, isNull, ne, notInArray, or, type SQL, sql } from 'drizzle-orm';
 import type { z } from 'zod';
 import { ApiError } from '../common/errors';
 import { afterCursor, toPage } from '../common/pagination';
-import { alertEvents, alerts, fixes, reports, reviews, routes, scans, services, sessions } from '../db/schema';
+import {
+  alertEvents,
+  alertSamples,
+  alerts,
+  fixes,
+  reports,
+  reviews,
+  routes,
+  scans,
+  services,
+  sessions,
+} from '../db/schema';
 import { STORE, type Store, type Tx } from '../db/store';
-import { awaitingProdCheck, freshnessOf } from './freshness';
+import { awaitingProdCheck, freshnessOf, type ScopedScan, scopedScan } from './freshness';
 import { logSourceConfig } from './log-source-config';
 import {
-  type AlertListRow,
   type AlertRow,
+  type AlertSamplesRow,
+  type RouteRow,
   type ServiceRow,
   samplesOf,
   toAlert,
@@ -53,6 +54,7 @@ import {
   toReport,
   toReview,
 } from './mappers';
+import { suspicionOf } from './suspicious';
 
 const CLOSED = [AlertStatus.Resolved, AlertStatus.Dismissed];
 
@@ -61,7 +63,59 @@ const SEQ = sql`"alert_events"."rowid"`;
 /** Events that put an Alert in `verified`: the newest one is when it began waiting (ADR 0002). */
 const ENTERED_VERIFIED = [AlertEventKind.Verified, AlertEventKind.Undone, AlertEventKind.Abandoned];
 
-type ScanRead = { scans: (typeof scans.$inferSelect)[]; intervals: Record<LogSource, CheckInterval> };
+type Freshness = ReturnType<typeof freshnessOf>;
+
+/** Where an Alert sits in the list. */
+type Placed = { severity: Severity; lastSeenAt: string; id: string };
+
+/** Highest severity first, then the newest sighting. */
+function inOrder(a: Placed, b: Placed): number {
+  const rank = SEVERITIES.indexOf(a.severity) - SEVERITIES.indexOf(b.severity);
+  if (rank !== 0) return rank;
+  if (a.lastSeenAt !== b.lastSeenAt) return a.lastSeenAt < b.lastSeenAt ? 1 : -1;
+  return a.id === b.id ? 0 : a.id < b.id ? 1 : -1;
+}
+
+/** How many Alerts the rows stand for, per severity: one each, or a group's own `count`. */
+function countsOf(rows: { severity: Severity; count?: number }[]): AlertCounts {
+  const counts: AlertCounts = { high: 0, medium: 0, low: 0 };
+  for (const row of rows) counts[row.severity] += row.count ?? 1;
+  return counts;
+}
+
+function inScope(scope: 'active' | 'closed' | 'all'): SQL | undefined {
+  if (scope === 'all') return undefined;
+  return scope === 'closed' ? inArray(alerts.status, CLOSED) : notInArray(alerts.status, CLOSED);
+}
+
+/** The Alerts of these HTTP status codes; one with no code only while none is named. */
+const ofCodes = (codes: number[] | undefined): SQL | undefined =>
+  codes?.length ? inArray(alerts.httpStatus, codes) : undefined;
+
+/** Whether the Alert is Suspicious, when asked, and every word sits in what its row shows. */
+function holds(
+  row: Pick<AlertRow, 'title' | 'status' | 'httpStatus' | 'logLine'> &
+    Pick<RouteRow, 'method' | 'path'> & { service: string },
+  words: string[],
+  suspiciousOnly: boolean,
+): boolean {
+  const reason = suspicionOf({ path: row.path, message: row.logLine });
+  if (suspiciousOnly && reason === null) return false;
+  const text = [
+    row.method ? `${row.method} ${row.path}` : '',
+    row.logLine.slice(0, LIST_LOG_LINE_MAX),
+    row.title,
+    row.httpStatus ?? '',
+    row.service,
+    row.status.replace('_', ' '),
+    reason === null ? '' : `suspicious ${reason}`,
+  ]
+    .join('\n')
+    .toLowerCase();
+  return words.every((word) => text.includes(word));
+}
+
+type ScanRead = { scans: ScopedScan[]; intervals: Record<LogSource, CheckInterval> };
 
 @Injectable()
 export class AlertsService {
@@ -73,48 +127,118 @@ export class AlertsService {
     return row;
   }
 
+  /** The Alert's Samples and the query that found them, kept apart from its row because they are most of its bytes. */
+  samples(id: string): AlertSamplesRow {
+    const row = this.store.db.select().from(alertSamples).where(eq(alertSamples.alertId, id)).get();
+    if (!row) throw new ApiError(404, ErrorCode.NotFound, 'no such Alert');
+    return row;
+  }
+
   /**
-   * The Alerts the Monitor lists: every one not yet resolved or dismissed, or with `scope=closed` the resolved and
-   * dismissed ones, newest sighting first, a page at a time.
+   * A page of Alerts, highest severity first and newest sighting first within one, with the count of each severity
+   * under the other filters. Every match is read light first; only the page's own rows are read whole.
    */
-  list(query: z.infer<typeof alertsQuerySchema>): Page<AlertListItem> {
-    const closed = query.scope === 'closed';
-    const after = afterCursor(query.cursor);
-    const [seenAt = '', afterId = ''] = after?.split('|') ?? [];
-    const filters: (SQL | undefined)[] = [
-      query.status === undefined ? undefined : eq(alerts.status, query.status),
-      query.severity === undefined ? undefined : eq(alerts.severity, query.severity),
-      query.service_id === undefined ? undefined : eq(services.id, query.service_id),
-      query.connector === undefined ? undefined : eq(alerts.connector, query.connector),
-      closed
-        ? inArray(alerts.status, CLOSED)
-        : query.status === undefined
-          ? notInArray(alerts.status, CLOSED)
-          : undefined,
-      closed && after !== undefined
-        ? or(lt(alerts.lastSeenAt, seenAt), and(eq(alerts.lastSeenAt, seenAt), lt(alerts.id, afterId)))
-        : undefined,
-    ];
-    const { samples: _samples, ...columns } = getTableColumns(alerts);
-    const found = this.store.db
-      .select({ alert: columns, route: routes, service: services })
+  list(query: z.infer<typeof alertsQuerySchema>): AlertPage {
+    const words = (query.q ?? '').toLowerCase().split(/\s+/).filter(Boolean);
+    const readsText = words.length > 0 || query.suspicious !== undefined;
+    const matches = this.store.db
+      .select({
+        id: alerts.id,
+        severity: alerts.severity,
+        lastSeenAt: alerts.lastSeenAt,
+        status: alerts.status,
+        httpStatus: alerts.httpStatus,
+        title: alerts.title,
+        logLine: readsText ? alerts.logLine : sql<string>`''`,
+        method: routes.method,
+        path: routes.path,
+        service: services.name,
+      })
       .from(alerts)
       .innerJoin(routes, eq(routes.id, alerts.routeId))
       .innerJoin(services, eq(services.id, routes.serviceId))
-      .where(and(...filters))
-      .orderBy(desc(alerts.lastSeenAt), desc(alerts.id))
-      .limit(closed ? query.limit + 1 : -1)
-      .all();
-    const read = this.scanRead();
-    const sessionOf = this.sessionsByAlert();
-    // Freshness depends on the Service and the status code only, so Alerts that share both share one answer.
-    const fresh = new Map<string, ReturnType<typeof freshnessOf>>();
-    const rows = found.map(({ alert, route, service }) =>
-      toAlertListItem(alert, route, service, this.extra(alert, service, read, sessionOf, fresh)),
+      .where(
+        and(
+          query.status === undefined ? inScope(query.scope) : eq(alerts.status, query.status),
+          query.service_id === undefined ? undefined : eq(routes.serviceId, query.service_id),
+          query.connector === undefined ? undefined : eq(alerts.connector, query.connector),
+          ofCodes(query.codes),
+        ),
+      )
+      .all()
+      .filter((row) => !readsText || holds(row, words, query.suspicious !== undefined));
+
+    const counts = countsOf(matches);
+    const after = afterCursor(query.cursor)?.split('|');
+    const page = toPage(
+      matches
+        .filter((row) => query.severity === undefined || query.severity.includes(row.severity))
+        .sort(inOrder)
+        .filter((row) => {
+          if (after === undefined) return true;
+          const [rank = '0', lastSeenAt = '', id = ''] = after;
+          return inOrder({ severity: SEVERITIES[Number(rank)] as Severity, lastSeenAt, id }, row) < 0;
+        })
+        .slice(0, query.limit + 1),
+      query.limit,
+      (row) => `${SEVERITIES.indexOf(row.severity)}|${row.lastSeenAt}|${row.id}`,
     );
-    return closed
-      ? toPage(rows, query.limit, (row) => `${row.last_seen_at}|${row.id}`)
-      : { data: rows, meta: { next_cursor: null } };
+    return {
+      data: this.listItems(page.data.map((row) => row.id)),
+      meta: { next_cursor: page.meta.next_cursor, counts },
+    };
+  }
+
+  /** The Alerts of these ids as a list shows them, in the order of the ids. */
+  private listItems(ids: string[]): AlertListItem[] {
+    const read = this.scanRead();
+    // Freshness depends on the Service and the status code only, so Alerts that share both share one answer.
+    const fresh = new Map<string, Freshness>();
+    const found = this.store.db
+      .select({ alert: alerts, route: { id: routes.id, method: routes.method, path: routes.path }, service: services })
+      .from(alerts)
+      .innerJoin(routes, eq(routes.id, alerts.routeId))
+      .innerJoin(services, eq(services.id, routes.serviceId))
+      .where(inArray(alerts.id, ids))
+      .all();
+    const sessionOf = this.sessionsOf(ids);
+    const items = new Map(
+      found.map(({ alert, route, service }) => [
+        alert.id,
+        toAlertListItem(alert, route, service, this.extra(alert, service, read, sessionOf.get(alert.id), fresh)),
+      ]),
+    );
+    return ids.flatMap((id) => items.get(id) ?? []);
+  }
+
+  /** Each log source that holds an open Alert: how many of the codes asked for, and its overdue Services. */
+  overview(codes?: number[]): AlertOverview[] {
+    const groups = this.store.db
+      .select({
+        connector: alerts.connector,
+        severity: alerts.severity,
+        httpStatus: alerts.httpStatus,
+        service: services,
+        count: count(),
+      })
+      .from(alerts)
+      .innerJoin(routes, eq(routes.id, alerts.routeId))
+      .innerJoin(services, eq(services.id, routes.serviceId))
+      .where(inScope('active'))
+      .groupBy(alerts.connector, alerts.severity, alerts.httpStatus, services.id)
+      .all();
+    const { scans: ok, intervals } = this.scanRead();
+    const picked = (httpStatus: number | null) => !codes?.length || (httpStatus !== null && codes.includes(httpStatus));
+    return LOG_SOURCES.flatMap((connector) => {
+      const mine = groups.filter((group) => group.connector === connector);
+      if (mine.length === 0) return [];
+      const counts = countsOf(mine.filter((group) => picked(group.httpStatus)));
+      const late = mine.filter(
+        (group) => freshnessOf(ok, group, group.service, intervals[group.service.connector]).overdue,
+      );
+      const overdue = [...new Set(late.map((group) => group.service.name))].sort((a, b) => a.localeCompare(b));
+      return [{ connector, counts, overdue }];
+    });
   }
 
   /**
@@ -133,6 +257,10 @@ export class AlertsService {
   }
 
   view(id: string): Alert {
+    return this.viewWith(id, this.samples(id));
+  }
+
+  private viewWith(id: string, held: AlertSamplesRow): Alert {
     const found = this.store.db
       .select({ alert: alerts, route: routes, service: services })
       .from(alerts)
@@ -141,11 +269,13 @@ export class AlertsService {
       .where(eq(alerts.id, id))
       .get();
     if (!found) throw new ApiError(404, ErrorCode.NotFound, 'no such Alert');
-    return toAlert(found.alert, found.route, found.service, this.extra(found.alert, found.service, this.scanRead()));
+    const extra = this.extra(found.alert, found.service, this.scanRead(), this.sessionsOf([id]).get(id));
+    return toAlert(found.alert, held, found.route, found.service, extra);
   }
 
   detail(id: string): AlertDetail {
-    const alert = this.view(id);
+    const held = this.samples(id);
+    const alert = this.viewWith(id, held);
     const latest = this.store.db
       .select()
       .from(reports)
@@ -162,7 +292,7 @@ export class AlertsService {
     const fix = this.fixOf(id);
     return {
       ...alert,
-      samples: samplesOf(this.row(id)),
+      samples: samplesOf(held),
       latest_report: latest ? toReport(latest) : null,
       review: review ? toReview(review) : null,
       fix: fix ? toFix(fix) : null,
@@ -247,19 +377,20 @@ export class AlertsService {
       .from(scans)
       .where(eq(scans.status, ScanStatus.Ok))
       .orderBy(desc(scans.finishedAt))
-      .all();
+      .all()
+      .map(scopedScan);
     const intervals = Object.fromEntries(
       LOG_SOURCES.map((connector) => [connector, logSourceConfig(this.store.db, connector).default_interval]),
     ) as Record<LogSource, CheckInterval>;
     return { scans: ok, intervals };
   }
 
-  /** The Session of each Alert that has one, read once for a list. */
-  private sessionsByAlert(): Map<string, string> {
+  /** The Session of each of these Alerts that has one. */
+  private sessionsOf(ids: string[]): Map<string, string> {
     const rows = this.store.db
       .select({ id: sessions.id, alertId: sessions.alertId })
       .from(sessions)
-      .where(isNotNull(sessions.alertId))
+      .where(inArray(sessions.alertId, ids))
       .all();
     const found = new Map<string, string>();
     for (const row of rows) if (row.alertId !== null && !found.has(row.alertId)) found.set(row.alertId, row.id);
@@ -267,11 +398,11 @@ export class AlertsService {
   }
 
   private extra(
-    alert: AlertListRow,
+    alert: AlertRow,
     service: ServiceRow,
     read: ScanRead,
-    sessionOf?: Map<string, string>,
-    memo?: Map<string, ReturnType<typeof freshnessOf>>,
+    sessionId: string | undefined,
+    memo?: Map<string, Freshness>,
   ) {
     const waiting =
       alert.status === AlertStatus.Verified
@@ -282,12 +413,6 @@ export class AlertsService {
             .orderBy(desc(alertEvents.at), desc(SEQ))
             .get()?.at
         : undefined;
-    const sessionId =
-      sessionOf?.get(alert.id) ??
-      (sessionOf
-        ? null
-        : (this.store.db.select({ id: sessions.id }).from(sessions).where(eq(sessions.alertId, alert.id)).get()?.id ??
-          null));
     const key = `${service.id}|${alert.httpStatus}`;
     let fresh = memo?.get(key);
     if (!fresh) {
@@ -296,7 +421,7 @@ export class AlertsService {
     }
     return {
       waitingSince: waiting ?? null,
-      sessionId,
+      sessionId: sessionId ?? null,
       lastScannedAt: fresh.lastScannedAt,
       scanOverdue: fresh.overdue,
       awaitingProdCheck: awaitingProdCheck(alert),

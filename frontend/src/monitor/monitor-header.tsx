@@ -3,9 +3,8 @@ import { useEffect, useState } from 'react';
 import { StopIcon } from '../agents/stop-run';
 import { Button, Spinner } from '../components/ui/button';
 import { menu } from '../components/ui/item';
-import { useAlerts, useCancelScan, useScans, useStartScan } from '../lib/queries';
+import { useAlertsOverview, useCancelScan, useScans, useStartScan } from '../lib/queries';
 import { ascending } from '../lib/sort';
-import { CLOSED } from './alert-status';
 import { CONNECT_A_SOURCE, SOURCE_LABEL, type SourceFilter } from './log-source';
 import type { MonitorData } from './monitor-data';
 import type { ScanScope } from './scan-scope';
@@ -29,7 +28,7 @@ export function MonitorHeader({
   down: { source: LogSource; reason: string | null }[];
 }) {
   const scans = useScans();
-  const alerts = useAlerts();
+  const held = useAlertsOverview(scope.codes);
   const scan = useStartScan();
   const cancel = useCancelScan();
   const { inView, names, known, codesError } = data;
@@ -40,12 +39,9 @@ export function MonitorHeader({
   const overdue = ascending(
     [
       ...new Set(
-        (alerts.data ?? [])
-          .filter(
-            (alert) =>
-              alert.scan_overdue && !CLOSED.includes(alert.status) && (source === 'all' || alert.connector === source),
-          )
-          .map((alert) => alert.service.name),
+        (held.data ?? [])
+          .filter((entry) => source === 'all' || entry.connector === source)
+          .flatMap((entry) => entry.overdue),
       ),
     ],
     (name) => name,

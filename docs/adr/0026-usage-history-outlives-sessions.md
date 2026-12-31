@@ -1,6 +1,6 @@
 # Usage history outlives Sessions; run detail lasts 90 days
 
-Each run's cost and tokens add to per-day totals (`usage_daily`, `run_daily`) as it ends. The totals are never pruned and no delete removes them. Run detail (`run_steps`, `run_agents`, `run_usage`, `run_outcomes`) is pruned after 90 days in batches of 250 rows, and outlives a deleted Session until then.
+Each run's cost and tokens add to per-day totals (`usage_daily`, `run_daily`) as it ends. The totals are never pruned and no delete removes them. Run detail (`runs`, with its `run_steps` and `run_agents`) is pruned after 90 days in batches of 250 rows, and outlives a deleted Session until then.
 
 ## Consequences
 

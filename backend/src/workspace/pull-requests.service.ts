@@ -15,7 +15,6 @@ import {
   mergeMethodSettingSchema,
   type PendingComment,
   PR_HOSTS,
-  type PrAction,
   type PrActionSession,
   PrActionState,
   type PrAgentReview,
@@ -36,7 +35,7 @@ import {
   SessionKind,
   withoutAgentCredit,
 } from '@ops-console/shared';
-import { and, desc, eq, inArray, isNotNull, isNull, sql } from 'drizzle-orm';
+import { and, desc, eq, inArray, isNull, sql } from 'drizzle-orm';
 import { ActionLogService } from '../action-log/action-log.service';
 import { turnRunning } from '../agent/sessions.service';
 import { ApiError, validationFailed } from '../common/errors';
@@ -49,6 +48,7 @@ import {
   prViewedFiles,
   repos,
   sessionPullRequests,
+  sessionRounds,
   sessions,
 } from '../db/schema';
 import { STORE, type Store } from '../db/store';
@@ -162,22 +162,23 @@ export function toAgentReview(row: ReviewRow, headSha: string | null): PrAgentRe
 }
 
 /** A PR Session, or a legacy PR action Session, as the pull request view lists it: its current Round. */
-function toPrActionSession(row: typeof sessions.$inferSelect, headSha: string | null): PrActionSession {
+function toPrActionSession(
+  row: typeof sessions.$inferSelect,
+  round: typeof sessionRounds.$inferSelect,
+  headSha: string | null,
+): PrActionSession {
   // A turn still running, even after the submit, holds the buttons, so it reads as working.
   const state = turnRunning(row.state)
     ? PrActionState.Working
-    : row.prActionSubmittedAt !== null
+    : round.submittedAt !== null
       ? PrActionState.Submitted
       : PrActionState.NotSubmitted;
   return {
     session_id: row.id,
-    action: row.prAction as PrAction,
+    action: round.action,
     state,
-    commit_sha: row.prActionCommitSha,
-    stale:
-      headSha !== null &&
-      headSha !== row.prActionHeadSha &&
-      (row.prActionCommitSha === null || headSha !== row.prActionCommitSha),
+    commit_sha: round.commitSha,
+    stale: headSha !== null && headSha !== round.headSha && (round.commitSha === null || headSha !== round.commitSha),
     created_at: row.createdAt,
   };
 }
@@ -517,9 +518,10 @@ export class PullRequestsService implements OpenPrBranches {
     const repo = this.hosted(repoId);
     const { pr, files, comments, commits } = await this.detail(repo, number);
     const actions = this.store.db
-      .select()
-      .from(sessions)
-      .where(and(eq(sessions.repoId, repo.id), eq(sessions.prNumber, number), isNotNull(sessions.prAction)))
+      .select({ row: sessions, round: sessionRounds })
+      .from(sessionRounds)
+      .innerJoin(sessions, eq(sessions.id, sessionRounds.sessionId))
+      .where(and(eq(sessions.repoId, repo.id), eq(sessions.prNumber, number)))
       .orderBy(desc(sessions.createdAt), desc(sessions.id))
       .all();
     const review = this.store.db
@@ -535,7 +537,7 @@ export class PullRequestsService implements OpenPrBranches {
       repo_id: repo.id,
       files,
       comments: this.markComments(repo.id, number, comments),
-      action_sessions: actions.map((row) => toPrActionSession(row, pr.head_sha)),
+      action_sessions: actions.map(({ row, round }) => toPrActionSession(row, round, pr.head_sha)),
       commits,
       conflicts: this.conflictsOf(repo, pr),
       ...(await this.extras(repo, pr)),

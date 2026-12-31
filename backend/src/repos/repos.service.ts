@@ -26,12 +26,12 @@ import { SessionsService } from '../agent/sessions.service';
 import { ApiError, validationFailed } from '../common/errors';
 import { mapLimit } from '../common/map-limit';
 import { asBackground } from '../common/spawn-pool';
-import { repos, services, sessions } from '../db/schema';
+import { type RepoPreferences, repos, services, sessions } from '../db/schema';
 import { STORE, type Store } from '../db/store';
 import { SettingsRegistry } from '../settings/settings.registry';
 import { SettingsService } from '../settings/settings.service';
 import { GIT, Git, GitFailed, parseRemote } from './git';
-import { ProjectFileService, repoActionsOf } from './project-file.service';
+import { ProjectFileService, repoActionsOf, writePreferences } from './project-file.service';
 
 type Row = typeof repos.$inferSelect;
 
@@ -85,7 +85,7 @@ export class ReposService implements OnApplicationBootstrap {
     // Pinned Repos first, then A to Z.
     rows.sort(
       (a, b) =>
-        Number(b.pinnedAt !== null) - Number(a.pinnedAt !== null) ||
+        Number(Boolean(b.preferences.pinnedAt)) - Number(Boolean(a.preferences.pinnedAt)) ||
         a.name.localeCompare(b.name) ||
         a.path.localeCompare(b.path),
     );
@@ -140,7 +140,7 @@ export class ReposService implements OnApplicationBootstrap {
       .from(repos)
       .where(and(eq(repos.path, folder), isNull(repos.removedAt)))
       .get();
-    if (!row?.autoPull) return;
+    if (!row?.preferences.autoPull) return;
     const status = await this.git.status(row.path).catch(() => null);
     if (status === null || status.dirty || status.branch !== row.defaultBranch) return;
     await this.git.fastForwardTo(row.path, `refs/remotes/origin/${row.defaultBranch}`).catch(() => undefined);
@@ -348,20 +348,20 @@ export class ReposService implements OnApplicationBootstrap {
     const row = this.row(id);
     if (patch.default_access_mode) this.settings.refuseRepoValue('session_defaults.access_mode');
     const now = new Date().toISOString();
-    const columns = {
-      ...(patch.name === undefined ? {} : { name: patch.name }),
+    const change: RepoPreferences = {
       ...(patch.issue_tracker_url === undefined ? {} : { issueTrackerUrl: patch.issue_tracker_url || null }),
       ...(patch.color === undefined ? {} : { color: patch.color }),
       ...(patch.icon === undefined ? {} : { icon: patch.icon }),
-      ...(patch.pinned === undefined ? {} : { pinnedAt: patch.pinned ? (row.pinnedAt ?? now) : null }),
-      ...(patch.hidden === undefined ? {} : { hiddenAt: patch.hidden ? (row.hiddenAt ?? now) : null }),
+      ...(patch.pinned === undefined ? {} : { pinnedAt: patch.pinned ? (row.preferences.pinnedAt ?? now) : null }),
+      ...(patch.hidden === undefined ? {} : { hiddenAt: patch.hidden ? (row.preferences.hiddenAt ?? now) : null }),
       ...(patch.group_name === undefined ? {} : { groupName: patch.group_name || null }),
       ...(patch.auto_pull === undefined ? {} : { autoPull: patch.auto_pull }),
       ...(patch.default_access_mode === undefined ? {} : { defaultAccessMode: patch.default_access_mode }),
     };
-    if (Object.keys(columns).length > 0) {
+    if (patch.name !== undefined || Object.keys(change).length > 0) {
       this.store.write((tx) => {
-        tx.update(repos).set(columns).where(eq(repos.id, id)).run();
+        if (patch.name !== undefined) tx.update(repos).set({ name: patch.name }).where(eq(repos.id, id)).run();
+        writePreferences(tx, id, change);
       });
     }
     return this.get(id);
@@ -457,6 +457,7 @@ export class ReposService implements OnApplicationBootstrap {
 
   private async view(row: Row, fresh = false): Promise<Repo> {
     const { branch, dirty, missing } = await this.factsOf(row, fresh);
+    const { preferences } = row;
     return {
       id: row.id,
       name: row.name,
@@ -474,16 +475,16 @@ export class ReposService implements OnApplicationBootstrap {
       missing,
       session_count:
         this.store.db.select({ n: count() }).from(sessions).where(eq(sessions.repoId, row.id)).get()?.n ?? 0,
-      issue_tracker_url: row.issueTrackerUrl,
+      issue_tracker_url: preferences.issueTrackerUrl ?? null,
       project_file: await this.projectFile.view(row),
       actions: repoActionsOf(row),
-      color: row.color,
-      icon: row.icon,
-      pinned_at: row.pinnedAt,
-      hidden_at: row.hiddenAt,
-      group_name: row.groupName,
-      auto_pull: row.autoPull,
-      default_access_mode: row.defaultAccessMode,
+      color: preferences.color ?? null,
+      icon: preferences.icon ?? null,
+      pinned_at: preferences.pinnedAt ?? null,
+      hidden_at: preferences.hiddenAt ?? null,
+      group_name: preferences.groupName ?? null,
+      auto_pull: preferences.autoPull ?? false,
+      default_access_mode: preferences.defaultAccessMode ?? null,
     };
   }
 
@@ -493,8 +494,8 @@ export class ReposService implements OnApplicationBootstrap {
    */
   async issueTracker(id: string): Promise<IssueTracker | null> {
     const row = this.row(id);
-    if (row.issueTrackerUrl !== null)
-      return { url: row.issueTrackerUrl, kind: issueTrackerKindOf(row.issueTrackerUrl), from: 'setting' };
+    const { issueTrackerUrl } = row.preferences;
+    if (issueTrackerUrl) return { url: issueTrackerUrl, kind: issueTrackerKindOf(issueTrackerUrl), from: 'setting' };
     const remote = await this.git.originUrl(row.path);
     return remote === null ? null : issueTrackerFromRemote(remote);
   }

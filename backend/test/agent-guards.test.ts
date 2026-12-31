@@ -16,7 +16,7 @@ import { afterEach, describe, expect, it } from 'vitest';
 import { mcpScope } from '../src/agent/mcp-scope';
 import { NEW_RELIC_QUERY_TOOL } from '../src/agent/new-relic-tool';
 import { AgentRuntime } from '../src/agent/runtime';
-import { connectors, sessions } from '../src/db/schema';
+import { connectors, sessionRounds } from '../src/db/schema';
 import { STORE, type Store } from '../src/db/store';
 import { MachineModule } from '../src/machine/machine.module';
 import { type AgentDaemon, api, converse, listen, startAgentDaemon, until, WORKING_DIR } from './agent-fixtures';
@@ -76,7 +76,7 @@ async function runTool(
 /** Marks a Session as a pull request's, as a PR action does. */
 function asPullRequest(daemon: AgentDaemon, id: string): string {
   daemon.app.get<Store>(STORE).write((tx) => {
-    tx.update(sessions).set({ prAction: PrAction.Review }).where(eq(sessions.id, id)).run();
+    tx.insert(sessionRounds).values({ sessionId: id, action: PrAction.Review, headSha: 'HEAD' }).run();
   });
   return id;
 }

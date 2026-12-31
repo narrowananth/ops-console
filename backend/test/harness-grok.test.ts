@@ -10,7 +10,7 @@ import { ResponsesToAnthropic, toResponses } from '../src/accounts/harness/opena
 import { AgentSignIns } from '../src/accounts/sign-in/agent-sign-ins';
 import { costOf, type UsageLine } from '../src/agent/pricing';
 import { CONSOLE_TOOLS_SERVER } from '../src/agent/pull-request-tool';
-import { runUsage } from '../src/db/schema';
+import { runs } from '../src/db/schema';
 import { STORE, type Store } from '../src/db/store';
 import { type AgentDaemon, api, converse, startAgentDaemon } from './agent-fixtures';
 import { FakeClaudeCredentials } from './fakes/claude-credentials';
@@ -229,8 +229,8 @@ const usedBy = (daemon: AgentDaemon, sessionId: string) =>
   daemon.app
     .get<Store>(STORE)
     .db.select()
-    .from(runUsage)
-    .where(eq(runUsage.sessionId, sessionId))
+    .from(runs)
+    .where(eq(runs.sessionId, sessionId))
     .all()
     .map((one) => one.accountId);
 
@@ -286,7 +286,7 @@ describe('Grok through the Claude Code harness', () => {
     expect(JSON.stringify(messages)).toContain('All done.');
 
     // Usage counts for the Grok account, in tokens, at no cost.
-    const usage = daemon.app.get<Store>(STORE).db.select().from(runUsage).where(eq(runUsage.sessionId, id)).all();
+    const usage = daemon.app.get<Store>(STORE).db.select().from(runs).where(eq(runs.sessionId, id)).all();
     expect(usage).toHaveLength(1);
     expect(usage[0]).toMatchObject({ accountId, costUsd: 0 });
     expect(usage[0]?.tokens).toBe(2 * (100 + 30 + 20));
@@ -422,12 +422,9 @@ describe('Grok through the Claude Code harness', () => {
     await api(daemon).post(`/agent-accounts/${claudeId}/activate`);
     expect(daemon.app.get(AccountsService).newSessionModel(Model.Sonnet)).toBe(Model.Sonnet);
 
-    // A Repo's own Claude Code model stays while Claude Code has an account; with it turned off, the Session goes on
-    // the agent that has one rather than on Claude Code, which could not run it.
-    await api(daemon).post(`/agent-accounts/${id}/activate`);
-    expect(daemon.app.get(AccountsService).newSessionModel(Model.Sonnet, true)).toBe(Model.Sonnet);
+    // With Claude Code's account turned off, a Claude Code model goes on the agent that has one.
     expect((await api(daemon).patch(`/agent-accounts/${claudeId}`, { enabled: false })).status).toBe(200);
-    expect(daemon.app.get(AccountsService).newSessionModel(Model.Sonnet, true)).toBe(Model.Grok47);
+    expect(daemon.app.get(AccountsService).newSessionModel(Model.Sonnet)).toBe(Model.Grok47);
   });
 });
 

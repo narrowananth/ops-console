@@ -49,7 +49,6 @@ import { ReachableConnections } from './reachable-connections';
 import { RepoSessionDefaultsController } from './repo-session-defaults.controller';
 import { ResumeAtReset } from './resume-at-reset';
 import { Retention } from './retention';
-import { RunAnalytics } from './run-analytics';
 import { RunFailures } from './run-failures';
 import { RunInsights } from './run-insights.service';
 import { RunReasons } from './run-reasons';
@@ -139,7 +138,6 @@ export class AgentModule {
         RunReasons,
         AccountUsage,
         RunFailures,
-        RunAnalytics,
         ResumeAtReset,
         HtmlRenders,
         McpApps,

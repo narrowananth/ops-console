@@ -53,7 +53,6 @@ const approval = (id: string, subagentId: string | null) => ({
   target: null,
   command: 'pnpm test',
   subagent_id: subagentId,
-  trust_cli: null,
 });
 
 async function route(page: Page, sessions: unknown[], messages: unknown[] = []) {

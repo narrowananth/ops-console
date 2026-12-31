@@ -37,9 +37,9 @@ import { afterCursor, toPage } from '../common/pagination';
 import {
   clearedConversations,
   queuedMessages,
-  repoSessionDefaults,
   repos,
   sessionPullRequests,
+  sessionRounds,
   sessions,
 } from '../db/schema';
 import { type Emit, STORE, type Store } from '../db/store';
@@ -53,6 +53,7 @@ import { goalOf } from './goals';
 import { mentionedRepoNames } from './repo-mentions';
 import { RunRegistry } from './runs';
 import { type RemoveOptions, SessionKinds } from './session-kinds';
+import { type Round, roundOf } from './session-rounds';
 
 const SESSION_DEFAULTS_KEY = 'session_defaults';
 export const NEW_SESSION_TITLE = 'New session';
@@ -98,9 +99,18 @@ export type NewSession = {
 /** How much of a Spawned Session's result its starting Session's batch card shows. */
 const RESULT_PREVIEW = 280;
 
-/** The Sessions a Session links to: the one that spawned it and those it spawned, its side chats' Session and its own. */
-type SessionLinks = Pick<Session, 'spawned_by' | 'spawned' | 'side_chat_of' | 'side_chats'>;
-const noLinks = (): SessionLinks => ({ spawned_by: null, spawned: [], side_chat_of: null, side_chats: [] });
+/**
+ * What a Session's other tables say of it: the Session that spawned it and those it spawned, its side chats' Session
+ * and its own, and the button its Round was started from.
+ */
+type SessionLinks = Pick<Session, 'spawned_by' | 'spawned' | 'side_chat_of' | 'side_chats' | 'pr_action'>;
+const noLinks = (): SessionLinks => ({
+  spawned_by: null,
+  spawned: [],
+  side_chat_of: null,
+  side_chats: [],
+  pr_action: null,
+});
 
 /**
  * `pullRequests` are the Session's own, newest first, from `SessionsService.pullRequestsOf`; `queued` its Queued
@@ -125,7 +135,7 @@ export function toSession(row: SessionRow, pullRequests: OpenedPullRequest[], qu
     repo_id: row.repoId,
     branch: row.branch,
     pr_number: row.prNumber,
-    pr_action: row.prAction,
+    pr_action: null,
     pull_request: pullRequestOnBranch(row, pullRequests),
     pull_requests: pullRequests,
     alert_id: row.alertId,
@@ -258,10 +268,10 @@ export class SessionsService {
   private readonly failures = new Map<string, string>();
   private readonly removedListeners: RemovedListener[] = [];
   /**
-   * The model a Session that names none starts on, from a Repo's own model (`repoOwn`) or the Session defaults' model,
-   * moved to an agent that has an account to run on; Accounts sets it.
+   * The model a Session that names none starts on, from the defaults' model, moved to the active account's agent;
+   * Accounts sets it.
    */
-  private defaultModel: (model: ModelId, repoOwn: boolean) => ModelId = (model) => model;
+  private defaultModel: (model: ModelId) => ModelId = (model) => model;
 
   constructor(
     @Inject(STORE) private readonly store: Store,
@@ -288,7 +298,7 @@ export class SessionsService {
   }
 
   /** `pick` gives the model of a Session that names none: the active account's agent's (Accounts). */
-  useDefaultModel(pick: (model: ModelId, repoOwn: boolean) => ModelId): void {
+  useDefaultModel(pick: (model: ModelId) => ModelId): void {
     this.defaultModel = pick;
   }
 
@@ -302,46 +312,43 @@ export class SessionsService {
     if (input.model !== undefined) this.policy.refuseAgent(agentOf(input.model));
     const repoId = input.repoId ?? null;
     const defaults = this.defaultsFor(repoId);
-    // A Repo's own default model and effort come before the console's (t3code's project default model), except one the
-    // Managed policy locks.
-    const own =
-      repoId === null
-        ? undefined
-        : this.store.db.select().from(repoSessionDefaults).where(eq(repoSessionDefaults.repoId, repoId)).get();
-    const ownModel = this.settings.locked('session_defaults.model') ? null : own?.model;
-    const ownEffort = this.settings.locked('session_defaults.effort') ? null : own?.effort;
-    return this.store.write((tx) =>
-      tx
+    return this.store.write((tx) => {
+      const row = tx
         .insert(sessions)
         .values({
           id: crypto.randomUUID(),
           kind: input.kind,
           title: NEW_SESSION_TITLE,
-          model:
-            input.model ?? (ownModel ? this.defaultModel(ownModel, true) : this.defaultModel(defaults.model, false)),
-          effort: input.effort ?? ownEffort ?? defaults.effort,
+          model: input.model ?? this.defaultModel(defaults.model),
+          effort: input.effort ?? defaults.effort,
           accessMode: input.access_mode ?? withinCeiling(this.policy, defaults.access_mode),
           repoId: input.repoId ?? null,
           branch: input.branch ?? null,
           prNumber: input.prNumber ?? null,
-          prAction: input.prAction?.action ?? null,
-          prActionHeadSha: input.prAction?.headSha ?? null,
-          prActionThreads: input.prAction?.threads ?? null,
           spawnedBySessionId: input.spawnedBy?.sessionId ?? null,
-          spawnCallId: input.spawnedBy?.callId ?? null,
-          spawnRole: input.spawnedBy?.role ?? null,
+          spawn: input.spawnedBy ? { callId: input.spawnedBy.callId, role: input.spawnedBy.role ?? null } : null,
           sideChatOf: input.sideChatOf ?? null,
           ...(input.workspaceMode ? { workspaceMode: input.workspaceMode } : {}),
         })
         .returning()
-        .get(),
-    );
+        .get();
+      if (input.prAction)
+        tx.insert(sessionRounds)
+          .values({ sessionId: row.id, ...input.prAction })
+          .run();
+      return row;
+    });
   }
 
   get(id: string): SessionRow {
     const row = this.store.db.select().from(sessions).where(eq(sessions.id, id)).get();
     if (!row) throw new ApiError(404, ErrorCode.NotFound, 'no such session');
     return row;
+  }
+
+  /** The Session's current Round; null for any Session but a PR Session. */
+  round(id: string): Round | null {
+    return roundOf(this.store.db, id);
   }
 
   list(query: z.infer<typeof sessionListQuerySchema>): Page<Session> {
@@ -610,8 +617,8 @@ export class SessionsService {
 
   /**
    * For each Session, the Session that spawned it and those it spawned, with where each stands, and its side chats'
-   * Session and its own side chats (docs/specs/composer-and-conversation.md); a Session with none has no entry. A fixed number of
-   * reads however many Sessions.
+   * Session and its own side chats (docs/specs/composer-and-conversation.md), and its Round's button; a Session with none
+   * has no entry. A fixed number of reads however many Sessions.
    */
   private linksOf(rows: SessionRow[]): Map<string, SessionLinks> {
     const ids = rows.map((row) => row.id);
@@ -643,6 +650,11 @@ export class SessionsService {
       .where(inArray(sessions.sideChatOf, ids))
       .orderBy(sessions.createdAt)
       .all();
+    const rounds = this.store.db
+      .select({ sessionId: sessionRounds.sessionId, action: sessionRounds.action })
+      .from(sessionRounds)
+      .where(inArray(sessionRounds.sessionId, ids))
+      .all();
     const pulls = this.pullRequestsOf(children.map(({ row: child }) => child.id));
     const links = new Map<string, SessionLinks>();
     const own = (id: string): SessionLinks => {
@@ -656,6 +668,7 @@ export class SessionsService {
       const chatOf = row.sideChatOf === null ? undefined : parents.get(row.sideChatOf);
       if (chatOf) own(row.id).side_chat_of = chatOf;
     }
+    for (const round of rounds) own(round.sessionId).pr_action = round.action;
     for (const chat of sideChats) {
       if (chat.sideChatOf === null) continue;
       own(chat.sideChatOf).side_chats.push({
@@ -670,15 +683,15 @@ export class SessionsService {
       own(child.spawnedBySessionId).spawned.push({
         id: child.id,
         title: child.title,
-        call_id: child.spawnCallId,
+        call_id: child.spawn?.callId ?? null,
         repo_name: repoName,
         branch: child.branch,
         state: child.state,
         run_outcome: child.runOutcome,
         pull_request: toSession(child, pulls.get(child.id) ?? []).pull_request,
-        role: child.spawnRole,
-        result_preview: child.spawnResult === null ? null : child.spawnResult.slice(0, RESULT_PREVIEW),
-        delivered: child.spawnResultAt !== null && child.spawnDeliveredAt !== null,
+        role: child.spawn?.role ?? null,
+        result_preview: child.spawn?.result?.slice(0, RESULT_PREVIEW) ?? null,
+        delivered: child.spawn?.resultAt !== undefined && child.spawn.deliveredAt !== undefined,
       });
     }
     return links;
@@ -814,10 +827,12 @@ export class SessionsService {
       .from(clearedConversations)
       .where(eq(clearedConversations.sessionId, id))
       .all();
+    // Read first: it goes with the Session.
+    const round = this.round(id);
     this.store.write((tx) => tx.delete(sessions).where(eq(sessions.id, id)).run());
     void this.kinds
       .get(row.kind)
-      ?.removed?.(row, options)
+      ?.removed?.(row, options, round)
       .catch(() => {});
     for (const listener of this.removedListeners) void Promise.resolve(listener(id, row, cleared)).catch(() => {});
   }
