@@ -133,7 +133,9 @@ over a range.
 28. Each part streams as `session.output`; a part that grows is resent whole with the same `part_index`, at most every
     100 ms (less often for long text). The in-flight message lives in the daemon's memory, so a reload mid-run lists it
     as `streaming` and continues from the next `part_index`. The streaming message reads "Agent · working" with a timer
-    from the run's start.
+    from the run's start. After an event the page reads each list it shows again, one read of a list at a
+    time: a read on its way finishes and shows, then one more brings what changed since, so a busy daemon's slow
+    answers still show.
 29. A Claude tool call shows its command, path or URL while its input streams, grown from the partial JSON; a call
     whose input stops before the turn ends is marked failed, since it never ran.
 30. A run that ends sets the Session `idle`, or `failed` on an error, updates `last_message_preview` and

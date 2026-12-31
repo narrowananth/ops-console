@@ -28,6 +28,7 @@ import { tempDir, writeProgram } from './helpers';
 const FAKE = path.join(path.dirname(fileURLToPath(import.meta.url)), 'fakes', 'codex-app-server.mjs');
 
 type Logged = { method?: string; params?: Record<string, unknown>; result?: Record<string, unknown> };
+type RunStart = { args: string[]; relayKey: string | null; noProxy: [string | null, string | null] };
 
 const running: AgentDaemon[] = [];
 afterEach(async () => {
@@ -62,11 +63,15 @@ async function start(plan = 'plus', options: Partial<Parameters<typeof startAgen
         .filter(Boolean)
         .map((line) => JSON.parse(line)),
     sent: async (method: string) => (await codex.log()).filter((one) => one.method === method),
-    /** The arguments of each run's app-server. A short-lived one, such as a usage read's, names no model provider. */
-    runArgs: async () =>
+    /**
+     * How Codex was last started for a run. Message search reads a finished run's thread with a Codex of its own, which
+     * may start after the next run's; only a run's names a model provider.
+     */
+    lastRun: async () =>
       (await codex.log())
-        .flatMap((one) => ('start' in one ? [(one.start as { args: string[] }).args] : []))
-        .filter((args) => args.some((arg) => arg.startsWith('model_provider='))),
+        .flatMap((one) => ('start' in one ? [one.start as RunStart] : []))
+        .filter((start) => start.args.some((arg) => arg.startsWith('model_provider=')))
+        .at(-1),
   };
   return { daemon, accountId, codex, state };
 }
@@ -645,13 +650,6 @@ describe("Codex models come from the account's catalog", () => {
 });
 
 describe("a Codex account's own Program, Launch arguments and Custom endpoint", () => {
-  const starts = async (codex: { log: () => Promise<Logged[]> }) =>
-    (await codex.log()).flatMap((one) =>
-      'start' in one
-        ? [one.start as { args: string[]; relayKey: string | null; noProxy: [string | null, string | null] }]
-        : [],
-    );
-
   it("starts the account's Program, with its Launch arguments after app-server", async () => {
     const { daemon, accountId, codex, state } = await start();
     const program = await writeProgram(
@@ -669,7 +667,7 @@ describe("a Codex account's own Program, Launch arguments and Custom endpoint", 
 
     await codex.script([[{ text: 'From my own codex.' }]]);
     await converse(daemon, daemon.createSession({ model: Model.GptAstra, access_mode: AccessMode.Full }), 'hi');
-    const last = (await starts(codex)).at(-1);
+    const last = await codex.lastRun();
     expect(last?.args.slice(-3)).toEqual(['app-server', '--listen', 'stdio://']);
   });
 
@@ -682,7 +680,7 @@ describe("a Codex account's own Program, Launch arguments and Custom endpoint", 
     await codex.script([[{ text: 'Direct.' }]]);
     await converse(daemon, daemon.createSession({ model: Model.GptAstra, access_mode: AccessMode.Full }), 'hi');
     const exempt = 'localhost,127.0.0.1,::1,git.example.com';
-    expect((await starts(codex)).at(-1)?.noProxy).toEqual([exempt, exempt]);
+    expect((await codex.lastRun())?.noProxy).toEqual([exempt, exempt]);
   });
 
   it('sends a run on a Custom endpoint through the Console relay, which listens with or without Anthropic upstream', async () => {
@@ -694,7 +692,7 @@ describe("a Codex account's own Program, Launch arguments and Custom endpoint", 
     });
     await on.codex.script([[{ text: 'Through the relay.' }]]);
     await converse(on.daemon, on.daemon.createSession({ model: Model.GptAstra, access_mode: AccessMode.Full }), 'hi');
-    const started = (await starts(on.codex)).at(-1);
+    const started = await on.codex.lastRun();
     expect(started?.relayKey).toMatch(/^ocr-/);
     expect(started?.args.join(' ')).toMatch(/model_provider="ops-console"/);
     expect(started?.args.join(' ')).toMatch(/127\.0\.0\.1:\d+\/v1"/);
@@ -871,15 +869,14 @@ describe('a Codex run on pull request code', () => {
   it('trusts nothing in its folder and reads no project document, unlike a chat', async () => {
     const { daemon, codex } = await start();
     await codex.script([[{ text: 'Hello.' }], [{ text: 'Reviewed.' }]]);
-    const argsOfLast = async () => (await codex.runArgs()).at(-1);
     const id = daemon.createSession({ model: Model.GptAstra, access_mode: AccessMode.Full });
     await converse(daemon, id, 'hi');
-    expect((await argsOfLast())?.join('\n')).not.toMatch(/trust_level|project_doc_max_bytes/);
+    expect((await codex.lastRun())?.args.join('\n')).not.toMatch(/trust_level|project_doc_max_bytes/);
 
     const review = daemon.createSession({ model: Model.GptAstra, access_mode: AccessMode.Full });
     await daemon.app.get(AgentRuntime).runFor(review, 'review', null, { projectSettings: false }).finished;
     const [opened] = (await codex.sent('thread/start')).slice(-1);
-    const args = await argsOfLast();
+    const args = (await codex.lastRun())?.args;
     expect(args).toContain('project_doc_max_bytes=0');
     expect(args).toContain(`projects={${JSON.stringify(opened?.params?.cwd)} = {"trust_level" = "untrusted"}}`);
   });
@@ -887,7 +884,7 @@ describe('a Codex run on pull request code', () => {
   it('keeps Codex’s memories off, as a Verification does, whatever a config file says', async () => {
     const { daemon, codex } = await start();
     await codex.script([[{ text: 'Hello.' }], [{ text: 'Reviewed.' }], [{ text: 'Verified.' }]]);
-    const memories = async () => (await codex.runArgs()).at(-1)?.filter((arg) => arg.includes('memories'));
+    const memories = async () => (await codex.lastRun())?.args.filter((arg) => arg.includes('memories'));
     const id = daemon.createSession({ model: Model.GptAstra, access_mode: AccessMode.Full });
     await converse(daemon, id, 'hi');
     expect(await memories()).toEqual([]);

@@ -1,5 +1,5 @@
 import { readFileSync } from 'node:fs';
-import { expect, type Page, test, type WebSocketRoute } from '@playwright/test';
+import { expect, type Page, type Route, test, type WebSocketRoute } from '@playwright/test';
 import { commandBody, type FakeSession, fakeSession } from './fixtures';
 import { DAEMON_FILE } from './global-setup';
 
@@ -487,6 +487,117 @@ test('every message the operator sent copies; the last one edits, reverts the fi
   ]);
   await expect(page.getByRole('status')).toHaveText(/Put back 1 file \(\+4 −2\): src\/engage\.ts/);
   await expect(box).toHaveCount(0);
+});
+
+for (const [name, kept] of [
+  ['all of it', 2],
+  ['less of it than the page showed', 1],
+] as const)
+  test(`an edited prompt and its running reply each show once while the transcript has ${name}`, async ({ page }) => {
+    const said = (id: string, role: string, text: string, status = 'done') => ({
+      id,
+      role,
+      status,
+      parts: [{ kind: 'text', text }],
+      created_at: NOW,
+    });
+    const earlier = [said('a0', 'agent', 'Hello again!'), said('a1', 'agent', 'The tests passed.')];
+    const running = said('m3', 'agent', 'Reading the webhook.', 'streaming');
+    let transcript = [...earlier, said('u2', 'user', 'explain the engage platform'), said('a2', 'agent', 'It failed.')];
+    await repoRoutes(page, [repo('r1', 'apis', 1)], [session('s1', 'r1', 'engage platform')]);
+    let socket: WebSocketRoute | undefined;
+    await page.routeWebSocket('**/ws', (ws) => {
+      socket = ws;
+    });
+    await page.route('**/api/sessions/s1/messages', (route) => route.fulfill({ json: { data: transcript } }));
+    await page.route('**/api/sessions/s1/messages/u2/edit', (route) => {
+      // The run is going and its prompt is not on disk yet.
+      transcript = [...earlier.slice(0, kept), running];
+      return route.fulfill({
+        status: 202,
+        json: { data: { message_id: 'm3', reverted: { files: [], insertions: 0, deletions: 0 }, unrestored: [] } },
+      });
+    });
+    await page.goto(`${daemon.url}/sessions?session=s1#token=${daemon.token}`);
+
+    const mine = page.getByRole('listitem', { name: 'Your message' });
+    await mine.hover();
+    await mine.getByRole('button', { name: 'Edit', exact: true }).click();
+    await mine.getByRole('textbox', { name: 'Edit message' }).fill('explain the engage webhook only');
+    await mine.getByRole('button', { name: 'Revert and rerun' }).click();
+
+    const rows = page.getByRole('list', { name: 'Messages' }).locator('> [data-message-id]');
+    const shown = () => rows.evaluateAll((all) => all.map((row) => row.getAttribute('data-message-id')));
+    const before = earlier.slice(0, kept).map((message) => message.id);
+    await expect(page.getByText('Reading the webhook.')).toBeVisible();
+    expect(await shown()).toEqual([...before, 'u2', 'm3']);
+    await expect(mine).toContainText('explain the engage webhook only');
+
+    transcript = [...earlier.slice(0, kept), said('u3', 'user', 'explain the engage webhook only'), running];
+    socket?.send(
+      JSON.stringify({
+        event: 'session.output',
+        at: NOW,
+        data: { session_id: 's1', message_id: 'm3', part_index: 5, part: { kind: 'text', text: 'Late part.' } },
+      }),
+    );
+    await expect.poll(shown).toEqual([...before, 'u3', 'm3']);
+  });
+
+test('a busy daemon’s slow answers still reach the page while events keep coming', async ({ page }) => {
+  const reply = (text: string) => ({
+    id: 'm1',
+    role: 'agent',
+    status: 'streaming',
+    parts: [{ kind: 'text', text }],
+    created_at: NOW,
+  });
+  let busy = false;
+  let open = 0;
+  let mostOpen = 0;
+  /** Answers with what was true when the read came in, later than the page waits between two reads. */
+  const answer = async (route: Route, data: unknown) => {
+    if (busy) {
+      open += 1;
+      mostOpen = Math.max(mostOpen, open);
+      await new Promise((resolve) => setTimeout(resolve, 2000));
+      open -= 1;
+    }
+    await route.fulfill({ json: { data } }).catch(() => undefined);
+  };
+  await repoRoutes(page, [repo('r1', 'apis', 1)], [session('s1', 'r1', 'engage platform')]);
+  let socket: WebSocketRoute | undefined;
+  await page.routeWebSocket('**/ws', (ws) => {
+    socket = ws;
+  });
+  let text = 'Reading the webhook.';
+  await page.route('**/api/sessions/s1/messages', (route) => answer(route, [reply(text)]));
+  await page.goto(`${daemon.url}/sessions?session=s1#token=${daemon.token}`);
+  await expect(page.getByText('Reading the webhook.')).toBeVisible();
+
+  busy = true;
+  text = 'The webhook is read.';
+  // A part the page cannot place, as when it missed the ones before it: only a read of the transcript brings it.
+  const events = setInterval(
+    () =>
+      socket?.send(
+        JSON.stringify({
+          event: 'session.output',
+          at: NOW,
+          data: { session_id: 's1', message_id: 'm1', part_index: 5, part: { kind: 'text', text: 'Later part.' } },
+        }),
+      ),
+    200,
+  );
+  try {
+    await expect(page.getByText('The webhook is read.')).toBeVisible({ timeout: 8000 });
+    // What changed while a read was on its way is read after it, and never two at once.
+    text = 'The fix is in.';
+    await expect(page.getByText('The fix is in.')).toBeVisible({ timeout: 8000 });
+    expect(mostOpen).toBe(1);
+  } finally {
+    clearInterval(events);
+  }
 });
 
 test('the edit box is the message box: the prompt’s files as chips, the $ menu, and a draft that outlives a page switch', async ({

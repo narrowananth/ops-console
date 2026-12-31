@@ -292,6 +292,38 @@ test('the row card opens again when the pull request badge goes while the pointe
   await expect(tip).toContainText('/work/checkout-api');
 });
 
+test('the list keeps up with its events while the slower run list is still being read', async ({ page }) => {
+  let socket: WebSocketRoute | undefined;
+  await page.routeWebSocket('**/ws', (ws) => {
+    socket = ws;
+  });
+  let title = 'Session s1';
+  const shown = page.locator('[data-session-row]').first();
+  await routeList(page, [session('s1')]);
+  await page.route(/\/api\/sessions(\?.*)?$/, (route) => route.fulfill({ json: { data: [session('s1', { title })] } }));
+  await open(page, '/sessions');
+  await expect(shown).toContainText('Session s1');
+  await expect.poll(() => socket !== undefined).toBe(true);
+
+  let runReads = 0;
+  await page.route('**/api/agent-runs', () => {
+    // Never answered: a daemon busy with the runs.
+    runReads += 1;
+  });
+  for (const next of ['Fix the cart', 'Fix the checkout']) {
+    title = next;
+    socket?.send(
+      JSON.stringify({
+        event: 'session.updated',
+        at: NOW,
+        data: { session_id: 's1', title, state: 'idle', account_id: null, branch: 'main' },
+      }),
+    );
+    await expect(shown).toContainText(next);
+  }
+  expect(runReads).toBe(1);
+});
+
 test("the row card names the Repo's folder and warns when the Repo is checked out on another branch", async ({
   page,
 }) => {

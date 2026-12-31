@@ -3,6 +3,7 @@ import { mkdtemp } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { type MicrosoftApp, NpxMicrosoft365 } from '../../src/connectors/microsoft-365';
+import { writeWhole } from './whole-file.mjs';
 
 export type FakeMicrosoft365State = {
   /** Each app's own saved sign-in, in its own token file. */
@@ -77,6 +78,6 @@ export class FakeMicrosoft365 {
   }
 
   set(patch: Partial<FakeMicrosoft365State>): void {
-    writeFileSync(this.file, JSON.stringify({ ...this.state(), ...patch }));
+    writeWhole(this.file, JSON.stringify({ ...this.state(), ...patch }));
   }
 }

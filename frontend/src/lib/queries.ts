@@ -1848,29 +1848,36 @@ const pendingSends = new Map<string, PendingSend[]>();
 const PENDING_SEND_MS = 20_000;
 
 /**
- * An edit whose run has not written its prompt yet: while the transcript still holds the old prompt, or nothing at its
- * place, a read shows the edited prompt there and not the old one with its reply.
+ * An edit whose run has not written its prompt yet: while the transcript still holds the old prompt, or no prompt more
+ * than there were before it, a read shows the edited prompt there and not the old one with its reply.
  */
-type PendingEdit = { replaced: string; index: number; at: number; message: Message };
+type PendingEdit = { replaced: string; users: number; at: number; message: Message };
 const pendingEdits = new Map<string, PendingEdit>();
+
+const usersIn = (list: Message[]) => list.filter((message) => message.role === 'user').length;
+
+/** The transcript's messages, and apart from them the run's in-flight message, which the daemon puts last. */
+function apartFromRunning(list: Message[]): { written: Message[]; running: Message[] } {
+  const at = list.at(-1)?.status === 'streaming' ? list.length - 1 : list.length;
+  return { written: list.slice(0, at), running: list.slice(at) };
+}
 
 function withPendingEdit(sessionId: string, list: Message[]): Message[] {
   const pending = pendingEdits.get(sessionId);
   if (pending === undefined) return list;
-  const waiting =
-    Date.now() - pending.at < PENDING_SEND_MS &&
-    (list.some((message) => message.id === pending.replaced) || list.length <= pending.index);
+  const { written, running } = apartFromRunning(list);
+  const old = written.findIndex((message) => message.id === pending.replaced);
+  const waiting = Date.now() - pending.at < PENDING_SEND_MS && (old >= 0 || usersIn(written) <= pending.users);
   if (!waiting) {
     pendingEdits.delete(sessionId);
     return list;
   }
-  const last = list.at(-1);
-  return [...list.slice(0, pending.index), pending.message, ...(last?.status === 'streaming' ? [last] : [])];
+  return [...(old >= 0 ? written.slice(0, old) : written), pending.message, ...running];
 }
 
 /** The server's transcript with the sends it does not hold yet, before the run's in-flight message. */
 function withPendingSends(sessionId: string, list: Message[]): Message[] {
-  const users = list.filter((message) => message.role === 'user').length;
+  const users = usersIn(list);
   const now = Date.now();
   const waiting = (pendingSends.get(sessionId) ?? []).filter(
     (one) => users <= one.users && now - one.at < PENDING_SEND_MS,
@@ -1878,8 +1885,8 @@ function withPendingSends(sessionId: string, list: Message[]): Message[] {
   if (waiting.length === 0) pendingSends.delete(sessionId);
   else pendingSends.set(sessionId, waiting);
   if (waiting.length === 0) return list;
-  const at = list.at(-1)?.status === 'streaming' ? list.length - 1 : list.length;
-  return [...list.slice(0, at), ...waiting.map((one) => one.message), ...list.slice(at)];
+  const { written, running } = apartFromRunning(list);
+  return [...written, ...waiting.map((one) => one.message), ...running];
 }
 
 export function useMessages(sessionId: string) {
@@ -1964,7 +1971,7 @@ export function useSendMessage(sessionId: string) {
       const command = isClearCommand(said) || isCompactCommand(said) || parseGoalCommand(said) !== null;
       if (list === undefined || asked || command) return undefined;
       const sent: PendingSend = {
-        users: list.filter((one) => one.role === 'user').length,
+        users: usersIn(list),
         at: Date.now(),
         message: {
           id: `sending-${randomId()}`,
@@ -2049,7 +2056,7 @@ export function useEditMessage(sessionId: string) {
       if (before === undefined || at < 0) return { before };
       const pending: PendingEdit = {
         replaced: messageId,
-        index: at,
+        users: usersIn(before.slice(0, at)),
         at: Date.now(),
         message: { ...(before[at] as Message), parts: [{ kind: 'text', text }], skill: skill ?? null },
       };

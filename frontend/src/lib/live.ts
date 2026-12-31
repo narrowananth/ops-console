@@ -1,5 +1,5 @@
 import { WS_PATH, WS_PROTOCOL, wsEventSchema } from '@ops-console/shared';
-import { type QueryKey, useQueryClient } from '@tanstack/react-query';
+import { type Query, type QueryKey, useQueryClient } from '@tanstack/react-query';
 import { useEffect, useRef } from 'react';
 import { agentPageKeys } from './agent-pages-queries';
 import { syncDrafts, takeDraft } from './draft-sync';
@@ -51,6 +51,30 @@ export function useLiveEvents(): void {
     let closed = false;
     const ran = new Map<string, number>();
     const waiting = new Map<string, ReturnType<typeof setTimeout>>();
+    const reading = new Set<string>();
+    const readAgain = new Set<string>();
+    /**
+     * Reads one query again. A read already on its way finishes first and one more follows it: cancelled for each
+     * event, no answer of a busy daemon would reach the page while a run goes on.
+     */
+    const readOne = (query: Query) => {
+      const { queryHash: id, queryKey } = query;
+      if (reading.has(id)) {
+        readAgain.add(id);
+        return;
+      }
+      reading.add(id);
+      // A read the page itself began before this event may not hold what changed.
+      if (query.isActive() && query.state.fetchStatus === 'fetching') readAgain.add(id);
+      void client.invalidateQueries({ queryKey, exact: true }, { cancelRefetch: false }).finally(() => {
+        reading.delete(id);
+        if (readAgain.delete(id) && !closed) readOne(query);
+      });
+    };
+    /** Every query under `queryKey`, each on its own, so a slow one holds no other back. */
+    const read = (queryKey: QueryKey) => {
+      for (const query of client.getQueryCache().findAll({ queryKey })) readOne(query);
+    };
     /** Like `refetch`, but a query already refetched within `every` ms waits out the rest; events meanwhile make one. */
     const refetchEvery = (queryKey: QueryKey, every: number) => {
       const id = JSON.stringify(queryKey);
@@ -61,7 +85,7 @@ export function useLiveEvents(): void {
         setTimeout(() => {
           waiting.delete(id);
           ran.set(id, Date.now());
-          void client.invalidateQueries({ queryKey });
+          read(queryKey);
         }, wait),
       );
     };
@@ -71,7 +95,7 @@ export function useLiveEvents(): void {
         timer = null;
         const keys = [...due.values()];
         due.clear();
-        for (const key of keys) void client.invalidateQueries({ queryKey: key });
+        for (const key of keys) read(key);
       }, BATCH_MS);
     };
     const url = socketUrl(WS_PATH);

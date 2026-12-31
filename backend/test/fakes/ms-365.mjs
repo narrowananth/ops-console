@@ -8,11 +8,12 @@
 //   naming `code`, as `prompt` says, in two writes cut at `split` characters and `gap` ms apart, then waits until a
 //   test sets `finish`. With `ignoreTerm` the command ignores SIGTERM. Each run's arguments are appended to `runs`, its
 //   MS365_MCP_TOKEN_CACHE_PATH to `tokenFiles`, and each `--login`'s process id to `logins`.
-import { readFileSync, writeFileSync } from 'node:fs';
+import { readFileSync } from 'node:fs';
+import { writeWhole } from './whole-file.mjs';
 
 const file = process.env.MS365_FAKE_STATE;
 const read = () => JSON.parse(readFileSync(file, 'utf8'));
-const write = (patch) => writeFileSync(file, JSON.stringify({ ...read(), ...patch }));
+const write = (patch) => writeWhole(file, JSON.stringify({ ...read(), ...patch }));
 const args = process.argv.slice(2);
 const app = args[args.indexOf('--preset') + 1];
 const signIn = (signedIn) => write({ signedIn: { ...read().signedIn, [app]: signedIn } });
