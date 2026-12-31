@@ -277,9 +277,9 @@ operator's databases through Connections and hand rows back as tables.
 70. The tools run at once in every Access mode with no Approval; `agent-runs.md` 22 says which ones ask in plan mode.
     Each call is an Action Log row; a `browser_evaluate` row holds its script. `browser_snapshot` returns an
     accessibility tree with a reference per element, capped at 100,000 characters; click, type and press take a
-    reference and wait 10 seconds at most. `browser_screenshot` returns a JPEG at the page's CSS size. `browser_console`
-    and `browser_network` return the tab's last 200 entries, with none from a page or frame the agent may not
-    read. While a page holds an outside frame, `browser_console` also leaves out the page's workers.
+    reference and wait 10 seconds at most. `browser_screenshot` returns a JPEG of the part of the page on show, at its
+    CSS size. `browser_console` and `browser_network` return the tab's last 200 entries, with none from a page or frame
+    the agent may not read. While a page holds an outside frame, `browser_console` also leaves out the page's workers.
 71. Where a tool acts on the page, the panel draws the agent's pointer with a ripple for a click and the action's name,
     and "Agent is using this tab"; a tab the agent starts on comes forward. The operator's input goes through at once.
     A Stop on the run ends the call in flight. A tab the operator holds (`take_control`) is left alone; the panel has no
@@ -395,6 +395,9 @@ import tools. The catalog, the engines, the Setup tools and what a run reaches a
   size and a 1x viewer gets 1x frames.
 - **Resize restarts the screencast**: Chrome sends no frame for a still page, so a new size restarts it; newer sizes
   replace waiting ones, and a screenshot covers no frame within 150 ms.
+- **Screenshots clipped to the part on show**: without a clip, Chrome scales a page that is not at its own device scale
+  of 2 while it takes the screenshot, and a click sent meanwhile lands off its point. Holding input back until the
+  screenshot is done would delay the click.
 - **Launchd `ProcessType` Interactive**: Chrome inherits the daemon's priority; without it a page ran at 20 to 30 frames.
 - **A relay with an allowlist, never a debugging port**: no other local process can drive the Session's Chrome.
 - **Pick on the daemon's CDP session**: `DOM.getNodeForLocation`, `Overlay.highlightNode` and one function run on the

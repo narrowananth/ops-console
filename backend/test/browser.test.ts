@@ -15,7 +15,7 @@ import {
 } from '@ops-console/shared';
 import { type CDPSession, chromium } from 'playwright-core';
 import request from 'supertest';
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import WebSocket from 'ws';
 import { sessionTools } from '../src/agent/session-tools';
 import { BrowserModule } from '../src/browser/browser.module';
@@ -56,6 +56,10 @@ const COLUMNS = `<!doctype html><title>Columns</title><style>
 body { margin: 0 } div { position: fixed; top: 0; height: 100vh } #a { left: 10%; width: 30% } #b { left: 60%; width: 30% }
 </style><div id="a"></div><div id="b"></div><p id="hit" style="position:fixed;bottom:0"></p>
 <script>document.addEventListener('click', (event) => { document.getElementById('hit').textContent = event.target.id || event.target.tagName; });</script>`;
+
+/** Red at the top, then green on the left and blue on the right. With no viewport tag, a phone shows it zoomed out. */
+const BANDS = `<!doctype html><title>Bands</title><style>body { margin: 0 } #top { height: 1000px; background: #f00 }
+#rest { height: 3000px; background: linear-gradient(to right, #0f0 50%, #00f 50%) }</style><div id="top"></div><div id="rest"></div>`;
 
 /** A text field, a text area, a paragraph to select, a file field and a drop zone, laid out apart so a drop lands on one. */
 const EDITING = `<!doctype html><title>Editing</title><style>
@@ -144,6 +148,8 @@ class DevServer {
         return send('text/html', '<title>Blank</title>');
       case '/columns':
         return send('text/html', COLUMNS);
+      case '/bands':
+        return send('text/html', BANDS);
       case '/spin':
         return send('text/html', SPIN);
       case '/editing':
@@ -1021,6 +1027,81 @@ describe.skipIf(!chromePath)('Session browser in a real Chrome', () => {
       );
       expect(await read<string>(h, session, created.id, `document.getElementById('hit').textContent`)).toBe('b');
       await until(size, (now) => now[0] === 600 && now[1] === 600, 'the page to take the second viewer size');
+    });
+
+    it('lands a click sent while a screenshot is taken for a viewer that connects', async () => {
+      const created = await openTab(h, session, `${dev.url}/columns`);
+      await settled(h, session, created.id);
+      const viewer = await watch(h.daemon, created.id);
+      // A normal screen: Chrome draws its own at two pixels per CSS pixel, so only this page is at another ratio.
+      viewer.send({ type: 'resize', width: 900, height: 700 });
+      await until(
+        () => read<number[]>(h, session, created.id, '[innerWidth, innerHeight, devicePixelRatio]'),
+        (now) => now.join() === '900,700,1',
+        'the page to take the viewer size',
+      );
+      const shots = countCommands(h, created.id, 'Page.captureScreenshot');
+      const landed: string[] = [];
+      for (let i = 0; i < 5; i++) {
+        await read(h, session, created.id, `(document.getElementById('hit').textContent = '')`);
+        const before = shots();
+        const other = watch(h.daemon, created.id);
+        await vi.waitFor(() => expect(shots()).toBeGreaterThan(before), { interval: 1 });
+        // Inside the left column, and between the two at twice the distance from the corner.
+        const at = { x: 225, y: 100 };
+        viewer.send({ type: 'mouse', action: 'down', button: 'left', click_count: 1, ...at });
+        viewer.send({ type: 'mouse', action: 'up', button: 'left', click_count: 1, ...at });
+        landed.push(
+          await until(
+            () => read<string>(h, session, created.id, `document.getElementById('hit').textContent`),
+            (hit) => hit !== '',
+            'the click to reach the page',
+          ),
+        );
+        await other;
+      }
+      expect(landed).toEqual(['a', 'a', 'a', 'a', 'a']);
+    });
+
+    it.each([
+      { shown: 'a desktop size', target: { width: 900, height: 700 } },
+      { shown: 'a phone size, zoomed out to fit', target: { preset: 'iphone-se' } },
+    ])('photographs the part on show of a scrolled page at $shown', async ({ target }) => {
+      const created = await openTab(h, session, `${dev.url}/bands`);
+      await settled(h, session, created.id);
+      await h.tools.resize(session, target, created.id);
+      await read(h, session, created.id, 'scrollTo(0, 1500)');
+      /** The colours a quarter and three quarters of the way across a screenshot. */
+      const colours = async (base64: string) =>
+        JSON.parse(
+          await h.tools.evaluate(
+            session,
+            `(async () => {
+              const image = new Image();
+              image.src = 'data:image/jpeg;base64,${base64}';
+              await image.decode();
+              const canvas = document.createElement('canvas');
+              canvas.width = image.width;
+              canvas.height = image.height;
+              const context = canvas.getContext('2d');
+              context.drawImage(image, 0, 0);
+              return [0.25, 0.75].map((part) => {
+                const [r, g, b] = context.getImageData(image.width * part, image.height / 2, 1, 1).data;
+                return r > 200 && g > 200 ? 'white' : r > 200 ? 'red' : g > 200 ? 'green' : b > 200 ? 'blue' : 'none';
+              });
+            })()`,
+            created.id,
+          ),
+        );
+      expect(await colours((await h.tools.screenshot(session, created.id)).base64)).toEqual(['green', 'blue']);
+      // A page that has stopped changing sends no frame, so a viewer that connects is shown a screenshot.
+      const viewer = await watch(h.daemon, created.id);
+      const [frame] = await until(
+        () => viewer.frames,
+        (frames) => frames.length > 0,
+        'the first frame',
+      );
+      expect(await colours(Buffer.from(frame?.jpeg ?? []).toString('base64'))).toEqual(['green', 'blue']);
     });
 
     it('scrolls at once under a swipe of 150 wheel events, and a click after them still lands', async () => {
