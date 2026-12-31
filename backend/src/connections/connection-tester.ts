@@ -5,6 +5,7 @@ import { type ConnectionTestResult, type ConnectionType, HealthStatus } from '@o
 import { splitCommand } from '../mcp/command-line';
 import { materialize, packagesBase } from '../mcp/launcher';
 import { discardBroken, isModuleMissing, NpmPackages, type Prepared, QUICK_FAIL_MS } from '../mcp/npm-packages';
+import { type Door, throughDoor } from '../servers/door';
 import { type Launch, pingFor } from './launch';
 
 export const CONNECTION_TESTER = Symbol('CONNECTION_TESTER');
@@ -29,7 +30,13 @@ const POOL_IDLE_MS = 5 * 60_000;
 const QUIET_NPM = { npm_config_prefer_offline: 'true', npm_config_update_notifier: 'false', npm_config_fund: 'false' };
 
 /** A started server and what it was started with: a changed launch makes a new one. */
-type Kept = { client: Client; hash: string; stop: () => Promise<void>; idle?: ReturnType<typeof setTimeout> };
+type Kept = {
+  client: Client;
+  hash: string;
+  stop: () => Promise<void>;
+  door: Door | undefined;
+  idle?: ReturnType<typeof setTimeout>;
+};
 
 export class McpConnectionTester implements ConnectionTester {
   private readonly kept = new Map<string, Kept>();
@@ -50,7 +57,7 @@ export class McpConnectionTester implements ConnectionTester {
       try {
         const result = await within(reused.client.callTool({ name: ping.tool, arguments: ping.args }));
         this.keep(pooled.pool, reused);
-        return answer(result, started);
+        return behindDoor(answer(result, started), reused.door);
       } catch {
         // The server went away since the last check: start it again below.
         await reused.stop();
@@ -115,8 +122,22 @@ export class McpConnectionTester implements ConnectionTester {
     pooled?: { pool: string; hash: string },
   ): Promise<{ result: ConnectionTestResult; broken?: { prepared: Prepared; stderr: string } }> {
     const began = Date.now();
-    const [command = '', ...args] = splitCommand(launch.target);
-    const ready = await materialize(launch.env, args);
+    const [command = '', ...words] = splitCommand(launch.target);
+    let door: Door | undefined;
+    try {
+      door = await launch.door?.();
+    } catch (error) {
+      return { result: { status: HealthStatus.Fail, latency_ms: null, detail: shown((error as Error).message) } };
+    }
+    const { env, args } = door ? throughDoor(launch.env, words, door.port) : { env: launch.env, args: words };
+    const filled = await materialize(env, args);
+    const ready = {
+      ...filled,
+      cleanup: async () => {
+        await door?.close();
+        await filled.cleanup();
+      },
+    };
     let prepared: Prepared;
     try {
       prepared = await this.packages.prepare(command, ready.args);
@@ -146,23 +167,20 @@ export class McpConnectionTester implements ConnectionTester {
     try {
       await client.connect(transport);
       const result = await client.callTool({ name: ping.tool, arguments: ping.args });
-      const outcome = answer(result, started);
+      const outcome = behindDoor(answer(result, started), door);
       keepIt = pooled !== undefined && outcome.status === HealthStatus.Ok;
       return { result: outcome };
     } catch (error) {
       // A server that exits at start only tells the client the connection closed; its stderr says why.
       const reason = stderr.split('\n').findLast((line) => /\berror\b/i.test(line) && !/^\s/.test(line));
-      const result = {
-        status: HealthStatus.Fail,
-        latency_ms: null,
-        detail: shown(reason ?? String((error as Error).message ?? error)),
-      };
+      const detail = shown(reason ?? String((error as Error).message ?? error));
+      const result = behindDoor({ status: HealthStatus.Fail, latency_ms: null, detail }, door);
       const quick = Date.now() - began < QUICK_FAIL_MS && isModuleMissing(stderr);
       return { result, broken: quick ? { prepared, stderr } : undefined };
     } finally {
       clearTimeout(timer);
       if (keepIt && pooled) {
-        this.keep(pooled.pool, { client, hash: pooled.hash, stop });
+        this.keep(pooled.pool, { client, hash: pooled.hash, stop, door });
       } else await stop();
     }
   }
@@ -195,6 +213,12 @@ function answer(result: object, started: number): ConnectionTestResult {
   const refusal = /^\s*\{\s*"error"\s*:\s*"([^"]*)"\s*\}\s*$/.exec(allText(result) ?? '');
   if (refusal) return { status: HealthStatus.Fail, latency_ms: null, detail: shown(refusal[1] ?? '') };
   return { status: HealthStatus.Ok, latency_ms: Date.now() - started, detail: null };
+}
+
+/** A failure at a Server door in its own words: the database's client only saw the connection close. */
+function behindDoor(result: ConnectionTestResult, door: Door | undefined): ConnectionTestResult {
+  const problem = result.status === HealthStatus.Ok ? null : door?.problem();
+  return problem ? { ...result, detail: shown(problem) } : result;
 }
 
 /** The launch as one value, so a changed target, env var or ping makes a new server. The hash stays in memory. */

@@ -1,10 +1,11 @@
 import { z } from 'zod';
 import { CheckTarget, HealthStatus } from './mcp';
 
-/** The two pages whose checks run on their own: Connections, and Integrations (Connectors and MCP servers). */
+/** What checks itself: Connections, Integrations (Connectors and MCP servers), and Servers. */
 export enum HealthArea {
   Connections = 'connections',
   Integrations = 'integrations',
+  Servers = 'servers',
 }
 
 /** How often an area checks itself. */
@@ -18,6 +19,18 @@ export enum HealthInterval {
   Off = 'off',
 }
 
+const MINUTE_MS = 60_000;
+/** How long each interval is; null for never. */
+export const HEALTH_INTERVAL_MS: Record<HealthInterval, number | null> = {
+  [HealthInterval.HalfHour]: 30 * MINUTE_MS,
+  [HealthInterval.Hour]: 60 * MINUTE_MS,
+  [HealthInterval.TwoHours]: 120 * MINUTE_MS,
+  [HealthInterval.SixHours]: 360 * MINUTE_MS,
+  [HealthInterval.TwelveHours]: 720 * MINUTE_MS,
+  [HealthInterval.Day]: 1440 * MINUTE_MS,
+  [HealthInterval.Off]: null,
+};
+
 /** An interval kept before the list was 30 minutes and up reads as the shortest one now offered. */
 const interval = z.preprocess(
   (value) => (value === '5m' || value === '15m' ? HealthInterval.HalfHour : value),
@@ -28,6 +41,8 @@ const interval = z.preprocess(
 export const healthChecksSettingSchema = z.object({
   connections: interval,
   integrations: interval,
+  /** Settings saved before there were Servers hold no interval for them. */
+  servers: interval.default(HealthInterval.HalfHour),
 });
 
 export type HealthChecksSetting = z.infer<typeof healthChecksSettingSchema>;
@@ -35,6 +50,7 @@ export type HealthChecksSetting = z.infer<typeof healthChecksSettingSchema>;
 export const HEALTH_CHECKS_DEFAULT: HealthChecksSetting = {
   connections: HealthInterval.TwoHours,
   integrations: HealthInterval.Hour,
+  servers: HealthInterval.HalfHour,
 };
 
 /** One check as the history stripe keeps it. `ok` is healthy; `fail` and `auth` count as failing. */
@@ -45,7 +61,7 @@ const healthItemSchema = z.object({
   target: z.enum(CheckTarget),
   id: z.string(),
   name: z.string(),
-  /** A Connection's type, a Connector's tool, or `mcp` for an MCP server. */
+  /** A Connection's type, a Connector's tool, `mcp` for an MCP server, or `server`. */
   kind: z.string(),
   status: z.enum(HealthStatus),
   detail: z.string().nullable(),
@@ -74,7 +90,11 @@ export type HealthAreaState = z.infer<typeof healthAreaStateSchema>;
 
 /** `GET /health-watch` */
 export const healthOverviewSchema = z.object({
-  areas: z.object({ connections: healthAreaStateSchema, integrations: healthAreaStateSchema }),
+  areas: z.object({
+    connections: healthAreaStateSchema,
+    integrations: healthAreaStateSchema,
+    servers: healthAreaStateSchema,
+  }),
   items: z.array(healthItemSchema),
 });
 

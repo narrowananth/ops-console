@@ -1,4 +1,4 @@
-import { Inject, Injectable, Logger, type OnModuleDestroy, type OnModuleInit } from '@nestjs/common';
+import { Inject, Injectable, Logger, type OnModuleDestroy, type OnModuleInit, Optional } from '@nestjs/common';
 import {
   AccessLevel,
   allowsAccess,
@@ -11,6 +11,8 @@ import {
   defaultAccess,
   ErrorCode,
   HealthStatus,
+  portField,
+  throughServer,
   type UpdateConnection,
 } from '@ops-console/shared';
 import { eq } from 'drizzle-orm';
@@ -24,10 +26,38 @@ import { KEYCHAIN, type Keychain } from '../keychain/keychain';
 import { parseEnv } from '../mcp/launcher';
 import { ConnectionServers, McpServersService } from '../mcp/mcp-servers.service';
 import { resolvedText, storedText } from '../secrets/secret-references';
+import { DOOR_ENTRY, DOOR_HOST, DOOR_PORT, type DoorTarget } from '../servers/door';
+import { ServersService } from '../servers/servers.service';
 import { CONNECTION_TESTER, type ConnectionTester } from './connection-tester';
-import { type Launch, launchFor, secretProblem } from './launch';
+import { type Launch, type LaunchInput, launchFor, secretProblem } from './launch';
 
 type Row = typeof connections.$inferSelect;
+
+/** The Server a Connection goes through, and the database's container there. */
+type Through = { server_id: string | null; container: string | null };
+
+const DIRECT: Through = { server_id: null, container: null };
+
+/** What a body says of the Server, over what the Connection has. A container belongs to the Server it was found on. */
+function throughOf(body: Partial<Through>, saved: Through = DIRECT): Through {
+  const server_id = body.server_id === undefined ? saved.server_id : body.server_id;
+  if (server_id === null) {
+    if (body.container) throw validationFailed('a container needs the Server it is on');
+    return DIRECT;
+  }
+  const kept = server_id === saved.server_id ? saved.container : null;
+  return { server_id, container: body.container === undefined ? kept : body.container };
+}
+
+const throughOfRow = (row: Row): Through => ({ server_id: row.serverId, container: row.container });
+
+/** Why a Connection of the type cannot go through a Server; null when it can. */
+export function serverRefusal(type: ConnectionType): string | null {
+  if (throughServer(type)) return null;
+  const why =
+    portField(type) === null ? 'its address is not a host and port' : 'the console has no MCP Server that reaches it';
+  return `${type} cannot go through a Server: ${why}`;
+}
 
 /** The Connection's own secret. The launch env vars the server reads sit under the MCP server's Keychain key. */
 const secretKey = (id: string) => `connection:${id}`;
@@ -64,6 +94,7 @@ export class ConnectionsService implements OnModuleInit, OnModuleDestroy {
     @Inject(ConnectionServers) private readonly servers: ConnectionServers,
     @Inject(LAUNCH_DIR) private readonly launchDir: string,
     @Inject(ConnectionLookup) private readonly lookup: ConnectionLookup,
+    @Optional() @Inject(ServersService) private readonly machines: ServersService | null = null,
   ) {}
 
   onModuleInit(): void {
@@ -147,7 +178,8 @@ export class ConnectionsService implements OnModuleInit, OnModuleDestroy {
   }
 
   async create(body: CreateConnection): Promise<Connection> {
-    const config = this.validConfig(body.type, body.config);
+    const through = throughOf(body);
+    const config = this.validConfig(body.type, body.config, through);
     if (catalogEntry(body.type).secret.required && !body.secret) throw validationFailed('invalid body: secret');
     await this.checkKey(body.type, config, body.secret ?? null);
     if (await this.taken(body.name)) throw new ApiError(409, ErrorCode.Duplicate, `${body.name} is already used`);
@@ -156,12 +188,20 @@ export class ConnectionsService implements OnModuleInit, OnModuleDestroy {
     if (body.secret) await this.saveSecret(id, body.secret);
     this.store.write((tx) => {
       tx.insert(connections)
-        .values({ id, name: body.name, type: body.type, access, config: JSON.stringify(config) })
+        .values({
+          id,
+          name: body.name,
+          type: body.type,
+          access,
+          config: JSON.stringify(config),
+          serverId: through.server_id,
+          container: through.container,
+        })
         .run();
     });
     const secret = body.secret ?? null;
     this.sync(id, body.name, async () => {
-      await this.register(body.name, { type: body.type, config, secret, access });
+      await this.register(body.name, { type: body.type, config, secret, access, through });
       void this.check(id).catch((error) => this.logger.warn(`checking ${body.name} failed: ${String(error)}`));
     });
     return this.get(id);
@@ -169,10 +209,13 @@ export class ConnectionsService implements OnModuleInit, OnModuleDestroy {
 
   async update(id: string, body: UpdateConnection): Promise<Connection> {
     const row = this.row(id);
+    const through = throughOf(body, throughOfRow(row));
+    const stored = JSON.parse(row.config) as Record<string, unknown>;
+    const moved = body.server_id !== undefined || body.container !== undefined;
     const config =
-      body.config === undefined
-        ? (JSON.parse(row.config) as Record<string, unknown>)
-        : this.validConfig(row.type, mergeConfig(JSON.parse(row.config) as Record<string, unknown>, body.config));
+      body.config === undefined && !moved
+        ? stored
+        : this.validConfig(row.type, mergeConfig(stored, body.config ?? {}), through);
     const access = body.access ?? row.access;
     if (body.access !== undefined) this.accessFor(row.type, access);
     const name = body.name ?? row.name;
@@ -180,7 +223,7 @@ export class ConnectionsService implements OnModuleInit, OnModuleDestroy {
       throw new ApiError(409, ErrorCode.Duplicate, `${name} is already used`);
     const secret = body.secret ?? (await storedText(this.keychain, secretKey(id)));
     if (body.secret !== undefined || body.config !== undefined) await this.checkKey(row.type, config, secret);
-    const changed = [body.name, body.access, body.config, body.secret].some((value) => value !== undefined);
+    const changed = moved || [body.name, body.access, body.config, body.secret].some((value) => value !== undefined);
     if (body.secret) await this.saveSecret(id, body.secret);
     if (changed) {
       await this.tester.forget?.(id);
@@ -192,13 +235,19 @@ export class ConnectionsService implements OnModuleInit, OnModuleDestroy {
         });
       // As after a create: the changed Connection is checked again, so an old failure clears once it answers.
       this.sync(id, name, async () => {
-        await this.register(name, { type: row.type, config, secret, access });
+        await this.register(name, { type: row.type, config, secret, access, through });
         void this.check(id).catch((error) => this.logger.warn(`checking ${name} failed: ${String(error)}`));
       });
     }
     this.store.write((tx) => {
       tx.update(connections)
-        .set({ name, access, config: JSON.stringify(config) })
+        .set({
+          name,
+          access,
+          config: JSON.stringify(config),
+          serverId: through.server_id,
+          container: through.container,
+        })
         .where(eq(connections.id, id))
         .run();
     });
@@ -273,20 +322,24 @@ export class ConnectionsService implements OnModuleInit, OnModuleDestroy {
 
   /**
    * Starts the server with the given secret held in memory and runs one read. A Secret reference is read as the launcher
-   * reads it for a run. Nothing is stored.
+   * reads it for a run. `through` names the Server it goes through. Nothing is stored.
    */
   async test(
     type: ConnectionType,
     rawConfig: Record<string, unknown>,
     secret: string | null,
+    given: Partial<Through> = {},
     pool?: string,
   ): Promise<ConnectionTestResult> {
-    const config = this.validConfig(type, rawConfig);
+    const through = throughOf(given);
+    const config = this.validConfig(type, rawConfig, through);
     await this.checkKey(type, config, secret);
-    const launch = launchFor({ type, config, secret, access: AccessLevel.Read, launchDir: this.launchDir });
+    const launch = this.launch({ type, config, secret, access: AccessLevel.Read, through });
     if (!launch) return { status: HealthStatus.Fail, latency_ms: null, detail: `no MCP server for ${type}` };
     const env = parseEnv(await resolvedText(this.keychain, JSON.stringify(launch.env)));
-    return this.tester.run(type, { ...launch, env }, pool);
+    const target = this.doorTarget(type, config, through);
+    const door = target === null ? undefined : () => this.serversFor().openDoor(target);
+    return this.tester.run(type, { ...launch, env, door }, pool);
   }
 
   /**
@@ -296,7 +349,8 @@ export class ConnectionsService implements OnModuleInit, OnModuleDestroy {
     const row = this.row(id);
     const stored = JSON.parse(row.config) as Record<string, unknown>;
     const config = body.config === undefined ? stored : mergeConfig(stored, body.config);
-    return this.test(row.type, config, body.secret ?? (await storedText(this.keychain, secretKey(id))));
+    const secret = body.secret ?? (await storedText(this.keychain, secretKey(id)));
+    return this.test(row.type, config, secret, throughOf(body, throughOfRow(row)));
   }
 
   /** The same test with the stored secret; records the result. `scheduled` is the health watch, which waits for the operator's own work. */
@@ -323,7 +377,7 @@ export class ConnectionsService implements OnModuleInit, OnModuleDestroy {
             detail:
               'The saved password or key for this Connection is missing from the Keychain. Edit it and enter it again.',
           }
-        : await this.test(row.type, JSON.parse(row.config) as Record<string, unknown>, secret, id);
+        : await this.test(row.type, JSON.parse(row.config) as Record<string, unknown>, secret, throughOfRow(row), id);
     const at = new Date().toISOString();
     this.store.write((tx, emit) => {
       tx.update(connections)
@@ -342,14 +396,35 @@ export class ConnectionsService implements OnModuleInit, OnModuleDestroy {
   }
 
   /** A Connection with Access Level `none` is not registered, so no agent session can reach it. */
-  private async register(
-    name: string,
-    input: { type: ConnectionType; config: Record<string, unknown>; secret: string | null; access: AccessLevel },
-  ): Promise<void> {
-    const launch: Launch | null =
-      input.access === AccessLevel.None ? null : launchFor({ ...input, launchDir: this.launchDir });
+  private async register(name: string, input: Omit<LaunchInput, 'launchDir'> & { through: Through }): Promise<void> {
+    const launch = input.access === AccessLevel.None ? null : this.launch(input);
     if (launch === null) await this.mcp.unregisterConnectionServer(name);
     else await this.mcp.registerConnectionServer(name, launch.target, launch.env);
+  }
+
+  /** How its MCP Server starts. Through a Server it is given the Server door's address in place of the database's own. */
+  private launch({ through, ...input }: Omit<LaunchInput, 'launchDir'> & { through: Through }): Launch | null {
+    const target = this.doorTarget(input.type, input.config, through);
+    if (target === null) return launchFor({ ...input, launchDir: this.launchDir });
+    const config = { ...input.config, host: DOOR_HOST, [portField(input.type) ?? 'port']: DOOR_PORT };
+    const launch = launchFor({ ...input, config, launchDir: this.launchDir });
+    return launch && { ...launch, env: { ...launch.env, [DOOR_ENTRY]: JSON.stringify(target) } };
+  }
+
+  /** The database the Server door leads to; null for a Connection that goes through no Server. */
+  private doorTarget(type: ConnectionType, config: Record<string, unknown>, through: Through): DoorTarget | null {
+    if (through.server_id === null) return null;
+    return {
+      server: through.server_id,
+      host: String(config.host),
+      port: Number(config[portField(type) ?? 'port']),
+      container: through.container,
+    };
+  }
+
+  private serversFor(): ServersService {
+    if (this.machines === null) throw new ApiError(503, ErrorCode.UpstreamFailed, 'Servers are off');
+    return this.machines;
   }
 
   /** A secret the type's Recipe can tell is not this Connection's, such as a Firebase key for another project. */
@@ -367,7 +442,23 @@ export class ConnectionsService implements OnModuleInit, OnModuleDestroy {
     return access;
   }
 
-  private validConfig(type: ConnectionType, config: Record<string, unknown>): Record<string, unknown> {
+  private validConfig(
+    type: ConnectionType,
+    given: Record<string, unknown>,
+    { server_id, container }: Through,
+  ): Record<string, unknown> {
+    // A container is found by its name, so its host says nothing.
+    const config = container === null ? given : { host: DOOR_HOST, ...given };
+    if (server_id !== null) {
+      this.serversFor().nameOf(server_id);
+      const refused = serverRefusal(type);
+      if (refused) throw validationFailed(`invalid body: server_id (${refused})`);
+      if (config.tls === 'verify-full') {
+        throw validationFailed(
+          'invalid config: tls (verify-full checks the host name, which a Server door does not have: use require)',
+        );
+      }
+    }
     const parsed = catalogEntry(type).config.safeParse(config);
     if (!parsed.success) {
       const fields = [...new Set(parsed.error.issues.map((issue) => issue.path.join('.') || 'config'))];
@@ -389,6 +480,8 @@ export class ConnectionsService implements OnModuleInit, OnModuleDestroy {
       last_checked_at: row.lastCheckedAt,
       created_at: row.createdAt,
       secret_stored: this.stored.has(row.id),
+      server_id: row.serverId,
+      container: row.container,
     };
   }
 

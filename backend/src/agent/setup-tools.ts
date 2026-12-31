@@ -3,8 +3,12 @@ import {
   AccessLevel,
   CONNECTION_CATALOG,
   ConnectorId,
+  ContainerAction,
   connectionTypeSchema,
   createConnectionSchema,
+  createServerSchema,
+  ServerAuth,
+  updateServerSchema,
 } from '@ops-console/shared';
 import { z } from 'zod';
 import { validationFailed } from '../common/errors';
@@ -22,6 +26,36 @@ const connectionFields = {
     .record(z.string(), z.unknown())
     .describe("The type's non-secret fields, such as host, port, database, user"),
   secret,
+  server: z
+    .string()
+    .optional()
+    .describe(
+      'The Server the database is reached through, as list_servers names it. host and port are then the ones that Server reaches it at',
+    ),
+  container: z
+    .string()
+    .optional()
+    .describe(
+      "The database's container on that Server. Its address is looked up at each use, and the console reads its user, database and password itself: give only what differs",
+    ),
+};
+
+/** A tool answers within the Session's own limits, so a command does not run longer than this. */
+const RUN_LIMIT_S = 600;
+
+const serverFields = {
+  address: createServerSchema.shape.address.describe('A host name, an IP address, or a Host from ~/.ssh/config'),
+  port: createServerSchema.shape.port,
+  user: createServerSchema.shape.user,
+  auth: z
+    .enum(ServerAuth)
+    .optional()
+    .describe(
+      "agent (the default): the operator's own SSH config, agent and keys. key_file: a key file by path. key: a pasted private key. password",
+    ),
+  key_path: createServerSchema.shape.key_path.describe('For key_file: absolute, or from ~/'),
+  secret: secret.describe('For password or key: a `{{secret:<n>}}` placeholder, or what the operator already wrote'),
+  passphrase: secret.describe("The key's passphrase, as a `{{secret:<n>}}` placeholder"),
 };
 
 const check = z
@@ -52,6 +86,8 @@ const setupToolSchemas = {
       .describe('Only the fields that change, such as host or user; the rest stay'),
     access: z.enum(AccessLevel).optional(),
     secret,
+    server: z.string().nullable().optional().describe('Go through this Server; null to connect directly again'),
+    container: z.string().nullable().optional(),
     check,
   }),
   delete_connection: z.object({ name: z.string() }),
@@ -87,6 +123,43 @@ const setupToolSchemas = {
       .record(z.string(), z.string())
       .optional()
       .describe('Such as Authorization; a secret goes in as its `{{secret:<n>}}`'),
+  }),
+  list_servers: z.object({}),
+  save_server: z.object({
+    name: createServerSchema.shape.name,
+    ...serverFields,
+    access: z.enum(AccessLevel).optional().describe('Only when the operator names one. Left out: write'),
+  }),
+  update_server: z.object({
+    name: z.string().describe('The Server to change, as list_servers names it'),
+    rename: createServerSchema.shape.name.optional(),
+    ...serverFields,
+    address: updateServerSchema.shape.address,
+    access: z.enum(AccessLevel).optional(),
+  }),
+  delete_server: z.object({ name: z.string() }),
+  trust_server: z.object({
+    name: z.string(),
+    fingerprint: z.string().describe('The seen_fingerprint the operator said yes to'),
+  }),
+  check_server: z.object({ name: z.string() }),
+  server_workloads: z.object({ name: z.string().describe('The Server, as list_servers names it') }),
+  server_run: z.object({
+    name: z.string().describe('The Server, as list_servers names it'),
+    command: z.string().min(1).describe("Run by the login shell of the Server's user, with nothing on its input"),
+    timeout_s: z.number().int().min(1).max(RUN_LIMIT_S).optional().describe('60 unless set'),
+  }),
+  server_container: z.object({
+    name: z.string().describe('The Server, as list_servers names it'),
+    container: z.string(),
+    action: z.enum(['logs', ...Object.values(ContainerAction)]),
+    lines: z
+      .number()
+      .int()
+      .min(1)
+      .max(5_000)
+      .optional()
+      .describe('For logs: how many of the last lines; 200 unless set'),
   }),
 } as const;
 
@@ -187,7 +260,7 @@ function urlSchemes(): string {
  */
 export function setupInstructions(platform: string = process.platform): string {
   const os = platform === 'darwin' || platform === 'win32' ? platform : 'linux';
-  return `You also set up and look after the operator's database Connections, remote MCP Servers and Connectors with the ops-console tools. The console has no Connections page: you save every Connection yourself.
+  return `You also set up and look after the operator's database Connections, remote MCP Servers and Connectors with the ops-console tools. The console has no Connections page: you save every Connection yourself. You set up the operator's Servers too, and work on them.
 - Save a database as soon as you have it, without asking first: when the operator gives a database URL, credentials or a file in this Session, and when you find one yourself (find_local_databases, a .env or docker-compose.yml file, an app's config). Work out the type, its config fields (host, port, database, user) and a name from what you have, and call save_connection with check on. Ask only for what you cannot work out; a missing password goes through request_secret. The types:
 ${typeLines()}
 - Pass access only when the operator names an Access Level. Left out, a new Connection gets the most restrictive level its type offers that still lets you read: read where the type offers it, else none.
@@ -200,7 +273,11 @@ ${typeLines()}
 ${PLACES[os]}
 ${keychainImport(os)}
 - Save each database you found one at a time, as above, then say what you saved and which failed their check and why. For MCP Servers you found, list them and ask which to bring in. Keep each source's name with every character other than a letter, digit, dot, dash or underscore made a dash.
-- A database URL (${urlSchemes()}) gives the type, host, port, database and user. An MCP Server URL (https://.../mcp) is added with add_mcp_server, then signed in with authenticate_mcp_server. The operator finishes a sign-in in the browser.`;
+- A database URL (${urlSchemes()}) gives the type, host, port, database and user. An MCP Server URL (https://.../mcp) is added with add_mcp_server, then signed in with authenticate_mcp_server. The operator finishes a sign-in in the browser.
+- A Server is a machine the console reaches over SSH. The operator adds one on the Servers page or by asking you: save_server takes the name, the address and how to sign in. Leave auth out when \`ssh <address>\` already works on this machine; ask for a password or passphrase with request_secret.
+- A new Server waits for its fingerprint. Show the operator the seen_fingerprint that save_server or check_server returns and ask whether it is the one of their Server. Call trust_server only after they say yes. When a check says the fingerprint changed, say so and do the same; never trust one on your own.
+- To answer a question about a Server ("why is the app slow?"), call check_server for its CPU, memory, disk, busiest programs and containers, server_workloads for its Kubernetes, Terraform, services, PM2 apps and open ports, then server_run and server_container for the rest. Act on a Server only with these tools, not with ssh in the shell. The Access Level says what you may do there: write is everything, read is check_server, server_workloads and container logs, none is nothing. sudo works only without a password.
+- A database on a Server becomes a Connection with save_connection and server, the Server's name. For one in a container pass container too and an empty config: the console reads the port, user, database and password from the container itself, so never print them with server_run. Give only what the operator says is different. Without a container, host and port are the ones the Server itself reaches it at, usually 127.0.0.1.`;
 }
 
 export const SETUP_INSTRUCTIONS = setupInstructions();
@@ -235,6 +312,23 @@ const DESCRIPTIONS: Record<SetupToolName, string> = {
     "Reads one item's secret from the OS's password store, after the OS asks the operator when it does. Returns its `{{secret:<n>}}` placeholder.",
   add_mcp_server:
     'Registers a remote MCP Server by URL for every account. Start its sign-in with authenticate_mcp_server.',
+  list_servers:
+    'The Servers the console has: name, address, sign-in kind, Access Level, fingerprint, status and why the last check failed.',
+  save_server:
+    'Adds a Server the console reaches over SSH, its password or key in the Keychain, and reads its fingerprint. It is stored even when it does not answer; the status says why. The operator must agree to the fingerprint before anything runs on it.',
+  update_server:
+    'Changes a Server by name: rename, address, port, user, sign-in or Access Level. A new address or port has a new fingerprint to trust.',
+  delete_server: 'Deletes a Server by name, with its Keychain items. Refused while a Connection goes through it.',
+  trust_server:
+    'Trusts the fingerprint a Server showed, then signs in. Only after the operator said yes to that fingerprint in this Session.',
+  check_server:
+    'Signs in to a Server and reads its CPU, memory, disks, busiest programs, waiting updates, failed services and containers. Records its status.',
+  server_workloads:
+    'Reads what else runs on a Server: Kubernetes nodes, workloads and pods, Terraform folders, services, PM2 apps, listening ports and installed tools.',
+  server_run:
+    "Runs a shell command on a Server and returns its exit code and the end of its output. Needs the Server's Access Level to be write.",
+  server_container:
+    'Reads the last lines of a container log on a Server, or starts, stops or restarts the container. Logs need read; the rest needs write.',
 };
 
 /** The tools themselves. The runtime's PreToolUse hook logs each call before it gets here. */

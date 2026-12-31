@@ -1,12 +1,16 @@
 import { Inject, Injectable, Optional } from '@nestjs/common';
 import {
+  AccessLevel,
   type Connection,
   type ConnectionTestResult,
+  type ConnectionType,
   createMcpServerSchema,
+  createServerSchema,
   ErrorCode,
   HealthStatus,
   hasServer,
   type SecretRequest,
+  type Server,
   type UpdateConnection,
 } from '@ops-console/shared';
 import { AgentRuntime } from '../agent/runtime';
@@ -19,6 +23,9 @@ import { ConnectorsService } from '../connectors/connectors.service';
 import { STORE, type Store } from '../db/store';
 import { LocalDatabasesService } from '../machine/local-databases';
 import { McpServersService } from '../mcp/mcp-servers.service';
+import { ServerDatabasesService } from '../servers/server-databases.service';
+import { ServersService, serverError } from '../servers/servers.service';
+import { type Output, SshFailure } from '../servers/ssh-failure';
 import { fetchUrl, LOCAL_KEYCHAIN, type LocalKeychain, listLocalDir, readLocalFile } from './local-sources';
 import { PLACEHOLDER } from './secret-masking';
 
@@ -57,26 +64,45 @@ const ANCHOR_KEYS = PLACE_KEYS.filter((key) => !['port', 'http_port', 'database'
 
 const placeOf = (config: Record<string, unknown>) => PLACE_KEYS.map((key) => String(config[key] ?? ''));
 
+type Through = Pick<Connection, 'server_id' | 'container'>;
+
 /** The same database: the same type and the same place, where the new settings name a host or what stands for one. */
-function sameDatabase(saved: Connection, type: string, config: Record<string, unknown>): boolean {
+function sameDatabase(saved: Connection, type: string, config: Record<string, unknown>, through: Through): boolean {
+  if (saved.server_id !== through.server_id || saved.container !== through.container) return false;
+  // A container places its database by itself.
+  if (through.container !== null) return saved.type === type;
   if (saved.type !== type || ANCHOR_KEYS.every((key) => config[key] === undefined)) return false;
   const [was, now] = [placeOf(saved.config), placeOf(config)];
   return was.every((value, index) => value === now[index]);
 }
 
+/** The Server a call names, after the database's address in its Action Log row. */
+const onServer = ({ server, container }: { server?: string; container?: string }) =>
+  server === undefined ? '' : ` through ${server}${container === undefined ? '' : ` container ${container}`}`;
+
 /** How long `connect_connector` waits for a sign-in to print its code or page. */
 const PROMPT_WAIT_MS = 10_000;
 
-/** What the agent reads of a Connection: everything but the secret, which it never gets back. */
-const brief = ({ name, type, access, config, status, status_detail, last_checked_at }: Connection) => ({
-  name,
-  type,
-  access,
-  config,
-  status,
-  status_detail,
-  last_checked_at,
+/** What the agent gets of each stream of a command: the end of it. */
+const OUTPUT_CHARS = 64 * 1024;
+const LOG_LINES = 200;
+
+const tail = (text: string) =>
+  text.length > OUTPUT_CHARS
+    ? `[the first ${text.length - OUTPUT_CHARS} characters are left out]\n${text.slice(-OUTPUT_CHARS)}`
+    : text;
+
+const answerOf = ({ stdout, stderr, exitCode }: Output) => ({
+  exit_code: exitCode,
+  stdout: tail(stdout),
+  stderr: tail(stderr),
 });
+
+/** What the agent reads of a Server in a list: what a check read of the machine comes from `check_server`. */
+const briefServer = ({ id: _id, overview: _overview, overview_at: _at, created_at: _created, ...server }: Server) =>
+  server;
+
+const wholeServer = (server: Server) => ({ ...briefServer(server), overview: server.overview });
 
 /** A save or a change that waits for its check: it runs only when the check reads ok. */
 async function checked<T>(
@@ -112,6 +138,8 @@ export class SetupToolsService implements SetupTools {
     @Inject(AgentRuntime) runtime: AgentRuntime,
     @Inject(DATA_DIR) private readonly dataDir: string,
     @Optional() @Inject(LocalDatabasesService) private readonly localDatabases: LocalDatabasesService | null = null,
+    @Optional() @Inject(ServersService) private readonly servers: ServersService | null = null,
+    @Optional() @Inject(ServerDatabasesService) private readonly databases: ServerDatabasesService | null = null,
   ) {
     runtime.setSetupTools(this);
     this.sessions.onRemoved((id) => this.forget(id));
@@ -126,7 +154,7 @@ export class SetupToolsService implements SetupTools {
     switch (call.tool) {
       case 'test_connection': {
         this.resolve(sessionId, call.input.secret);
-        const at = where(call.input.config);
+        const at = where(call.input.config) + onServer(call.input);
         return {
           target: `${call.input.type} ${at}`,
           command: `test_connection ${call.input.type} ${at}`,
@@ -135,7 +163,7 @@ export class SetupToolsService implements SetupTools {
       case 'save_connection': {
         this.resolve(sessionId, call.input.secret);
         const { name, type, config } = call.input;
-        const at = where(config);
+        const at = where(config) + onServer(call.input);
         return {
           target: `connection ${name}`,
           command: `save_connection ${name} ${type} ${at}${call.input.check === false ? ' (no check)' : ''}`,
@@ -149,6 +177,8 @@ export class SetupToolsService implements SetupTools {
           config && `config ${Object.keys(config).join(', ')}`,
           access && `access ${access}`,
           secret && 'secret',
+          call.input.server !== undefined && `Server ${call.input.server ?? 'none'}`,
+          call.input.container !== undefined && `container ${call.input.container ?? 'none'}`,
         ].filter(Boolean);
         return {
           target: `connection ${name}`,
@@ -197,8 +227,37 @@ export class SetupToolsService implements SetupTools {
         return { target: call.input.url, command: `fetch_url ${call.input.url}` };
       case 'request_secret':
         return { target: 'masked field', command: `request_secret ${call.input.label}` };
+      case 'save_server':
+      case 'update_server': {
+        const { name, secret, passphrase, ...fields } = call.input;
+        this.resolve(sessionId, secret);
+        this.resolve(sessionId, passphrase);
+        const given = Object.entries(fields).filter(([, value]) => value !== undefined);
+        const says = [
+          ...given.map(([key, value]) => `${key} ${String(value)}`),
+          ...(secret === undefined ? [] : ['secret']),
+          ...(passphrase === undefined ? [] : ['passphrase']),
+        ];
+        return { target: `server ${name}`, command: `${call.tool} ${name} (${says.join('; ')})` };
+      }
+      case 'trust_server':
+        return {
+          target: `server ${call.input.name}`,
+          command: `trust_server ${call.input.name} ${call.input.fingerprint}`,
+        };
+      case 'delete_server':
+      case 'check_server':
+      case 'server_workloads':
+        return { target: `server ${call.input.name}`, command: `${call.tool} ${call.input.name}` };
+      case 'server_run':
+        return { target: `server ${call.input.name}`, command: call.input.command };
+      case 'server_container': {
+        const { name, container, action } = call.input;
+        return { target: `server ${name}`, command: `server_container ${action} ${container}` };
+      }
       case 'list_connections':
       case 'list_mcp_servers':
+      case 'list_servers':
         return { target: 'console', command: call.tool };
       case 'find_local_databases':
         return { target: 'this machine', command: call.tool };
@@ -236,13 +295,17 @@ export class SetupToolsService implements SetupTools {
     switch (call.tool) {
       case 'request_secret':
         return { placeholder: await this.request(sessionId, call.input.label, signal) };
-      case 'test_connection':
-        return this.connections.test(call.input.type, call.input.config, this.resolve(sessionId, call.input.secret));
+      case 'test_connection': {
+        const through = await this.through(call.input);
+        const { config, secret } = await this.settings(sessionId, call.input, through);
+        return this.connections.test(call.input.type, config, secret ?? null, through);
+      }
       case 'save_connection': {
-        const { check = true, ...input } = call.input;
+        const { check = true, server, container, ...input } = call.input;
+        const through = await this.through({ server, container });
         const saved = (await this.connections.list()).data;
         // The database is a Connection already: the save changes that one, as update_connection would.
-        const same = saved.find((connection) => sameDatabase(connection, input.type, input.config));
+        const same = saved.find((connection) => sameDatabase(connection, input.type, input.config, through));
         if (same) {
           const secret = this.resolve(sessionId, input.secret);
           const patch: UpdateConnection = {
@@ -256,7 +319,7 @@ export class SetupToolsService implements SetupTools {
                 saved: true,
                 updated: same.name,
                 ...(changed.check ? { check: changed.check } : {}),
-                connection: brief(changed.result),
+                connection: this.brief(changed.result),
               }
             : { saved: false, check: changed.check, note: `Nothing was stored: ${same.name} keeps its old settings.` };
         }
@@ -267,29 +330,35 @@ export class SetupToolsService implements SetupTools {
             `${input.name} is already a Connection to another database: change it with update_connection, or save under another name`,
           );
         }
-        const body = { ...input, secret: this.resolve(sessionId, input.secret) ?? undefined };
+        const body = { ...input, ...through, ...(await this.settings(sessionId, input, through)) };
         // A type with no MCP server yet (kafka) has nothing to check with: it is stored unchecked.
         const created = await checked(
           check && hasServer(body.type),
-          () => this.connections.test(body.type, body.config, body.secret ?? null),
+          () => this.connections.test(body.type, body.config, body.secret ?? null, through),
           () => this.connections.create(body),
         );
         return created.stored
-          ? { saved: true, ...(created.check ? { check: created.check } : {}), connection: brief(created.result) }
+          ? { saved: true, ...(created.check ? { check: created.check } : {}), connection: this.brief(created.result) }
           : { saved: false, check: created.check, note: 'Nothing was stored.' };
       }
       case 'update_connection': {
         const { name, rename, config, access, check = true } = call.input;
+        const connection = this.connections.named(name);
         const secret = this.resolve(sessionId, call.input.secret);
         const patch: UpdateConnection = {
           ...(rename === undefined ? {} : { name: rename }),
           ...(config === undefined ? {} : { config }),
           ...(access === undefined ? {} : { access }),
           ...(secret === null ? {} : { secret }),
+          ...(await this.throughChange(connection, call.input)),
         };
-        const changed = await this.change(this.connections.named(name), patch, check);
+        const changed = await this.change(connection, patch, check);
         return changed.stored
-          ? { updated: true, ...(changed.check ? { check: changed.check } : {}), connection: brief(changed.result) }
+          ? {
+              updated: true,
+              ...(changed.check ? { check: changed.check } : {}),
+              connection: this.brief(changed.result),
+            }
           : { updated: false, check: changed.check, note: `${name} keeps its old settings.` };
       }
       case 'delete_connection': {
@@ -313,7 +382,7 @@ export class SetupToolsService implements SetupTools {
         await this.mcp.authenticate(call.input.name);
         return { started: call.input.name };
       case 'list_connections':
-        return (await this.connections.list()).data.map(brief);
+        return (await this.connections.list()).data.map((connection) => this.brief(connection));
       case 'list_mcp_servers':
         return this.mcp.registeredServers();
       case 'read_local_file':
@@ -335,13 +404,152 @@ export class SetupToolsService implements SetupTools {
         await this.mcp.create(body);
         return { added: body.name };
       }
+      case 'list_servers':
+        return (await this.machines().list()).map(briefServer);
+      case 'save_server': {
+        const { secret, passphrase, ...input } = call.input;
+        const body = {
+          ...input,
+          secret: this.resolve(sessionId, secret) ?? undefined,
+          passphrase: this.resolve(sessionId, passphrase) ?? undefined,
+        };
+        const server = await this.machines().create(parseInput(createServerSchema, body, 'body'));
+        return { saved: true, server: wholeServer(server) };
+      }
+      case 'update_server': {
+        const { name, rename, secret, passphrase, ...input } = call.input;
+        const { id } = await this.machines().named(name);
+        const server = await this.machines().update(id, {
+          ...input,
+          name: rename,
+          secret: this.resolve(sessionId, secret) ?? undefined,
+          passphrase: this.resolve(sessionId, passphrase) ?? undefined,
+        });
+        return {
+          updated: true,
+          server: server.access === AccessLevel.None ? briefServer(server) : wholeServer(server),
+        };
+      }
+      case 'delete_server': {
+        const { id } = await this.machines().named(call.input.name);
+        await this.machines().remove(id);
+        return { deleted: call.input.name };
+      }
+      case 'trust_server': {
+        const { id } = await this.reachable(call.input.name, AccessLevel.Read);
+        return wholeServer(await this.machines().trust(id, call.input.fingerprint));
+      }
+      case 'check_server': {
+        const { id } = await this.reachable(call.input.name, AccessLevel.Read);
+        return wholeServer(await this.machines().check(id));
+      }
+      case 'server_workloads': {
+        const { id } = await this.reachable(call.input.name, AccessLevel.Read);
+        return this.machines().workloads(id);
+      }
+      case 'server_run': {
+        const { name, command, timeout_s } = call.input;
+        const { id } = await this.reachable(name, AccessLevel.Write);
+        try {
+          const output = await this.machines().run(id, {
+            command,
+            ...(timeout_s === undefined ? {} : { timeoutMs: timeout_s * 1000 }),
+          });
+          return { ...answerOf(output), ms: output.ms };
+        } catch (error) {
+          if (!(error instanceof SshFailure)) throw error;
+          // What it wrote before it was cut off says how far it came.
+          if (error.output === null) throw serverError(name, error);
+          return { stopped: error.message, stdout: tail(error.output.stdout), stderr: tail(error.output.stderr) };
+        }
+      }
+      case 'server_container': {
+        const { name, container, action, lines = LOG_LINES } = call.input;
+        const { id } = await this.reachable(name, action === 'logs' ? AccessLevel.Read : AccessLevel.Write);
+        if (action === 'logs') return { logs: tail(await this.machines().containerLogs(id, container, lines)) };
+        const { overview } = await this.machines().containerAction(id, container, action);
+        return { done: action, container: overview?.containers.find((one) => one.name === container) ?? null };
+      }
     }
+  }
+
+  /** What the agent reads of a Connection: everything but the secret, which it never gets back. */
+  private brief(connection: Connection) {
+    const { name, type, access, config, server_id, container, status, status_detail, last_checked_at } = connection;
+    return {
+      name,
+      type,
+      access,
+      config,
+      ...(server_id === null ? {} : { server: this.machines().nameOf(server_id) }),
+      ...(container === null ? {} : { container }),
+      status,
+      status_detail,
+      last_checked_at,
+    };
+  }
+
+  private machines(): ServersService {
+    if (!this.servers) throw new ApiError(503, ErrorCode.UpstreamFailed, 'Servers are off');
+    return this.servers;
+  }
+
+  /** The Server by name, when its Access Level lets the agent do this much there. */
+  private async reachable(name: string, needs: AccessLevel.Read | AccessLevel.Write): Promise<Server> {
+    const server = await this.machines().named(name);
+    if (server.access === AccessLevel.Write || server.access === needs) return server;
+    const allows =
+      server.access === AccessLevel.Read
+        ? 'the agent may check it and read container logs'
+        : 'the agent may do nothing there';
+    throw new ApiError(
+      403,
+      ErrorCode.ServerAccess,
+      `the Access Level of ${name} is ${server.access}: ${allows}. The operator can raise it on the Servers page, or ask you to.`,
+    );
+  }
+
+  /**
+   * The Server and container a new Connection goes through. A name the agent gives is a Server's name. A database can
+   * be reached from there only where the agent may do anything.
+   */
+  private async through({ server, container }: { server?: string; container?: string }): Promise<Through> {
+    const server_id = server === undefined ? null : (await this.reachable(server, AccessLevel.Write)).id;
+    return { server_id, container: container ?? null };
+  }
+
+  private async throughChange(
+    connection: Connection,
+    { server, container }: { server?: string | null; container?: string | null },
+  ): Promise<Partial<Through>> {
+    // Another container is another place on the Server the Connection has.
+    if (server === undefined && container && connection.server_id !== null) {
+      await this.reachable(this.machines().nameOf(connection.server_id), AccessLevel.Write);
+    }
+    return {
+      ...(server === undefined ? {} : { server_id: server && (await this.reachable(server, AccessLevel.Write)).id }),
+      ...(container === undefined ? {} : { container }),
+    };
+  }
+
+  /** What to connect with. The sign-in the agent leaves out comes from the database's container, unseen by it. */
+  private async settings(
+    sessionId: string,
+    { type, config, secret }: { type: ConnectionType; config: Record<string, unknown>; secret?: string },
+    { server_id, container }: Through,
+  ): Promise<{ config: Record<string, unknown>; secret: string | undefined }> {
+    const given = { type, config, secret: this.resolve(sessionId, secret) ?? undefined };
+    if (server_id === null || container === null || !this.databases) return given;
+    const found = await this.databases.settings(server_id, { ...given, container });
+    // Kept, so a check that repeats it reads the placeholder.
+    if (found.secret !== undefined) this.keep(sessionId, found.secret);
+    return found;
   }
 
   /** Changes a Connection, checking first when `check` is on and the change could stop it answering. */
   private change(connection: Connection, patch: UpdateConnection, check: boolean) {
-    // Only a new config or secret can stop it answering: a rename or an Access Level is stored at once.
-    const reaches = patch.config !== undefined || patch.secret !== undefined;
+    // Only a new config, secret or Server can stop it answering: a rename or an Access Level is stored at once.
+    const reaches = [patch.config, patch.secret, patch.server_id, patch.container].some((value) => value !== undefined);
     return checked(
       check && reaches && hasServer(connection.type),
       () => this.connections.testChange(connection.id, patch),

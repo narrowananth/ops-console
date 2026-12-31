@@ -54,6 +54,7 @@ export default defineConfig(({ command }) => ({
       '/terminals': { target: backend, ws: true },
       '/browser': { target: backend, ws: true },
       '/processes': { target: backend, ws: true },
+      '/server-terminals': { target: backend, ws: true },
     },
   },
 }));

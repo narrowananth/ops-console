@@ -757,7 +757,9 @@ describe('migration that makes every Connection reachable everywhere', () => {
       .all()
       .map((row) => (row as { name: string }).name);
     expect(names).not.toContain('session_connections');
-    expect(dump(db, 'connections')).toEqual((kept.connections as Row[]).map(({ env, ...rest }) => rest));
+    expect(dump(db, 'connections')).toEqual(
+      (kept.connections as Row[]).map(({ env, ...rest }) => ({ ...rest, server_id: null, container: null })),
+    );
     expect(dump(db, 'action_log')).toEqual((kept.action_log as Row[]).map(({ is_prod, alert_id, ...rest }) => rest));
     // The rebuilt Action Log keeps the Approval that points at its row.
     expect(dump(db, 'approvals')).toEqual((kept.approvals as Row[]).map(({ trust_cli, ...rest }) => rest));

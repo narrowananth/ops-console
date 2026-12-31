@@ -12,7 +12,7 @@ connect one, the console hands off to the provider's own browser sign-in: Claude
 or the CLI's login (`pup`, `gh`, `glab`, `bkt`, `slashdocs`, `aws`), or the browser sign-in an MCP server runs itself on its first call, as Microsoft's Azure DevOps server does, or the device code sign-in a server's own command runs, as the daemon runs Softeria's Microsoft 365 server with `--login` for Outlook and Teams. The operator types no token and fills no form before
 Connect, the way claude.ai and ChatGPT connect, unless the provider ships no OAuth client a public repo can
 bundle, or the operator picks an OAuth app of their own, as Slack's pane allows by its client ID. The Connector pane offers Connect, Reconnect, Disconnect and Delete,
-and Cancel while a sign-in waits; config the console needs keeps its defaults. A secret the console must hold, such as an MCP server's env var, goes to
+and Cancel while a sign-in waits; config the console needs keeps its defaults. A Server is the exception: SSH has no browser sign-in to hand off to, so the operator types its address and picks a key or a password in a form, or gives them to the agent in a Session, and the daemon runs the machine's own `ssh` itself ([ADR 0035](0035-servers-through-the-machines-own-ssh.md)). A secret the console must hold, such as an MCP server's env var, goes to
 the Keychain. The console registers servers with `claude mcp add`. Fixed reads, such as a pull
 request list or a health check, call the same servers and CLIs directly, with no model turn.
 When a server lets any client register, the console holds an MCP sign-in of its own, made with the MCP SDK's OAuth
@@ -147,7 +147,13 @@ console shows.
   two AWS servers meant a second registration in every Claude account, a `uvx` install for a log source, and two sets
   of tools in a run for the same logs. The daemon removes the `cloudwatch` server earlier releases registered.
 - **Token and config forms before Connect**: the operator had to create a token on each service and
-  paste it in. It lost to the redirect sign-in, which needs nothing typed.
+  paste it in. It lost to the redirect sign-in, which needs nothing typed. Servers keep a form, since SSH has no such
+  sign-in.
+- **Servers set up by the agent only, as Connections are**: one way in and no form to build. It lost because the operator
+  wants both ways for a Server, and a fingerprint to trust and a page of live numbers need a screen anyway.
+- **An SSH MCP server for the agent**: the agent would reach a machine with no code of the console's, but the Servers page
+  reads the same machine every 30 seconds with no model turn, and two paths would mean two sign-ins and two sets of
+  trusted fingerprints.
 - **The agent runs everything**: every refresh would cost tokens and seconds, and results could vary
   between runs.
 - **`gws`, Google's Workspace CLI, for Docs, Sheets and Drive**: one CLI and one sign-in for all three. The operator would

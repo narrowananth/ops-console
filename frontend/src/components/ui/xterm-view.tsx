@@ -66,7 +66,7 @@ export type TerminalControl = {
   selectAll(): void;
   /** Types the text as a paste, in brackets when the program asked for them. */
   paste(text: string): void;
-  /** Asks the daemon to clear: every viewer clears, and the kept output goes. */
+  /** Asks the daemon to clear: every viewer clears, and the kept output goes. A view that only watches clears alone. */
   clear(): void;
   scrollToBottom(): void;
   find(query: string, options?: { backwards?: boolean; caseSensitive?: boolean; regex?: boolean }): void;
@@ -144,6 +144,7 @@ export function XtermView({
   onLink,
   onTitle,
   onFindResults,
+  onSocket,
   socketRef,
   controlRef,
   className = '',
@@ -156,13 +157,15 @@ export function XtermView({
   /** The title the program set (OSC 0 or 2), as a shell's prompt does. */
   onTitle?: (title: string) => void;
   onFindResults?: (results: FindResults) => void;
+  /** The socket opened, brought its first output, or closed while the view was on the page. */
+  onSocket?: (state: 'open' | 'output' | 'closed') => void;
   socketRef?: MutableRefObject<WebSocket | null>;
   controlRef?: MutableRefObject<TerminalControl | null>;
   className?: string;
 }) {
   const host = useRef<HTMLDivElement>(null);
-  const latest = useRef({ onMessage, onLink, onTitle, onFindResults });
-  latest.current = { onMessage, onLink, onTitle, onFindResults };
+  const latest = useRef({ onMessage, onLink, onTitle, onFindResults, onSocket });
+  latest.current = { onMessage, onLink, onTitle, onFindResults, onSocket };
   const screen = useRef<{
     focus(): void;
     fit(): void;
@@ -194,6 +197,7 @@ export function XtermView({
     const early: string[] = [];
     let write = (data: string): void => void early.push(data);
     let wipe = (): void => void early.splice(0);
+    let printed = false;
 
     void (async () => {
       const credential = sessionToken();
@@ -207,12 +211,20 @@ export function XtermView({
       const ws = new WebSocket(url, [WS_PROTOCOL, credential]);
       socket = ws;
       if (socketRef) socketRef.current = ws;
+      ws.addEventListener('open', () => latest.current.onSocket?.('open'));
+      ws.addEventListener('close', () => {
+        if (!disposed) latest.current.onSocket?.('closed');
+      });
       ws.addEventListener('message', (event) => {
         const message: unknown = JSON.parse(String(event.data));
         const read = readMessage(message);
         if (read === null) latest.current.onMessage?.(message);
         else if (read === 'clear') wipe();
-        else write(read.output);
+        else {
+          if (!printed) latest.current.onSocket?.('output');
+          printed = true;
+          write(read.output);
+        }
       });
       const terminal = new Terminal({
         convertEol: true,
@@ -359,7 +371,7 @@ export function XtermView({
             if (interactive) terminal.paste(text);
             terminal.focus();
           },
-          clear: () => send({ type: 'clear' }),
+          clear: () => (interactive ? send({ type: 'clear' }) : wipe()),
           scrollToBottom: () => terminal.scrollToBottom(),
           find: (query, { backwards = false, caseSensitive = false, regex = false } = {}) => {
             if (query === '') {

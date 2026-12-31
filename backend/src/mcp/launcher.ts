@@ -8,6 +8,8 @@ import { z } from 'zod';
 import { machinePaths, spawnProgram } from '../common/platform';
 import { HANDOVER_FLAG, waitForHandover } from '../keychain/handover';
 import { HANDOVER_LIMIT_MS, type Keychain } from '../keychain/keychain';
+import { doorIn, openDoor, throughDoor } from '../servers/door';
+import { Ssh } from '../servers/ssh';
 import { discardBroken, isModuleMissing, NpmPackages, type Prepared, QUICK_FAIL_MS } from './npm-packages';
 import {
   argvHash,
@@ -253,7 +255,8 @@ export function unwrapLauncher(
  * password and one in between would read as missing. An `npx -y <package>@latest` command, or one with an exact version,
  * runs the package from its installed version (`npm-packages.ts`). A server that dies within seconds for a missing
  * module has that install removed and is started once more. A server not on the Start with every Session list whose
- * tools are kept starts on demand (`on-demand.ts`). Resolves with the exit code.
+ * tools are kept starts on demand (`on-demand.ts`). A server of a Connection through a Server gets a Server door, open
+ * until it exits. Resolves with the exit code.
  */
 export async function runMcpExec(
   argv: string[],
@@ -277,7 +280,7 @@ export async function runMcpExec(
     );
     return 2;
   }
-  const ready = await materialize(stored === null ? {} : parseEnv(stored), argv.slice(dash + 2), base);
+  const ready = await opened(stored === null ? {} : parseEnv(stored), argv.slice(dash + 2), base, keychain);
   // Every run starts every Connection's server; asking the npm registry each time costs CPU and a round trip per
   // server. Cached packages are used as they are, and a missing one is still fetched.
   const quiet = { npm_config_prefer_offline: 'true', npm_config_update_notifier: 'false', npm_config_fund: 'false' };
@@ -299,6 +302,27 @@ export async function runMcpExec(
   await watch.written();
   await ready.cleanup();
   return code;
+}
+
+/** The env and args the server starts with, its Server door open when the Connection goes through a Server. */
+async function opened(
+  stored: Record<string, string>,
+  args: string[],
+  base: string,
+  keychain: Keychain,
+): Promise<Awaited<ReturnType<typeof materialize>>> {
+  const target = doorIn(stored);
+  if (target === null) return materialize(stored, args, base);
+  const ssh = new Ssh(dataDir(), keychain);
+  const door = await openDoor(ssh, target);
+  const filled = throughDoor(stored, args, door.port);
+  const ready = await materialize(filled.env, filled.args, base);
+  const cleanup = async () => {
+    await door.close();
+    await ssh.close();
+    await ready.cleanup();
+  };
+  return { ...ready, cleanup };
 }
 
 /** Says why the server's package cannot start on stderr, which an agent keeps with the server's failure. */

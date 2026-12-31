@@ -2,6 +2,7 @@ import path from 'node:path';
 import { AccessLevel, type ConnectionType, FirebaseService, isSecretReference } from '@ops-console/shared';
 import { joinCommand } from '../mcp/command-line';
 import { byReference, FILE_PREFIX, FILES_DIR, SECRET_IN_JSON, SECRET_IN_URL } from '../mcp/launcher';
+import type { Door } from '../servers/door';
 
 /** How a Connection's MCP Server starts: a command line, and the env vars the launcher reads from the Keychain. */
 export type Launch = {
@@ -9,6 +10,8 @@ export type Launch = {
   env: Record<string, string>;
   /** A read that fits this Connection better than the type's own, when the config says what it reaches. */
   ping?: { tool: string; args: Record<string, unknown> };
+  /** Opens the Server door a check goes through; `mcp-exec` opens a run's own from the env. */
+  door?: () => Promise<Door>;
 };
 
 export type LaunchInput = {

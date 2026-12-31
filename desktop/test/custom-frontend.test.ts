@@ -135,6 +135,7 @@ describe('what the picker takes', () => {
   it('sends the daemon its own paths whatever the frontend', () => {
     expect(isDaemonPath('/api/health')).toBe(true);
     expect(isDaemonPath('/browser')).toBe(true);
+    expect(isDaemonPath('/server-terminals/t1')).toBe(true);
     expect(isDaemonPath('/browser-window/s1/t1')).toBe(false);
     expect(isDaemonPath('/sessions')).toBe(false);
   });

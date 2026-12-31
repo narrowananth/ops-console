@@ -148,6 +148,7 @@ const PAGE_LABELS: Record<(typeof HIDEABLE_PAGES)[number], string> = {
   '/monitor': 'Monitor',
   '/repos': 'Repos',
   '/integrations': 'Integrations',
+  '/servers': 'Servers',
   '/skills': 'Skills',
 };
 

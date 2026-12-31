@@ -1,5 +1,5 @@
 import path from 'node:path';
-import { HealthArea, HealthStatus, type WsEvent } from '@ops-console/shared';
+import { HealthArea, HealthStatus, type Server, type WsEvent } from '@ops-console/shared';
 import { afterEach, describe, expect, it } from 'vitest';
 import { ConnectionsModule } from '../src/connections/connections.module';
 import { ConnectionsService } from '../src/connections/connections.service';
@@ -7,10 +7,12 @@ import { ConnectorsModule } from '../src/connectors/connectors.module';
 import { HealthWatchModule } from '../src/health-watch/health-watch.module';
 import { HealthWatch, readHistory } from '../src/health-watch/health-watch.service';
 import { McpServersModule } from '../src/mcp/mcp-servers.module';
+import { ServersModule } from '../src/servers/servers.module';
 import { type AgentDaemon, api, listen, signIn, startAgentDaemon, until } from './agent-fixtures';
 import { FakeConnectionTester } from './fakes/connection-tester';
 import { FakeConnectorTools } from './fakes/connector-tools';
 import { FakeProbe } from './fakes/probe';
+import { fakeSsh } from './fakes/ssh';
 
 const LAUNCH_DIR = path.resolve(import.meta.dirname, '../launch');
 const running: AgentDaemon[] = [];
@@ -60,7 +62,7 @@ async function start() {
 
 type Overview = {
   areas: Record<
-    'connections' | 'integrations',
+    'connections' | 'integrations' | 'servers',
     { interval: string; last_checked_at: string | null; next_check_at: string | null; checking: unknown }
   >;
   items: {
@@ -289,6 +291,7 @@ describe('automatic checks', () => {
     ).toBe(200);
     const read = await overview(daemon);
     expect([read.areas.connections.interval, read.areas.integrations.interval]).toEqual(['30m', '30m']);
+    expect(read.areas.servers.interval).toBe('30m');
   });
 
   it('does not count a Connector that never answered as failing, and says nothing about it', async () => {
@@ -523,5 +526,90 @@ describe('automatic checks', () => {
     expect(servers(read)).not.toContain('github');
     const failing = read.items.filter((one) => one.target !== 'connection' && ['fail', 'auth'].includes(one.status));
     expect(failing.map((one) => one.id)).toEqual(['github']);
+  });
+});
+
+describe.skipIf(process.platform === 'win32')('automatic checks of Servers', () => {
+  async function startServers() {
+    const ssh = await fakeSsh();
+    const daemon = await startAgentDaemon({
+      modules: [
+        ServersModule.forRoot({ ssh: { program: ssh.program } }),
+        McpServersModule.forRoot({ probe: new FakeProbe(), launcher: '/opt/ops-console/bin/ops-console' }),
+        ConnectionsModule.forRoot({ tester: new FakeConnectionTester(), launchDir: LAUNCH_DIR }),
+        ConnectorsModule.forRoot({ tools: new FakeConnectorTools() }),
+        HealthWatchModule.forRoot(),
+      ],
+    });
+    running.push(daemon);
+    const added = await api(daemon).post('/servers', { name: 'shop', address: 'shop.example.com' });
+    return { ssh, daemon, server: added.body.data as Server, watch: daemon.app.get(HealthWatch) };
+  }
+
+  it('says once when a Server stops answering and once when it is back', async () => {
+    const { ssh, daemon, server, watch } = await startServers();
+    await api(daemon).post(`/servers/${server.id}/trust`, { fingerprint: server.seen_fingerprint });
+    const { events, close } = await listen(daemon);
+    expect((await overview(daemon)).areas.servers).toMatchObject({ interval: '30m' });
+
+    await ssh.next('denied', 'denied');
+    await watch.run(HealthArea.Servers);
+    await watch.run(HealthArea.Servers);
+    expect(await itemOf(daemon, server.id)).toMatchObject({ name: 'shop', target: 'server', status: 'auth' });
+    await watch.run(HealthArea.Servers);
+    await until(
+      () => changes(events),
+      (list) => list.length === 2,
+      'the recovery',
+    );
+    expect(changes(events)).toMatchObject([
+      { area: 'servers', target: 'server', id: server.id, name: 'shop', status: 'auth', recovered: false },
+      { area: 'servers', target: 'server', id: server.id, name: 'shop', status: 'ok', recovered: true },
+    ]);
+    close();
+  });
+
+  it('keeps its own checks in the history, one that joined a check of the page too, and not the page’s', async () => {
+    const { ssh, daemon, server, watch } = await startServers();
+    await api(daemon).post(`/servers/${server.id}/trust`, { fingerprint: server.seen_fingerprint });
+    const { events, close } = await listen(daemon);
+    // The history keeps every one of these but a repeat within 30 seconds.
+    const kept = () => events.filter((one) => one.event === 'connection.checked').length;
+    const shown = () => events.filter((one) => one.event === 'server.checked').length;
+    const seen = (count: number) => until(shown, (now) => now === count, 'the checks');
+    const check = async () => (await api(daemon).post(`/servers/${server.id}/checks`)).status;
+    expect(await check()).toBe(200);
+    await seen(1);
+    expect(kept()).toBe(0);
+
+    const calls = (await ssh.calls()).length;
+    await ssh.next('held');
+    const page = check();
+    await until(
+      async () => (await ssh.calls()).length,
+      (count) => count > calls,
+      'the check of the page',
+    );
+    const watched = watch.run(HealthArea.Servers);
+    await until(
+      async () => (await overview(daemon)).areas.servers.checking,
+      (checking) => checking !== null,
+      'the watch to start',
+    );
+    await ssh.release();
+    await Promise.all([page, watched]);
+    expect((await ssh.calls()).length).toBe(calls + 1);
+    await seen(2);
+    await until(kept, (count) => count === 1, 'the check in the history');
+    close();
+  });
+
+  it('says nothing about a Server that never answered, such as one whose fingerprint waits for Trust', async () => {
+    const { daemon, server, watch } = await startServers();
+    const { events, close } = await listen(daemon);
+    await watch.run(HealthArea.Servers);
+    expect(await itemOf(daemon, server.id)).toMatchObject({ status: 'off', failing_since: null });
+    expect(changes(events)).toEqual([]);
+    close();
   });
 });

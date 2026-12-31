@@ -61,6 +61,7 @@ test('the sidebar holds every page, and Setup and Connections are no page of it'
     'Monitor',
     'Repos',
     'Integrations',
+    'Servers',
     'Skills',
   ]);
   // Settings sits at the foot, apart from the pages.

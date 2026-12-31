@@ -44,7 +44,11 @@ const overview = (
   connections: Record<string, unknown> = {},
   integrations: Record<string, unknown> = {},
 ) => ({
-  areas: { connections: area(connections), integrations: area({ interval: '1h', ...integrations }) },
+  areas: {
+    connections: area(connections),
+    integrations: area({ interval: '1h', ...integrations }),
+    servers: area(),
+  },
   items,
 });
 
@@ -135,6 +139,7 @@ async function mock(page: Page, first: unknown, extra: { fail?: boolean } = {}) 
       health_checks: {
         connections: (state.overview as ReturnType<typeof overview>).areas.connections.interval,
         integrations: (state.overview as ReturnType<typeof overview>).areas.integrations.interval,
+        servers: (state.overview as ReturnType<typeof overview>).areas.servers.interval,
       },
     };
     if (route.request().method() === 'PATCH') {
@@ -214,7 +219,9 @@ test('Check now starts the run, and an interval change saves the whole health_ch
   await page.keyboard.press('Enter');
   await expect(list).toHaveCount(0);
   await expect(every).toBeFocused();
-  await expect.poll(() => state.patches).toEqual([{ health_checks: { connections: '30m', integrations: '6h' } }]);
+  await expect
+    .poll(() => state.patches)
+    .toEqual([{ health_checks: { connections: '30m', integrations: '6h', servers: '30m' } }]);
 });
 
 test('a check that could not run says so and offers Try again', async ({ page }) => {

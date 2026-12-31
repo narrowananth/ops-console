@@ -26,6 +26,7 @@ export enum CheckTarget {
   McpServer = 'mcp_server',
   Connector = 'connector',
   Connection = 'connection',
+  Server = 'server',
 }
 
 export enum McpAuth {

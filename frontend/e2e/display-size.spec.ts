@@ -44,6 +44,8 @@ for (const size of ['small', 'medium', 'large'])
     }
 
     const entry = page.getByRole('navigation', { name: 'Ops Console' }).getByRole('link', { name: 'Skills' });
+    // At Large the entries scroll in this window, and a scroll puts the name away: scroll first, then point.
+    await entry.scrollIntoViewIfNeeded();
     await entry.hover();
     const row = await entry.boundingBox();
     const tip = await page.getByRole('tooltip').filter({ hasText: 'Skills' }).boundingBox();

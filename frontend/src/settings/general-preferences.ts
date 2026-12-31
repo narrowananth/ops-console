@@ -25,7 +25,7 @@ export const readConfirmations = (): Confirmations =>
 export const useConfirmations = () => useStored(CONFIRMATIONS_KEY, confirmationsSchema, CONFIRMATIONS_DEFAULT);
 
 /** The sidebar pages this browser can hide. Sessions and Settings always show. */
-export const HIDEABLE_PAGES = ['/pull-requests', '/monitor', '/repos', '/integrations', '/skills'] as const;
+export const HIDEABLE_PAGES = ['/pull-requests', '/monitor', '/repos', '/integrations', '/servers', '/skills'] as const;
 const hiddenPagesSchema = z.array(z.enum(HIDEABLE_PAGES));
 export const HIDDEN_PAGES_KEY = 'settings.sidebar-hidden';
 

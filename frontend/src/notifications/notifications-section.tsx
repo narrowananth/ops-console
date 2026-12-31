@@ -184,11 +184,11 @@ export function NotificationsSection() {
           </Row>
           <Row
             setting="notify-health"
-            title="Alert when a connection or integration breaks"
-            text="A desktop alert when a Connection, Connector or MCP server stops working, and when it recovers."
+            title="Alert when a connection, integration or server breaks"
+            text="A desktop alert when a Connection, Connector, MCP server or Server stops working, and when it recovers."
           >
             <Toggle
-              label="Alert when a connection or integration breaks"
+              label="Alert when a connection, integration or server breaks"
               checked={health.health}
               onChange={health.setHealth}
             />

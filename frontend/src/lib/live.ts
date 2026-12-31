@@ -130,6 +130,12 @@ export function useLiveEvents(): void {
         refetchEvery(queryKeys.connections, PROBE_MS);
       }
       if (event.event === 'connection.removed') refetch(queryKeys.connections);
+      if (event.event === 'server.checked' || event.event === 'server.changed') refetch(queryKeys.servers);
+      if (event.event === 'server.removed') {
+        refetch(queryKeys.servers);
+        refetch(queryKeys.healthWatch);
+      }
+      if (event.event === 'server.terminals_changed') refetch(queryKeys.serverTerminals(event.data.server_id));
       if (event.event === 'approval.requested' || event.event === 'approval.decided') {
         refetch(queryKeys.approvals);
       }

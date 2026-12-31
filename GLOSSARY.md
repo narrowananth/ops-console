@@ -143,7 +143,7 @@ account with its reason. The same timer and Refresh read Codex accounts (their 5
 app-server), Cursor accounts (their monthly plan usage, labelled Monthly) and Antigravity accounts (their 5-hour quota).
 
 **Health check**:
-The console's own scheduled check of a Connection, Connector or MCP server, kept as a history, and
+The console's own scheduled check of a Connection, Connector, MCP server or Server, kept as a history, and
 the alert when one breaks or recovers. An MCP server a Connector stands for counts under that Connector.
 
 **Sign-in by link**:
@@ -976,7 +976,7 @@ the Service's Git URL.
 
 **Setup tools**:
 The console tools a Session message gets in any Session but a PR Session to set things up: save, edit, check, list and delete
-Connections (a save of a database that is a Connection already changes that one), find the Found databases, add and sign in remote MCP Servers and Connectors, read files, folders, pages
+Connections (a save of a database that is a Connection already changes that one), add, trust, check and change Servers and run commands on them, find the Found databases, add and sign in remote MCP Servers and Connectors, read files, folders, pages
 and other apps' Keychain items with secrets swapped for Secret placeholders, and ask for a secret in a Masked field.
 Each runs at once, with no Approval outside plan mode. A save, or an edit of the config or secret, checks the
 credentials with one real read first and changes nothing when it fails, unless the agent turns `check` off or the type
@@ -1035,7 +1035,8 @@ stay.
 **Connection**:
 A database or stream the agent may use, with an Access Level. There is no Connections page: the agent in any Session but
 a PR Session saves, edits and deletes Connections with the Setup tools. It saves a database the operator gives it, or one
-it finds on this machine or in a project's files, without asking first, once a check shows it answers. Every Session and
+it finds on this machine or in a project's files, without asking first, once a check shows it answers. The operator can
+also connect a database on a Server from that Server's Databases tab. Every Session and
 every run reaches every Connection whose Access Level is not none.
 _Avoid_: datasource, DB
 
@@ -1065,12 +1066,42 @@ and keeps it in memory; `POST /connection-types/:id/install` installs a missing 
 its first start anyway.
 
 **Access Level**:
-What the agent may do on a Connection: none, read, or read and write. The operator names it to the agent in a Session;
+What the agent may do on a Connection or a Server: none, read, or read and write. On a Connection, the operator names it to the agent in a Session;
 left out, a new Connection gets the most restrictive level its type offers that still lets the agent read (read where
 the type offers it, else none). The Connection's server launches with it. A type allows read only when its server
 enforces read-only at launch, by refusing statements that write, by the database's own read-only mode, by loading only its read tools, or by more than one of these; the
 catalog says why a level is missing. None keeps the Connection out of every run; nothing asks before a write it allows. A Connection has no
-Environment or PROD label: what it reaches is up to its Access Level alone.
+Environment or PROD label: what it reaches is up to its Access Level alone. A new Server is at write, where the agent may
+run any command on it; at read it may check the Server and read its workloads and container logs. The console refuses the rest itself.
+
+**Server**:
+A machine the console reaches over SSH: a box at home, a cloud VM, one behind a proxy. It has a name, an address, a Server
+sign-in, a Fingerprint and an Access Level. The operator adds one on the Servers page or through the agent in a Session.
+The page shows whether it answers, its CPU, memory and disks now and over time, what needs a look, its Specification and
+its Workloads, opens terminals on it and connects its databases.
+_Avoid_: host, node, remote, Local server (a process listening on this machine), MCP Server
+
+**Specification**:
+What a Server's machine is made of and the state it is in: its model, processor, memory modules, drives and network cards,
+with their temperatures, uptime and waiting updates. A tab of the Server shows it.
+
+**Workload**:
+Something that runs on a Server or is managed from it: a container, a Kubernetes workload or pod, a `systemd` service, a
+PM2 app or a Terraform folder. The Server's Workloads tab lists the kinds it finds there.
+
+**Server sign-in**:
+How the console signs in to a Server: what `ssh` does by itself (the SSH config, the SSH agent and the default keys), a key
+file by path, a pasted key, or a password. A pasted key, a password and a key's passphrase live in the Keychain.
+
+**Fingerprint**:
+The short form of the host key a Server shows, `SHA256:…`. The operator trusts it once, before anything signs in. When the
+Server shows another, every use of it is refused, with both named, until the operator trusts the new one.
+_Avoid_: host key, for what the operator sees
+
+**Server door**:
+A port on `127.0.0.1`, picked by the OS, through which a Connection's MCP Server reaches a database on a Server over SSH.
+It is open while that MCP Server or a check of the Connection runs.
+_Avoid_: tunnel, port forward
 
 **MCP Server**:
 A server registered in Claude Code that gives the agent tools (Slack, Atlassian, a database). The
@@ -1238,8 +1269,8 @@ that pair of versions for good.
 
 **Desktop alert**:
 A notice the operator's browser or the desktop app shows while the console is not in front: a Session event under
-**Session notifications**, or a Connection or integration that starts failing or answers again (its own switch).
-Clicking one brings the console to the front and opens what it is about: the Session or the integration. One about a Connection opens Sessions, where the operator asks the agent to fix it.
+**Session notifications**, or a Connection, integration or Server that starts failing or answers again (its own switch).
+Clicking one brings the console to the front and opens what it is about: the Session, the integration or the Server. One about a Connection opens Sessions, where the operator asks the agent to fix it.
 _Avoid_: push
 
 **Session notifications**:

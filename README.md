@@ -23,6 +23,11 @@ spec per area: [docs/specs](docs/specs), starting at [docs/specs/system.md](docs
   reaches every Connection you added with access, so it just uses the one your question needs. Answers come back as
   Results and a Comparison. To add, change or remove a Connection, ask the agent in a Session: it checks the login
   before it saves, and asks for a password in a masked field it never sees.
+- **Servers.** Connect any machine you reach over SSH: a box at home, a cloud VM or one behind a proxy. See whether it
+  is online, how its CPU, memory, disk and network did over the last hour to 30 days, and what needs a look. Its
+  containers, Kubernetes workloads, Terraform folders, services and open ports are listed, with their logs and Restart.
+  Open terminals on it, split them, and save its databases as Connections. The agent can run commands there, up to the Access Level
+  you give it.
 - **Triggers and Skills.** Each agent button runs the console's own skill for its work, in one run, with nothing to
   set up. Your own skills and the built-in packs run from a Session message with `$name`.
 - **Integrations, Connections and MCP Servers.** Thirty Connectors sign in once, for every Claude account through the Console relay (Datadog,

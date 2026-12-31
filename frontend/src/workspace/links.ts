@@ -23,6 +23,9 @@ export const connectorPath = (connectorId: string) =>
 /** An MCP server open beside the Integrations list; a server is known by its name. */
 export const mcpServerPath = (name: string) => `/integrations?${new URLSearchParams({ open: `mcp:${name}` })}`;
 
+/** A Server's own page. */
+export const serverPath = (id: string) => `/servers/${encodeURIComponent(id)}`;
+
 /** Where a new Session's composer keeps its draft; the pull request view writes it before opening the Session. */
 export const sessionDraftKey = (sessionId: string) => `workspace.draft.session.${sessionId}`;
 

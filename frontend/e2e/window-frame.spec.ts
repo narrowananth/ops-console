@@ -193,7 +193,7 @@ const topRow = (page: Page) =>
 test('on Windows every page has the same top row, its line under the window buttons and not behind them', async ({
   page,
 }) => {
-  for (const path of ['/monitor', '/integrations', '/repos', '/skills', '/activity', '/settings']) {
+  for (const path of ['/monitor', '/integrations', '/servers', '/repos', '/skills', '/activity', '/settings']) {
     await open(page, 'win32', path);
     const row = await topRow(page);
     expect({ path, ...row }).toMatchObject({ path, top: 0, height: 41, line: '1px', title: 24 });
