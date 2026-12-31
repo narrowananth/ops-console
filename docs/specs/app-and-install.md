@@ -423,8 +423,8 @@ optional window onto that daemon.
     the macOS app with a Developer ID under the hardened runtime; `APPLE_ID`, `APPLE_APP_SPECIFIC_PASSWORD` and
     `APPLE_TEAM_ID` beside them notarize it; `WIN_CSC_LINK` and `WIN_CSC_KEY_PASSWORD` sign the Windows installers. Each
     of these secrets reaches only the step that signs, on the OS it signs for. The job checks what it signed. When the
-    only failed jobs of a tag's run are ones GitHub found no runner for, `release-retry.yml` re-runs them, up to the
-    run's fifth attempt; a run started by hand is not retried. The `MAC_RUNNER` repository variable moves the
+    only failed jobs of a tag's run are ones GitHub found no runner for, `runner-retry.yml` re-runs them, up to the
+    run's fifth attempt; a Release run started by hand is not retried. The `MAC_RUNNER` repository variable moves the
     darwin-arm64 build and the macOS Desktop job to a self-hosted runner with that label, run by a macOS user of its own
     that never logs in, with `OPS_CONSOLE_PORT` set; unset, they run on `macos-latest`.
     On that runner each job works in an empty home folder of its own in the runner's temp folder, with its own keychain,
@@ -446,7 +446,8 @@ optional window onto that daemon.
     is not the one checked out, and a folder with uncommitted changes. Files that passed once are not checked again,
     and a push that only deletes branches checks nothing. The install also sets git's `core.sshCommand`, when the
     checkout has none, to send keepalives: GitHub closes an SSH connection that is silent while the checks run. No check runs on GitHub by itself;
-    `ci.yml`, run by hand, runs them on macOS, Linux and Windows.
+    `ci.yml`, run by hand, runs them on macOS, Linux and Windows, and `runner-retry.yml` re-runs its jobs that GitHub found
+    no runner for in the same way.
 
 ## Settled
 
