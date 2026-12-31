@@ -111,18 +111,18 @@ How a Connection is saved and checked, how Results and Comparisons show in a Ses
 39. Every run reaches every Connection whose Access Level is not none: a chat, a Verification, a Fix, a PR Session Round, on every agent. A Connection with Access Level none is not registered and is left out of every run. A run that opens a pull request starts no MCP Server at all.
 40. A Session has no Connection scope. A create or PATCH that sends `connection_ids` is refused with `validation_failed`. A Connection has no Environment or PROD label; an `env` sent with a create or PATCH is dropped.
 41. A change to a Connection's Access Level applies from the next run.
-42. A chat in a `repo` or `anonymous` Session is told every Connection it reaches with its Access Level (`orders (read-only)`, `cache (read-write)`), to only read unless the operator asks for a change, each Firebase Connection's Realtime Database address or that none is set, to hand rows back as `ops-result` and `ops-compare` blocks, and that it may save fetched data in the output folder.
+42. A chat in a `repo` or `anonymous` Session is told every Connection it reaches with its Access Level (`orders (read-only)`, `cache (read-write)`), to only read unless the operator asks for a change, each Firebase Connection's Realtime Database address or that none is set, to hand rows back as `ops-result` and `ops-compare` blocks, and that it may save fetched data in the output folder. The note asks the agent to end with one line counting the rows and the Connections that answered, then one sentence on what differs or that nothing was shared.
 
 ### Queries in a Session
 
-43. Before each call to a Connection's MCP tool runs, an Action Log row holds the call and the Connection's id.
+43. In a Claude Code or Codex run, an Action Log row holds each call to a Connection's MCP tool and the Connection's id. Claude Code's row is written before the call runs, Codex's as the call opens. A Cursor run writes no row for these calls.
 44. The call shows as a `step` part naming the Connection and its level: `mongo-orders (read-only): find`, `(read-write)` at write.
 45. A Connection whose server is down or needs a login when the run starts gets a step `<name> (read-only): is down, skipped` or `needs a login, skipped`, and the run goes on. The part rides the streamed message only.
-46. A write on a Connection at read reaches its read-only server, which refuses it, and the Action Log row reads failed. A write at write runs as any MCP tool call does; the console asks nothing.
+46. A Connection at read either has no write tool to call, where its server loads only read tools (item 7), or its server or database refuses the write. When the refusal comes back as a failed call, its Action Log row reads failed. A write at write runs as any MCP tool call does; the console asks nothing.
 
 ### A failing Connection
 
-47. When a call to a Connection's MCP tool fails, the console checks that Connection again, one recheck at a time per Connection.
+47. When a call to a Connection's MCP tool fails in a Claude Code or Codex run, the console checks that Connection again, one recheck at a time per Connection.
 48. A Session whose messages called a Connection that now reads `fail` or `auth` shows a notice above the composer: `<name>: <reason>. Ask the agent to fix it, or tell it what changed.` It goes once the Connection checks ok. Nothing blocks the next message.
 49. A check of a Connection whose required secret is gone from the Keychain reads `auth` without starting the server: the saved password or key is missing, edit it and enter it again.
 50. A registration Claude Code refuses shows on the Connection as `fail`, `not added to Claude Code: <reason>`.
@@ -135,7 +135,7 @@ How a Connection is saved and checked, how Results and Comparisons show in a Ses
 54. Installed: listeners on a loopback or any address (`lsof` on macOS; `ss` or `lsof` on Linux; `Get-NetTCPConnection` on Windows) on a type's usual port whose program matches `local.program` are found, named `<type>-<port>`. A listener of Docker, OrbStack, Colima, Lima or vpnkit is skipped. A listener with no program name, such as another user's socket on Linux, matches by port alone.
 55. The types with local signs are those in the catalog with a `local` entry: Postgres, MongoDB, Redis, ClickHouse, Kafka, MySQL, MariaDB, SQL Server, CockroachDB, TiDB, OceanBase, StarRocks, PGlite, Databend, InfluxDB, libSQL, DynamoDB Local, Trino, Presto, Oracle, SAP HANA, DM8 and KingbaseES.
 56. A found database is left out when a Connection on `localhost`, `127.0.0.1`, `::1` or `0.0.0.0` already uses its port, by host and port, by its URL or endpoint, or by its bootstrap servers. A Connection through a Server does not count: its address is the Server's. Its key is `<source>:<type>:<port>:<container or program>`.
-57. The scan reads no database, no database file, no login and no Keychain item. A command that is missing, stopped or slower than 8 seconds ends its part quietly.
+57. The scan reads no database, no database file, no login and no Keychain item. A command that is missing, stopped or slower than its limit (8 seconds; 5 for the Linux and Windows listener reads) ends its part quietly.
 58. `POST /machine/local-databases/ignore` with `{ key }` hides one, and `DELETE /machine/local-databases/ignore/:key` shows it again. The keys live in the `local_databases_ignored` setting and survive a restart. No screen ignores one.
 
 ## Settled

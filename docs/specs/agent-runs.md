@@ -102,7 +102,7 @@ over a range.
     tool asks as Cursor's own permission request does (Behavior 20).
 23. `run_integration` runs any command of the five CLIs in the daemon, as the operator, in the Session's output folder,
     with an argument list and no shell. The CLI gets its home folder, PATH and, with Administrator access on,
-    `SUDO_ASKPASS`; its output is cut at 100,000 characters.
+    `SUDO_ASKPASS`; its output is cut at 100,000 characters, and it is stopped after 60 seconds.
 24. Agent questions and the Masked field of `request_secret` wait for the operator in every mode.
 
 ### Action Log and Approvals
@@ -212,23 +212,25 @@ over a range.
 42. Run health, read by the daemon: needs you (an Approval or question waits), slow (a step past three times the median
     of that command's earlier runs, at least two minutes, or past five minutes for a command seen fewer than three
     times; time waiting on the operator does not count), failed and stopped from the outcome, else on track.
-43. Runs shows a summary (counts by health, today's runs ended, tokens and estimated cost, a slow card and a failed card
-    with Retry all) and one card per run ordered needs you, slow, failed, on track, stopped, each with title, Repo and
-    branch, subagents, why it has its health, where its time went, elapsed time and Pause, Stop, Play, Retry or
-    Dismiss. A thread answer takes no messages, so it cannot pause, queue or retry. A failed card shows the Failure
-    class, the first line of the error, whether Retry may work and, for a limit, when it resets.
+43. Runs shows a summary (the number of runs listed, today's tokens and estimated cost, counts by health, a slow card
+    and a failed card with Retry all) and one card per run ordered needs you, slow, failed, on track, stopped, each with
+    title, Repo and branch, subagents, why it has its health, where its time went, elapsed time and Pause, Stop, Play,
+    Retry or Dismiss. The failed count splits into Limit, Signed out, Error and Interrupted, each opening Failed runs on
+    that class. A pull request review takes no messages, so it cannot pause, queue or retry. A failed card shows the
+    Failure class, the first line of the error, whether Retry may work and, for a limit, when it resets.
 44. A run's detail (`?run=<session id>`) shows its stage, why it is slow or ended, where the time went, a timeline with a
     lane per agent, every step, its queued messages, and facts: the account it ran on, the models with their share of
     cost, purpose, effort (the Session's now), the skill its message named, its Approvals, spawned Sessions and failed
     subagents.
 45. Stages come from what the run did: a review goes Read PR, Explore, Analyze, Write comments, Post review; a run that
-    edits goes Read task, Explore, Edit, Run tests, Fix, Commit + hooks, Open PR; a read-only run Read task, Explore,
-    Analyze, Report. A stage is done only with evidence; one passed without it is skipped; the newest call's stage is
-    now; an early end marks where it stopped and why.
+    edits, tests, commits or opens a pull request goes Read task, Explore, Edit, Run tests, Fix, Commit + hooks, Open
+    PR; any other run Read task, Explore, Analyze, Report. A stage is done only with evidence; one passed without it is
+    skipped; the newest call's stage is now; an early end marks where it stopped and why.
 46. Why this run is slow names the step against its usual time, a cause from the command (network, tests, or unknown)
-    and a suggestion, with Stop the run and Stop and tell the agent to skip it. Why this run ended gives what happened,
-    the likely cause, what to do and the raw error, by kind: usage limit, signed out, console restarted, commit hook
-    failed, network, write refused, unknown; plus where a Retry resumes. A hook failure never offers to skip the hook.
+    and a suggestion, with Stop the run and Tell the agent to skip it, which sends a message into the running turn. Why
+    this run ended gives what happened, the likely cause, what to do and the raw error, by kind: usage limit, signed
+    out, console restarted, commit hook failed, network, write refused, unknown; plus where a Retry resumes. A hook
+    failure never offers to skip the hook.
 47. The time split gives every millisecond of the main agent to one phase (thinking, reading, editing, commands and
     tools, subagents, waiting on the operator, waiting on the usage limit) on one clock, percentages by largest
     remainder (`shared/src/run-time.ts`). The timeline has a sticky time axis, a fixed lane-name column, bars coloured
@@ -237,16 +239,16 @@ over a range.
 48. A run's tokens are kept raw per agent and model, each message once, and priced with `backend/src/agent/pricing.ts`;
     a subagent's tokens count under it in whichever run they arrive (`run_agents.tool_use_id`). Every tool call is kept
     with its time, outcome and error for 90 days.
-49. The Running tray shows the same runs in a sidebar popup: counts, the Alerts pill, Play all and Stop all, chips All,
-    Going, Needs you and Ended with today's tokens and cost, and groups needs you, going (three, then Show all) and
+49. The Running tray shows the same runs in a sidebar popup: counts, the Alerts pill, Play all, Stop all and Dismiss
+    all ended, chips All, Going, Needs you and Ended with today's tokens and cost, and groups needs you, going (three, then Show all) and
     ended. A row opens in place to its facts, links, queued messages, stage, time split, timeline, steps and subagents,
     a Resume per interrupted subagent, and for a run waiting on Resume at reset "Resumes at 14:05 when <account> frees
-    up" with Resume now and Don't resume. The footer has Dismiss all ended.
+    up" with Resume now and Don't resume.
 50. Failed runs lists every failed run and failed subagent kept (90 days), newest first, 25 at a time with Show more:
     when, the Session (or "Deleted Session" with its old title in a tooltip), account, Failure class badge, first line
     of the error (opening to the whole, cut to 500 characters), failed tool, subagent, retryable and
-    reset. Filters: range (Today, 7, 30, 90 days; 7 by default), account (each, CLIProxy, Not attributed), class (one or
-    several, or Any error), subagent type as a chip.
+    reset. Filters: range (Today, 7, 30, 90 days; 7 by default), account (each, CLIProxy, Not attributed), class (one, or
+    Any error; the API takes several), subagent type and source (only runs or only subagents) as chips.
 51. The Failure class is read from the outcome, then the error code, then the error's words, then the last failed step.
     A recorded `sandbox` class reads as `permission_error`.
 
@@ -262,16 +264,18 @@ over a range.
 54. Figures: Runs, Success rate (done over done plus failed, limit, signed out and interrupted; a dash with none),
     Failures, Cost, Cost per run and Median run, each against the range of equal length before and with a sparkline.
     Hovering a day marks it in every sparkline and in Runs per day.
-55. Panels: Runs per day (done, failed, stopped); Who did the work; the Subagent scorecard (worst failure rate first,
+55. Panels: Runs per day (done, failed, stopped, outcome not kept); Who did the work; the Subagent scorecard (worst failure rate first,
     "fails often" at a quarter or more, its failed count opening Failed runs for that type); Where tool calls fail (a
     grid of tools against agents, 12 tools then Show all); By work; Cost per run (dots on a log axis, at most the 5,000
     newest runs with how many were left out); Latest failures (five, with See all); Repos; Models; Top spenders (ten
-    costliest, each opening to its agents on one time axis). Charts have a Table switch; marks have the same tooltip on
-    hover and focus.
+    costliest, each opening to its agents on one time axis). Runs per day, Where tool calls fail and Cost per run have a
+    Table switch. A mark shows its figures in a tooltip on hover; one that can be clicked has them as its accessible
+    name.
 56. With no filter, or only an account, counts, tokens and cost come from the Usage history and equal the Usage page's
-    totals; any other filter reads the run detail (`from_detail`). Run time, Repo and tool always come from the run
-    detail. Insights refreshes every 30 seconds while open; a changed slice keeps the last render dimmed until the new
-    numbers arrive. Every panel has loading, empty and error states.
+    totals; any other filter reads the run detail (`from_detail`). Every other figure and panel (run time, work, Repo,
+    tool, agents, cost per run, latest failures, top spenders) always comes from the run detail. Insights
+    refreshes every 30 seconds while open; a changed slice keeps the last render dimmed until the new numbers arrive.
+    Every panel has loading, empty and error states.
 
 ## Settled
 

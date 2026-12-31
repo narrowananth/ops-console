@@ -1,6 +1,6 @@
 # Coding standards
 
-Read at review. Setup and commands live in [README.md](README.md).
+Read at review. Setup and commands live in [CONTRIBUTING.md](CONTRIBUTING.md).
 
 ## Tests
 
@@ -18,8 +18,8 @@ Tests run real code against real stores. Backend tests start the daemon on a tem
 with its own SQLite file. A fake stands in only for what lives outside the process: Claude, the
 `claude` CLI, the Keychain, Datadog, GitHub, Slack, an MCP server, launchd, the shell.
 
-Tooling: Vitest in `backend` and `cli`, Playwright for the frontend (`frontend/e2e`), Supertest for
-HTTP against `startTestDaemon`.
+Tooling: Vitest in `backend`, `cli` and `desktop`, Playwright for the frontend (`frontend/e2e`), Supertest for
+HTTP against `startTestDaemon`, `node --test` for `site/` and `scripts/`.
 
 Before approving a new test, grep the behaviour it drives. A test already pinning the same outcome
 gets extended; no second test elsewhere.
@@ -36,7 +36,7 @@ states the current reason; history ("used to", "replaced") goes in the commit me
 `strict` on in every package. No `any`; `unknown` at a boundary, narrowed once. No non-null `!`
 except where a comment states the fact the compiler can't see.
 
-A changed exported type in `shared/` is not done until `pnpm check` passes in both packages.
+A changed exported type in `shared/` is not done until `pnpm check` passes in every package.
 
 ## Invented requirements
 
@@ -113,7 +113,7 @@ renders A→Z through `ascending` in `frontend/src/lib/sort.ts`. A list ordered 
 ## Prose
 
 Prose written into this repo goes through the `humanizer` skill, including ADRs, specs,
-`GLOSSARY.md` and `README.md`. Titles count as prose. Code blocks, identifiers, commands and error
+`GLOSSARY.md`, `README.md` and `CONTRIBUTING.md`. Titles count as prose. Code blocks, identifiers, commands and error
 text stay exact.
 
 ## Naming

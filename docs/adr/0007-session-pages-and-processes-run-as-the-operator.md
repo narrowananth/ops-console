@@ -2,7 +2,9 @@
 
 A Session has a Browser panel and a Terminals dock. The panel runs the operator's own Google Chrome in the daemon, headless,
 one profile per Session, and draws it in the page. It blocks nothing: CSS, scripts, fonts, frames, WebSockets and requests
-to any host work as in the operator's own Chrome, so a frontend the Session runs behaves as it will in production. The
+to any host work as in the operator's own Chrome, so a frontend the Session runs behaves as it will in production. On macOS
+that Chrome starts from the console's own copy of the app in the data folder, made in the background for each Chrome
+version; the original runs until the copy is ready, and a Chrome named by `OPS_CONSOLE_CHROME_PATH` runs where it is. The
 dock runs a Session process: a command the daemon starts as the operator, in the Session's
 worktree, with the environment the operator's login shell builds, until the operator stops it, the Session is deleted or
 the daemon exits. A frontend, a backend and a database run side by side.
@@ -64,6 +66,9 @@ A run's commands also run as the operator and reach any host and `localhost`
 - **DevTools on a second origin** (`localhost` beside `127.0.0.1`), the token passed by `postMessage`: a flaw in DevTools
   that a hostile page triggered could not read the token. It lost to a smaller design for now: the page is one the
   operator opened to inspect, and the frontend is Chrome's own. It stays open as a hardening step.
+- **The operator's Chrome app started where it is on macOS**: nothing to copy. Any Chrome there makes a temporary copy of
+  its app and deletes it on exit; macOS can take the original for that copy, and then kills the Chrome being started and
+  shows its crash dialog. The console's copy shares its disk space with the original.
 - **Playwright's Chromium, bundled or downloaded**: 150 to 366 MB for a browser the operator already has.
 - **`$SHELL -ilc` for every command**: PATH is exactly what the terminal has, with nothing to keep in step. It lost
   because every process start and restart paid the full rc-file start-up, which the operator waits for. The saved

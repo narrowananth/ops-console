@@ -15,32 +15,40 @@ operator's databases through Connections and hand rows back as tables.
 ### The Browser panel
 
 1. A Session of kind `repo` or `anonymous` has a Browser row in its Session panel; any other kind answers 409
-   `browser_not_available`. The row opens the Browser panel in the right column, folding the Diff and Session panels
-   there. × closes the panel and the tabs stay open. Width and open state are kept per browser. The row shows `:<port>`
-   while a server of the Session listens and no tab shows it.
-2. The panel holds tabs, one page each, each with its title, favicon and close. A panel with no tab shows a blank New tab
-   with the address field focused, the recent pages and the Local servers list; "+" adds a blank tab. A tab the agent
-   opened carries an `agent` tag.
-3. The toolbar has back, forward, reload (stop while loading), the address field, the device menu, then icon buttons
-   named by tooltip and accessible name: Open in a window, Pick an element, Inspect, Open in your browser, Screenshot,
-   Record, Picture in picture and the cookie profile menu (a person). In a narrow panel the address field shrinks first,
-   to 128 px, then the buttons move together to a second row; none is hidden.
+   `browser_not_available`. The row opens the Browser panel as a tab of the Right panel, or brings it forward; the other
+   tabs stay in the strip. × closes the panel and the browser's own tabs stay open. The Right panel's tabs are kept per
+   Session in this browser, and its width is one for every Session unless Settings › Appearance turns Shared right-panel
+   width off. The row shows `:<port>` while a server of the Session listens and the Session has no browser tab.
+2. The panel holds tabs, one page each, each with its title, favicon and close. A panel with no tab shows the Local
+   servers list; "+" adds a blank tab, which shows the recent pages and the Local servers list. In both the address
+   field has the focus. A tab the agent opened carries an `agent` tag.
+3. The toolbar has back, forward, reload (stop while loading), the address field, the zoom chip (10), the device menu,
+   then icon buttons named by tooltip and accessible name: Open in a window, Picture in picture, Pick an element,
+   Inspect, Screenshot, Record, Open in your browser and the cookie profile menu (a person). In a narrow panel the
+   address field shrinks first, to 128 px, the device menu drops its text label, then the buttons move together to a
+   second row; none is hidden.
 4. The address field takes any `http` or `https` URL, `localhost:5173`, `127.0.0.1:3000/path` or a bare port (read as
-   `localhost:<port>`). Other schemes are refused with 422 `url_not_allowed`. Text with a space, or one word with no dot,
-   colon or slash that is not `localhost`, searches with the engine Settings › Browser picks (Google or Bing).
+   `localhost:<port>`). An address with no scheme opens with `http` on a loopback host and `https` elsewhere. Other
+   schemes are refused with 422 `url_not_allowed`. Text with a space, or one word with no dot, colon or slash that is
+   not `localhost`, searches with the engine Settings › Browser picks (Google or Bing).
 5. Open in your browser opens the address in the operator's own browser through the daemon; with no page it is disabled
    (409 `nothing_loaded`).
 6. The page is a normal Chrome page and nothing is stripped or blocked: CSS, scripts, fonts, frames, WebSockets, service
    workers, cookies and requests to any host work. It takes the operator's mouse, keys, scroll, paste and drag. A
    download is refused and says so. A file picker shows as a bar with Choose from this computer and Cancel; chosen files
    reach the page by their own names.
-7. The panel lists the outside hosts the page called ("Called: …"). It blocks nothing.
+7. The panel lists the outside hosts the page called ("Called: …"), 50 at most and loopback hosts left out. It blocks
+   nothing.
 8. The device menu offers Fill (the panel's size and pixel ratio, the default), phone, tablet and desktop presets, a
-   custom size, rotate and a zoom row. A preset sets size and device pixel ratio and the panel scales it to fit. A
-   device page has handles on its right edge, bottom edge and corner; a drag sets a custom size, and a focused handle
-   takes the arrow keys (10 px, 50 with Shift). The choice is the tab's until it closes.
-9. A tab with no server on its port says "Nothing is listening on :<port>" with Reload. A page that fails or crashes
-   shows the error and Reload; the other tabs go on.
+   custom size (240 to 3840 px a side), rotate and a zoom row. A preset sets size and device pixel ratio and the panel
+   scales it to fit; the phone presets also give the page touch and a mobile layout. A device page has handles on its
+   right edge, bottom edge and corner; a drag shows the new size and sets it on release, and a focused handle takes the
+   arrow keys (10 px, 50 with Shift). A blank page and an error have no handles. The choice is the tab's until it
+   closes.
+9. A tab with no server on its port says "Nothing is listening on :<port>" with Reload. A page that fails to load shows
+   the error and Reload. A page that crashes loads again by itself; a second crash within a minute shows "The page
+   crashed. Reload to try again." The other tabs go on. When Chrome itself stops, its tabs stay listed with "Chrome
+   stopped. Close this tab and open a new one."
 
 ### Zoom, find, history
 
@@ -48,38 +56,47 @@ operator's databases through Connections and hand rows back as tables.
     has the focus, in Chrome's steps from 25% to 500%. A zoom other than 100% shows as a toolbar chip that resets on a
     click; a change shows the zoom over the page for a moment. The zoom is the tab's; Settings › Browser sets what a new
     tab starts with. Each press is one step, however quickly they follow.
-11. `browser.find` (mod+F with the page focused) opens Find over the page: it marks every match, scrolls to the first and
-    shows `n/m`; Enter and Shift+Enter step round the ends; Aa matches case; Escape or × closes it and removes the marks.
-    A page that loads again is searched again.
+11. `browser.find` (mod+F with the page focused) opens Find over the page: it marks every match, scrolls to the first
+    and shows `n/m`; Enter and Shift+Enter, or the Next and Previous buttons, step round the ends; Aa matches case;
+    Escape or × closes it and removes the marks. A page that loads again is searched again. A search holds at most 200
+    characters.
 12. The console's own shortcuts work while the page has the keyboard; a key no shortcut takes goes to the page.
-13. Each page a panel shows goes into this browser's history (500 pages, newest first, with titles and favicons); an
-    Incognito Session adds nothing. The address field suggests from it (8 at most); Shift+Delete forgets the
-    highlighted one. A blank tab lists recent pages, each with × to forget it.
+13. Each page the panel shows goes into this browser's history (500 pages, newest first, with titles and favicons); an
+    Incognito Session and a tab's own window add nothing. The address field suggests from it (8 at most), with a "Search
+    for …" row for text that would search; the arrow keys move through them and Shift+Delete forgets the highlighted
+    one. A blank tab lists the 6 most recent pages, each with × to forget it.
 
 ### Screenshots and recording
 
-14. Screenshot takes the page and opens a markup dialog (draw, arrow, box, text, erase, six colours, Undo with mod+Z,
-    Clear). Add to message puts the PNG in the composer's files; Save to Output files keeps it in the Session's Output
-    files.
-15. Record records the tab to WebM at the frame rate Settings › Browser sets (5 to 60, default 30), marking clicks, keys
-    and the agent's pointer when that setting is on. The button shows Stop and the time. Stop saves the video to the
-    Output files and names it. A recording ends by itself at 50 MB or when its tab closes, and says why. A save sends
+14. Screenshot takes the part of the page on show and opens a markup dialog (draw, arrow, box, text, erase, six colours,
+    Undo with mod+Z, Clear); D, A, B, T and E pick a tool and Escape closes it. Add to message puts the PNG in the
+    composer's files, from a tab's own window too; Save to Output files keeps it in the Session's Output files.
+15. Record records the tab to WebM at the frame rate Settings › Browser sets (5 to 60, default 30), at most 1920 px
+    wide. The agent's pointer is always drawn; clicks and keys are marked while that setting is on, and of the keys only
+    shortcuts and named keys, never typed text. The button shows Stop and the time. Stop saves the video to the Output
+    files and names it. A recording ends by itself at 50 MB or when its tab closes, and says why. A save sends
     `browser.file_saved`.
 
 ### Dialogs, selects, keys, clipboard and drops
 
 16. A page's alert, confirm, prompt or leave-page question waits over the page for the operator or the agent. Enter is
-    OK, Escape is Cancel; a prompt has its text field. A load that raises one ends with the dialog open.
-17. A page's `<select>` opens its options in the panel under the select, groups as headings. Arrows, Home and End move,
-    Enter or a click chooses, Escape or a click outside closes it unchanged.
+    OK, Escape is Cancel; a prompt has its text field. A load that raises one ends with the dialog open. Escape does
+    nothing on an alert, which has only OK. Loading another page, reloading, or going back or forward dismisses a
+    waiting dialog. Find answers 409 `dialog_open` while one waits.
+17. A page's single-choice `<select>` opens its options in the panel under the select, groups as headings. Arrows, Home
+    and End move, Enter, Space or a click chooses, Escape, Tab or a click outside closes it unchanged. The viewer that
+    sent input last sees it. A disabled one, one that shows as a list (`multiple` or `size` over 1) and one inside a
+    frame open no menu.
 18. The page holds the focus in a hidden text field, so keys and the input method reach the stream. A key goes to Chrome
     with the editing commands a Mac gives it (Command+A, C, X, Z, Shift+Z, Option and Command with the arrows, Shift to
-    select, Option+Backspace). A held key repeats. Control+V pastes on a Mac.
+    select, Option+Backspace), or those Windows and Linux give it with Control, Home and End. A held key repeats.
+    Control+V pastes on a Mac.
 19. Copy and cut take the focused field's selection, else the page's, up to 1 MB; the console writes it to the operator's
     clipboard. A password field puts nothing there. A refused clipboard write says so.
 20. Paste puts the clipboard text at the caret; an image or file goes to the page's focused file field, else is ignored.
-    A paste or drop takes at most 10 files of 10 MB each and skips the rest with a notice. A composed text is inserted
-    once its composition ends, up to 1000 characters.
+    A field that takes one file gets the first. Pasted text is cut at 100,000 characters. A paste or drop takes at most
+    10 files of 10 MB each and skips the rest with a notice. A composed text is inserted once its composition ends, up
+    to 1000 characters.
 21. A file dropped on the page is dropped there at the pointer, as a person's drop.
 22. A digit answers the agent's question only when the page does not hold the focus.
 
@@ -88,28 +105,33 @@ operator's databases through Connections and hand rows back as tables.
 23. Each Session has its own cookies, local storage and cache in `browser/<session id>` under the data folder, kept as
     long as the Session exists (or until Storage cleanup removes it, [privacy-and-storage](privacy-and-storage.md)).
 24. The person button picks the Session's cookie profile: its own jar, Incognito (`browser/incognito-<session id>`,
-    nothing kept after its Chrome closes) or a named profile, whose cookies every Session that picks it shares. New
-    profile… names one. Switching asks first and closes the Session's tabs. On a named profile the Session's Chrome uses
-    `browser/named-<profile>-<session id>`, deleted when the Session switches away. Clear … cookies clears the jar in use
-    after a confirm.
-25. Settings › Browser lists the named profiles (20 at most), each with its cookie count and the Sessions using it: add,
-    rename, clear, delete (its Sessions go back to their own jar, and its cookies are deleted with their folders) and
-    Import cookies… from a browser on this machine, for every site or up to 50 named ones. Sources: Google Chrome and
-    Microsoft Edge on macOS and Linux, Firefox on all three, Safari on macOS. Chrome and Edge on Windows are left out:
-    DPAPI locks their cookies. Safari's file needs Full Disk Access, and the import says so when macOS refuses.
+    nothing kept after its Chrome closes) or a named profile, whose cookies every Session that picks it shares; local
+    storage is not shared. New profile… names one. Switching asks first and closes the Session's tabs. On a named
+    profile the Session's Chrome uses `browser/named-<first 8 characters of the profile id>-<session id>`, deleted when
+    the Session switches away, and trades cookies with the profile every 15 seconds and when it closes. Clear this
+    Session's cookies, or Clear <name>'s cookies, clears the jar in use after a confirm; for the Session's own jar the
+    pages' stored data and cache go too. Manage profiles… opens Settings › Browser.
+25. Settings › Browser lists the named profiles (20 at most, no two with one name), each with its cookie count and the
+    Sessions using it: add, rename, clear, delete (its Sessions go back to their own jar, and its cookies are deleted
+    with their folders; when it was the default, the default is the Session's own jar again) and Import cookies… from a
+    browser on this machine, for every site or up to 50 named ones. Sources: Google Chrome and Microsoft Edge on macOS
+    and Linux, Firefox on all three, Safari on macOS. Chrome and Edge on Windows are left out: DPAPI locks their
+    cookies. Safari's file needs Full Disk Access, and the import says so when macOS refuses.
 
 ### Settings › Browser
 
-26. Settings › Browser (the `browser` daemon setting) holds: Agent browser access (on), Open links in (Local pages in the
-    panel, Every link in the panel, or Your browser; default local pages), the search engine (Google), a new tab's page
-    size (Fill), zoom (100%) and colour scheme (System), the mini player (on), the recording frame rate (30) and input
-    marks (on), and the jar a new Session starts with (its own).
+26. Settings › Browser (the `browser` daemon setting) holds: Agent browser access (on), Open links in (Local pages in
+    the panel, Every link in the panel, or Your browser; default local pages), the search engine (Google), a new tab's
+    page size (Fill), zoom (100%) and colour scheme (System), the mini player (on), the recording frame rate (30) and
+    input marks (on), and the default jar, used by every Session that has not picked a profile (its own).
 
 ### Links
 
 27. A link in a transcript, an Approval or an agent's message opens in the panel when the Session has a Browser row and
     Open links in takes it: a loopback page by default. Any other link opens in the operator's browser, and so does any
-    link with Cmd, Ctrl, Shift, Alt or the middle button.
+    link with Cmd, Ctrl, Shift, Alt or the middle button. A right-click on a link offers Open in Browser panel, Open in
+    new tab, Copy link and Copy link text. A link in a published page or an MCP App opens the same way, and a link to a
+    Session of this console opens that Session.
 28. A page opened by a link, a Local servers row or a server that started, whose site (scheme, host, port) a tab already
     shows, loads in that tab and reloads it. An address typed in the address field does not do this.
 29. Files the Session wrote (the viewer's HTML preview) are not drawn in the panel: no script, no network.
@@ -146,19 +168,22 @@ operator's databases through Connections and hand rows back as tables.
     recording, Lighthouse, Recorder and local overrides do not work.
 36. A tab takes three Inspectors at once; a fourth is refused with 429. An unknown tab is 404, a tab whose Chrome stopped
     409. An Inspector closes with its tab (`tab_closed`), its Session, Chrome and the daemon.
-37. DevTools loads only files the daemon serves and its page policy allows no other host. The agent has no tool for it.
+37. DevTools loads only files the daemon serves and its page policy lets scripts and requests go nowhere else. The agent has
+    no tool for it.
 
 ### Picking an element
 
-38. Pick an element (a pointer arrow, `aria-pressed` while on) toggles pick mode for the tab, panel or window. It stays on
-    across picks until the operator presses it again, presses Escape, focuses the message box or leaves for another tab.
-    It is disabled with no page and works on any tab. A stream that drops and returns keeps the mode.
+38. Pick an element (a pointer arrow, `aria-pressed` while on) toggles pick mode for the tab, panel or window. It stays
+    on across picks until the operator presses it again, presses Escape, or focuses the message box or the box of a
+    message being edited. Bringing another tab to the front pauses it, and coming back resumes it. It is disabled with
+    no page and works on any tab. A stream that drops and returns keeps the mode.
 39. In pick mode the pointer is a crosshair and Chrome's own overlay outlines the element under it, seen by every viewer.
     A click, key or paste does not reach the page; the wheel still scrolls. A click on `html` or `body` picks nothing.
 40. A click captures the element: tag, a unique CSS selector path, id and up to eight classes, role and accessible name,
     visible text (300 characters), a fixed list of attributes (200 characters each), its HTML (about 2000 characters),
-    box, a few computed styles, the page's address and title, and a JPEG crop at one pixel per CSS pixel (at most 1000 by
-    800). A crop Chrome does not give within 6 seconds is left out and the pick completes.
+    box, a few computed styles, the page's address and title, and a JPEG crop of the part on show at one pixel per CSS
+    pixel (at most 1000 by 800). A crop Chrome does not give within 6 seconds is left out and the pick completes. A page
+    that does not answer within 6 seconds gives "The page did not answer, so nothing was picked. Try again."
 41. The capture holds no input value, typed text, editable text, script or style content, cookie, storage or DOM beyond
     the element. `value` and `checked` are dropped from its HTML. A field, or an element holding one, gets no crop.
 42. Each pick reaches the message box as a chip (crop thumbnail, label such as `button#sign-in: Sign in`, ×), in order; a
@@ -176,13 +201,16 @@ operator's databases through Connections and hand rows back as tables.
 ### The stream
 
 46. Frames reach the panel on `/browser/:tabId`. The address carries `w`, `h` and `dpr`, so the first frame is at the
-    viewer's size; nothing is drawn before it, and a tab shown a moment ago draws its last frame at once when sizes match.
-    Chrome may send no frame of the page after a pick's crop, so the daemon then takes one screenshot for the panel.
+    viewer's size; nothing is drawn before it, and a tab shown a moment ago draws its last frame at once when sizes
+    match. Chrome may send no frame after a pick's crop or a change of size, so the daemon then takes one screenshot for
+    the panel, after a size change once 150 ms pass with no frame.
 47. A Fill page asks for the stage's size at most once per frame drawn; the daemon takes the newest size when Chrome is
-    free, so a drag of any splitter or window edge shows the page laid out again as it goes.
+    free, so a drag of any splitter or window edge shows the page laid out again as it goes. A stage under 100 px a side
+    asks for no size.
 48. Two browsers on one Session see the same tabs and terminals. A tab takes the size of whichever viewer sent input last.
-49. A reload of the console page reopens the panel and the dock on the same tabs and processes. While the stream is lost a
-    notice shows over the last frame as the panel reconnects.
+49. A reload of the console page reopens the panel and the dock on the same tabs and processes. While the stream is
+    lost, "Lost the page. Reconnecting; clicks and keys are not sent." shows over the last frame, and the panel tries
+    again after half a second, then at growing gaps up to 5 seconds.
 
 ### Chrome's life
 
@@ -205,21 +233,24 @@ operator's databases through Connections and hand rows back as tables.
     The console's Chromes make no such copy (`MacAppCodeSignClone` off). A Chrome named by `OPS_CONSOLE_CHROME_PATH` runs
     from where it is.
 52. One Chrome per Session, on the folder of its cookie profile. A Session's Chrome with no viewer and no agent call for
-    10 minutes closes with its tabs; closing the last tab leaves it running until then. Deleting a Session closes its
-    tabs, stops its processes and removes its profile folders. The daemon exiting kills Chrome; at start it ends any
-    process whose command line names a profile under the data folder's `browser/`. The port opens without waiting for
-    that; a Session's Chrome starts after it.
+    10 minutes closes with its tabs, unless an Inspector is attached or a recording runs; closing the last tab leaves it
+    running until then. Deleting a Session closes its tabs, stops its processes and removes its profile folders. The
+    daemon exiting kills Chrome; at start it ends any process whose command line names a profile under the data folder's
+    `browser/`. The port opens without waiting for that; a Session's Chrome starts after it.
 
 ### Local servers
 
-53. The panel lists the Session's servers on loopback: port, process name and folder. A server under one of the Session's
-    processes is tagged with it; one whose folder is in the Session's worktree, Opened Repos or output folder is tagged
-    with the Session. No other listener on the machine is listed, nor the console's own ports (4545, 4555, 4556 and the
-    one the daemon listens on), nor a port of the agent's `claude` process.
-54. The list refreshes when a process starts or ends, when a started process first listens (polled every 500 ms, 2.5
-    seconds on Windows, for 30 seconds), and every 30 seconds while a panel is open.
+53. The panel lists the Session's servers on loopback: port, process name and folder. A server under one of the
+    Session's processes is tagged with it; one whose folder is in the Session's worktree, Opened Repos or output folder
+    is tagged with the Session. No other listener on the machine is listed, nor the console's own ports (4545, 4555,
+    4556 and the one the daemon listens on), nor a port of the agent's `claude` process. Windows does not let the daemon
+    read another program's folder, so there only the servers under a Session process are listed. A Linux machine with
+    neither `ss` nor `lsof` lists none.
+54. The list refreshes when a process starts or ends, when a process started with a command first listens (polled every
+    500 ms, 2.5 seconds on Windows, for 30 seconds), and every 30 seconds while a panel is open. A server started by
+    hand in a shell shows at the next 30 second refresh.
 55. A server of the Session that no Session process owns (one started with `nohup`) shows Stop, which ends that process
-    and its descendants by parent links, never by process group.
+    and its descendants by parent links, never by process group: SIGTERM, then SIGKILL after 1.5 seconds.
 56. When a process the operator started while the Session is open begins listening, its page opens in the panel with no
     click: in the tab already on that site, else the blank tab, else a new one. A server listening before the Session
     opened is not opened, each port opens once, and a process the agent started opens nothing by itself.
@@ -230,39 +261,49 @@ operator's databases through Connections and hand rows back as tables.
     panel's Terminals row, which counts running processes. The bar holds icons only: Terminals, the selected process's
     name and state dot ("exited 1", "stopped"), New terminal, the Scripts and folder menu, Open preview (for a process
     with a preview address), Split, Split down, Restart, Delete, Move terminals to the panel (or back to the dock),
-    Maximize (70% of the window) or Restore, and × "Hide terminals. Processes keep running."
-58. Hiding ends nothing; Delete stops a running process, then removes it. From the second process on a list sits at the
-    right with each process's state, and tree lines join a split group. The layout, splits and the process in focus are
-    kept per Session in this browser. With no process the dock shows "No terminals yet", a line on what a terminal is
-    for, and New terminal.
-59. New terminal starts a shell the operator types in. Scripts and folder lists, per tool, `package.json` scripts (run as
-    `pnpm`, `npm`, `yarn` or `bun run` by the lockfile), `Makefile` and `justfile` recipes, the usual Cargo, Go, Python,
-    Gradle, Maven, Rails and Docker Compose commands, and the Repo's Actions from its Project file. A Run in list picks the
-    worktree or an Opened Repo's folder; with an Opened Repo picked no scripts are listed. The client sends a script id;
-    the daemon reads the command line.
+    Maximize (70% of the window) or Restore, and × "Hide terminals. Processes keep running." The Scripts and folder menu
+    shows when there are scripts, Opened Repos or an error reading them. Whether the dock is open is kept per Session,
+    and a Session with nothing kept follows the last choice made in any Session. Its height is kept per browser: 260 px
+    at first, 160 at least and 70% of the window at most, set by a drag, the arrow keys or a double-click.
+58. Hiding ends nothing; Delete stops a running process, then removes it, asking first while Settings › General says to:
+    "It is still running: deleting stops it and removes it with its output." From the second process on a list sits at
+    the right with each process's state, and tree lines join a split group. The layout, splits and the process in focus
+    are kept per Session in this browser. With no process the dock shows "No terminals yet", a line on what a terminal
+    is for, and New terminal.
+59. New terminal starts a shell the operator types in. Scripts and folder lists the Repo's Actions from its Project file
+    first, then per tool, 60 at most each, `package.json` scripts (run as `pnpm`, `npm`, `yarn` or `bun run` by the
+    lockfile), `Makefile` and `justfile` recipes, the usual Cargo, Go, Python, Gradle, Maven, Rails and Docker Compose
+    commands. A Run in list picks the worktree or an Opened Repo's folder; with an Opened Repo picked no scripts are
+    listed. The client sends a script id; the daemon reads the command line.
 60. The daemon runs each process as the operator in a pty, in the picked folder, with the login environment (ADR 0007),
-    `xterm-256color`, the Repo's `.env` files as the project loads them, and `OPS_CONSOLE_PROCESS_ID`. On Linux a
-    `$BROWSER` script opens addresses in the Session's Browser panel; macOS and Windows get none. The daemon's own
-    environment, the token and the Keychain are not handed on. With Administrator access on, `sudo` works as ADR 0015
-    says.
+    `xterm-256color` and `OPS_CONSOLE_PROCESS_ID`. Windows has no login shell, so a process there gets the daemon's
+    environment less the daemon's own variables. The console does not read the Repo's `.env` files; the project's own
+    tools do. On Linux a `$BROWSER` script opens addresses in the Session's Browser panel; macOS and Windows get none,
+    nor does a Linux install whose path holds a space or a quote. The daemon's own variables, the token and the Keychain
+    are not handed on. With Administrator access on, `sudo` works as ADR 0015 says.
 61. A process runs until stopped, the Session is deleted, or the daemon exits. One that exits stays listed with its code
-    and output until removed. Restart starts the same command. Any number run at once.
-62. The daemon keeps the last 256 KB of each process's output and replays it to a viewer that
-    opens late. Output reaches `terminal-history/<process id>` in the data folder at most once a second, so a terminal
-    shows what it printed after a daemon restart. A viewer more than 1 MB behind pauses the process until it catches up.
-63. A daemon exit stops every process: SIGHUP to the shell, SIGTERM to what it started, SIGKILL after 1.5 seconds (0.5 on
-    Restart). A daemon killed with no chance to clean up leaves none either, since the closing terminal hangs up the
-    shell. A process that ignores the hangup is left and shows under Local servers with Stop.
+    and output until removed. Restart starts the same command on an empty screen. A name already taken gets `-2`, `-3`
+    and so on. Any number run at once.
+62. The daemon keeps at least the last 256 KB of each process's output and replays it to a viewer that opens late.
+    Output reaches `terminal-history/<process id>` in the data folder at most once a second, so a terminal shows what it
+    printed after a daemon restart. A viewer more than 1 MB behind pauses the process until it catches up.
+63. A daemon exit stops every process: SIGHUP to the shell, SIGTERM to what it started, SIGKILL after 1.5 seconds (0.5
+    on Restart). A daemon killed with no chance to clean up leaves none either, since the closing terminal hangs up the
+    shell. On Windows the terminal closes and what it started is killed at once. A process that ignores the hangup is
+    left and shows under Local servers with Stop.
 64. After a daemon restart the processes are listed as stopped with Restart.
-65. A terminal's right-click offers Add to chat, Copy, Paste, Select all, Find, Clear and Jump to latest. Cmd-click opens
-    an address in the Browser panel or a printed file path in the operator's editor at its line, read from the folder the
-    shell is in now. `terminal.find` (mod+F) and `terminal.clear` (Cmd+K on macOS) work while the terminal has focus.
-    A terminal on show draws on the graphics chip, through WebGL. It draws as text on a machine without a chip, while it
-    is hidden, and after the browser drops its drawing until it is next shown. Moved to a screen of another density, it
-    fits its columns and rows again.
+65. A terminal's right-click offers Add to chat, Copy, Paste, Select all, Find, Clear and Jump to latest. Cmd-click
+    (Ctrl-click on Windows and Linux) opens an address in the Browser panel, whatever Open links in says, or a printed
+    file path in the operator's editor at its line, read from the folder the shell is in now. `terminal.find` (mod+F)
+    and `terminal.clear` (Cmd+K on macOS) work while the terminal has focus. Find steps to the next and previous match
+    and can match case. Clear drops the kept output too and clears every viewer. On Windows and Linux Ctrl+Shift+C, or
+    Ctrl+C with text selected, copies and Ctrl+Shift+V pastes. A terminal scrolls back 5000 lines. A terminal on show
+    draws on the graphics chip, through WebGL. It draws as text on a machine without a chip, while it is hidden, and
+    after the browser drops its drawing until it is next shown. Moved to a screen of another density, it fits its
+    columns and rows again.
 66. A terminal the operator types in names the program its shell runs in front (`vim`, a test run) in its row of the
-    process list, the dock's bar and its Delete prompt ("It is still running <program>: deleting stops it."), read from
-    the pty once a second. Windows reports no such program, so there the name stays.
+    process list, the dock's bar and the tip on that row's Delete ("Delete <name>. It is still running <program>:
+    deleting stops it."), read from the pty once a second. Windows reports no such program, so there the name stays.
 67. A process the operator or the agent starts is not a run and ends with neither the run nor the turn that started it.
 
 ### The agent
@@ -279,26 +320,30 @@ operator's databases through Connections and hand rows back as tables.
     "This tab is on <host>. Agent tools work on loopback pages.", closing the tab and stopping its recording included.
     The page the tab shows now decides, also in a window a page opened; a blank window counts as the page that opened
     it, and stays closed to the agent when that page has no address to name. Of a tab elsewhere `browser_status` and
-    `browser_tabs` give only the host. The agent does not follow a link off loopback. An outside frame is a frame in a
-    loopback page that shows a page the agent may not open. The agent does not read or act in it: a snapshot keeps its
-    line with the host, a click, key or scroll that would land in it fails, and a dialog it opens waits for the
-    operator. A blank or inline frame counts as the page around it, but one that showed an outside page before it was
-    emptied stays an outside frame. A screenshot or a recording can still show an outside frame.
+    `browser_tabs` give only the host. The agent does not follow a link off loopback: when its call takes a page there,
+    the tab goes blank and the call fails. An outside frame is a frame in a loopback page that shows a page the agent
+    may not open. The agent does not read or act in it: a snapshot keeps its line with the host, a click, key or scroll
+    that would land in it fails, and a dialog it opens waits for the operator. A blank or inline frame counts as the
+    page around it, but one that showed an outside page before it was emptied stays an outside frame. A screenshot or a
+    recording can still show an outside frame. A tool given no tab takes the agent's own tab, else the first.
 70. The tools run at once in every Access mode with no Approval; `agent-runs.md` 22 says which ones ask in plan mode.
     Each call is an Action Log row; a `browser_evaluate` row holds its script. `browser_snapshot` returns an
     accessibility tree with a reference per element, capped at 100,000 characters; click, type and press take a
     reference and wait 10 seconds at most. `browser_screenshot` returns a JPEG of the part of the page on show, at its
     CSS size. `browser_console` and `browser_network` return the tab's last 200 entries, with none from a page or frame
     the agent may not read. While a page holds an outside frame, `browser_console` also leaves out the page's workers.
-71. Where a tool acts on the page, the panel draws the agent's pointer with a ripple for a click and the action's name,
-    and "Agent is using this tab"; a tab the agent starts on comes forward. The operator's input goes through at once.
-    A Stop on the run ends the call in flight. A tab the operator holds (`take_control`) is left alone; the panel has no
-    button for it.
+    `browser_wait_for` waits 10 seconds unless told otherwise, 30 at most.
+71. While a tool works on a tab the panel says "Agent is using this tab". A click, typing, a select and a scroll also
+    draw the agent's pointer for 2.5 seconds, with the action's name and a ripple for a click. A tab the agent starts on
+    comes forward, except while the operator picks an element. The operator's input goes through at once. A Stop on the
+    run ends the call in flight. A tab the operator holds (`take_control`) is left alone, though `browser_status`,
+    `browser_tabs` and `browser_stop_recording` still answer for it; the panel has no button for it.
 72. While the panel is closed and the agent drives a tab, the mini player shows that tab in the corner of the
-    conversation with "Agent is using this tab", and stays a moment after. It has Open, Picture in picture and ×, which
-    hides it until the agent starts on a tab again. Settings › Browser turns it off.
+    conversation with "Agent is using this tab", and stays 4 seconds after. It has Open, Picture in picture and ×, which
+    hides it until the agent starts on another tab. Settings › Browser turns it off.
 73. Picture in picture floats the tab over every window in Chrome and Edge (Document Picture-in-Picture) until it or the
-    tab closes; a browser without it says so.
+    tab closes or the operator leaves the Session's page. A browser without it says "This browser has no picture in
+    picture for pages. Chrome and Edge have it."
 74. The same chat has `start_process` (name, command, optional folder), `process_output` (last N lines, up to 500) and
     `stop_process`, at once in every Access mode with no Approval, though in plan mode the agent asks before a start or
     a stop; `start_process`'s Action Log row holds the command.
@@ -327,15 +372,19 @@ import tools. The catalog, the engines, the Setup tools and what a run reaches a
     registers an MCP Server of the same name in the Claude Code home and every Claude account, launched through
     `ops-console mcp-exec <name> -- <command>`, which reads the secret at launch. The row and the Keychain change before
     the response; the `claude mcp` calls run after it in one queue, in order. A failed registration marks the check
-    failed, "not added to Claude Code: …". A deleted name is free at once.
+    failed, "not added to Claude Code: …". The name an edit gives up is free at once. A delete answers once Claude Code
+    has let go of the server, and only then is the name free; when that fails the Connection stays, with 502
+    `upstream_failed` and "<name> was not deleted: …".
 79. Access Level `read` launches the server read-only (by flag, config file or only the read tools); `write` with writes;
     `none` registers no server, so no run reaches it. A new Connection gets `read`, or `none` for a type with no
     read-only server. A level the type does not allow is `validation_failed`. Changing it registers again or removes.
-80. A test of an unsaved Connection launches its server with the secret held in memory, runs one read and returns status,
-    latency and the error; nothing is stored. A check of a saved one records `status`, `status_detail`, `latency_ms` and
-    `last_checked_at` and sends `connection.checked`. Either gives up after 30 seconds. A server that read `ok` stays up
-    5 minutes for the next check; an edit, delete or changed launch stops it. A missing Keychain entry reads `auth`, "The
-    saved password or key for this Connection is missing from the Keychain. Edit it and enter it again."
+80. A test of an unsaved Connection launches its server with the secret held in memory, runs one read and returns
+    status, latency and the error; nothing is stored. A check of a saved one records `status`, `status_detail`,
+    `latency_ms` and `last_checked_at` and sends `connection.checked`. A test launches the server at `read`. Either
+    gives up after 30 seconds. After a check of a saved Connection reads `ok` its server stays up 5 minutes for the next
+    check; an edit, delete or changed launch stops it. A failed call to a Connection's server in a run checks that
+    Connection again. A missing Keychain entry reads `auth`, "The saved password or key for this Connection is missing
+    from the Keychain. Edit it and enter it again."
 81. Editing keeps unsent fields and changes only the config fields sent. The type cannot change. Any change registers and
     checks again; a new name removes the server under the old one. Deleting removes the server from every Claude Code
     folder, the Keychain entry and the row. A name used by a Connection or an MCP Server is `duplicate`.
@@ -387,6 +436,14 @@ import tools. The catalog, the engines, the Setup tools and what a run reaches a
     placeholders; the agent then signs in with `authenticate_mcp_server`.
 93. When no source or keychain holds a password, the agent asks for it in the Masked field, once for Connections that
     share a user and host, naming where it looked.
+
+### More of the Browser panel
+
+94. While the panel or a tab's own window has the focus, `browser.refresh` (mod+R) reloads the page and
+    `browser.focusUrl` (mod+L) focuses the address field and selects its text. `rightPanel.new` (mod+T, while the Right
+    panel is open and no terminal has the focus) opens the Browser panel on a blank tab.
+95. A window a page opens becomes a tab of its own in the panel, counted as opened by the operator.
+96. `?browse=<address>` on a Session's address opens that page in the panel once, then leaves the address.
 
 ## Settled
 
@@ -463,10 +520,11 @@ import tools. The catalog, the engines, the Setup tools and what a run reaches a
 
 - `session_processes`: one row per Session process (name, command, folder, `started_by`, `env`, `action_id`, `role`,
   `stop_on_settle`, `preview_url`); state lives in memory. See `backend/src/db/schema.ts`.
-- `connections`: name (also the MCP Server name), type, access, config (never a secret), status, `status_detail`,
-  `latency_ms`, `last_checked_at`. `action_log.connection_id` points at it.
+- `connections`: name (also the MCP Server name), type, access, config (never a secret), `server_id` and `container` for
+  one reached through a Server ([servers](servers.md)), status, `status_detail`, `latency_ms`, `last_checked_at`.
+  `action_log.connection_id` points at it.
 - Daemon settings: `browser`, `browser_profiles`, `browser_session_profiles`. Files: `browser/<id>`,
-  `browser/incognito-<id>`, `browser/named-<profile>-<id>`, `browser-profiles/<id>.json`,
+  `browser/incognito-<id>`, `browser/named-<first 8 characters of the profile id>-<id>`, `browser-profiles/<id>.json`,
   `terminal-history/<process id>`, `devtools/`.
 
 ## API
@@ -479,7 +537,9 @@ folder, session_id, process_id }`. `process` is `{ id, session_id, name, command
 started_by, action_id, role, preview_url, stop_on_settle, busy_with }`, `state` `running`, `exited` or `stopped`.
 
 Errors: 404 `not_found` (Session, tab, process, port not the Session's), 409 `browser_not_available`, 409
-`nothing_loaded`, 409 `invalid_state` (no file asked for), 422 `url_not_allowed`, 503 `chrome_missing`.
+`nothing_loaded`, 409 `invalid_state` (no file asked for), 409 `dialog_open`, 409 `tab_controlled` (an agent's
+call on a tab the operator holds), 409 `duplicate` (a profile name), 422 `url_not_allowed`, 503 `chrome_missing`, 503
+`chrome_update_waiting`.
 
 - `GET /sessions/:id/browser` → `{ chrome: "ready" | "missing", tabs, profile }`.
 - `POST /sessions/:id/browser/tabs` `{ url? }` → tab. `PATCH /browser/tabs/:tabId` `{ url?, action?: back | forward |
@@ -489,13 +549,14 @@ Errors: 404 `not_found` (Session, tab, process, port not the Session's), 409 `br
   `POST /browser/tabs/:tabId/files/choose` `{ ids }` 204.
 - `POST|DELETE /browser/tabs/:tabId/find` `{ query, direction: first | next | previous, match_case }` → `{ matches,
   active }`.
-- `GET /browser/tabs/:tabId/screenshot` (PNG); `POST /browser/tabs/:tabId/screenshots` saves a marked-up PNG.
+- `GET /browser/tabs/:tabId/screenshot` (JPEG of the part on show); `POST /browser/tabs/:tabId/screenshots` saves the PNG
+  it is sent (20 MB at most), or with no PNG the page as it is now.
   `POST|DELETE /browser/tabs/:tabId/recording`; Delete → `{ name, size }`.
 - `POST /sessions/:id/browser/clear` 204; `PUT /sessions/:id/browser/profile` `{ profile }`.
 - `GET|POST /browser/profiles` `{ name }`, `PATCH|DELETE /browser/profiles/:id`, `POST /browser/profiles/:id/clear`,
   `GET /browser/cookie-sources`, `POST /browser/profiles/:id/import` `{ source, domains }`.
 - `GET /sessions/:id/local-servers` → `{ servers }`; `POST /sessions/:id/local-servers/:port/stop` 204.
-- `GET /sessions/:id/scripts[?folder=]` → `{ scripts: [{ id, source, name, run, command }] }`.
+- `GET /sessions/:id/scripts[?folder=]` → `{ scripts: [{ id, source, name, run, command, icon? }], action_error? }`.
 - `GET /sessions/:id/actions`, `POST /sessions/:id/actions/:actionId/runs` (Project file Actions).
 - `GET|POST /sessions/:id/processes` `{ name, command?, script?, folder? }`; `POST /processes/:id/stop`,
   `/restart`; `DELETE /processes/:id` 204; `POST /processes/:id/open-file` `{ candidates }` (404 no such file, 502 no
@@ -503,18 +564,19 @@ Errors: 404 `not_found` (Session, tab, process, port not the Session's), 409 `br
 - `GET /terminals/disk-access` → `{ granted, app_path }`; `POST /terminals/disk-access/settings`;
   `GET /terminals/start-at-login` → `{ on, dev_build, os }`; `PUT /terminals/start-at-login` `{ on }` (409 on macOS or
   with nothing set up, 502 when the switch fails); `POST /terminals/start-at-login/settings`.
-- `GET|POST /connections` `{ name, type, access?, config, secret? }`, `PATCH|DELETE /connections/:id`,
-  `POST /connections/tests`, `POST /connections/:id/checks`; `GET /connection-types`,
-  `POST /connection-types/:id/install`. Errors `duplicate`, `validation_failed`.
+- `GET|POST /connections` `{ name, type, access?, config, secret?, server_id?, container? }`,
+  `PATCH|DELETE /connections/:id`, `POST /connections/tests`, `POST /connections/:id/checks`; `GET /connection-types`,
+  `POST /connection-types/:id/install` 202. Errors `duplicate`, `validation_failed`.
 - `POST /sessions` with `kind: "devtools"`: 400 `validation_failed`.
 - WebSocket `/browser/:tabId?w=&h=&dpr=`: server sends binary frames (CSS width and height as two big-endian uint32,
   then the JPEG), `tab`, `dialog`, `clipboard`, `agent_cursor`, `select_menu`, `select_closed`, `recording_saved`,
-  `picked` or `pick_failed` (to the viewer that clicked), `closed`. Client sends `input`, `paste`, `compose`, `resize`
-  (`dpr` 1 to 3), `focus`, `pick` (`start`, `end`, `hover`, `click`), `select_choose`.
+  `picked` or `pick_failed` (to the viewer that clicked), `closed`. Client sends `mouse`, `key`, `text`, `paste`,
+  `compose`, `resize` (`dpr` 1 to 3), `focus`, `pick` (`start`, `end`, `hover`, `click`), `select_choose`.
 - WebSocket `/browser/:tabId/devtools`: CDP JSON as in Behavior 35 and 36.
-- WebSocket `/processes/:id`: client `input`, `resize`; server `output` (replay then live), `clear`, `exit`.
+- WebSocket `/processes/:id`: client `input`, `resize`, `clear`; server `output` (replay then live), `clear`, `exit`. A
+  socket opened with `?observe` only watches: what it sends is dropped.
 - `/ws` events: `browser.tabs_changed`, `browser.servers_changed`, `browser.file_saved`, `process.changed`,
-  `process.removed`, `process.url_opened`, `connection.checked`.
+  `process.removed`, `process.url_opened`, `connection.checked`, `connection.removed`.
 
 ## UI
 
@@ -525,27 +587,30 @@ Errors: 404 `not_found` (Session, tab, process, port not the Session's), 409 `br
 - **Mini player**: in the conversation's corner while the panel is closed.
 - **Terminals dock**: empty state, running, split group with the process list, exited, Scripts and folder, no scripts,
   maximized, narrow, in the right panel.
-- **Settings › Browser**: Agents and links, New tabs, recording, cookie profiles.
+- **Settings › Browser**: Agents and links, New tabs, Watching and recording, Cookie profiles.
 - **Transcript**: Result and Comparison tables, raw block fallback.
 
 ## Tests
 
-- `backend/test/browser.test.ts` (real Chrome), `browser-addresses.test.ts`, `browser-orphans.test.ts`: 1 to 9, 16 to
-  21, 23 to 25, 46 to 52, 68 to 71. `platform.test.ts`: the sandbox rule of 50.
-- `backend/test/session-processes.test.ts`, `process-hangup.test.ts`, `local-servers.test.ts`: 53 to 64, 66, 67, 74.
+- `backend/test/browser.test.ts` (real Chrome), `browser-addresses.test.ts`, `browser-orphans.test.ts`: 1, 2, 4 to 9, 14
+  to 16, 18 to 21, 23 to 25, 46 to 48, 50 to 52, 68 to 71, 95. `platform.test.ts`: where Chrome is found and the sandbox
+  rule of 50, the update rule of 51.
+- `backend/test/session-processes.test.ts`, `process-hangup.test.ts`, `local-servers.test.ts`: 53 to 55, 59 to 66, 74.
   `scripts.test.ts`: the recipes of 59.
 - `backend/test/browser-inspector.test.ts`, `frontend/e2e/session-browser-inspect.spec.ts`: 32 to 37.
-- `backend/test/browser-pick.test.ts`, `browser-pick-stream.test.ts`, `frontend/e2e/session-browser-pick.spec.ts`: 3, 27,
-  38 to 45.
+- `backend/test/browser-pick.test.ts`, `browser-pick-stream.test.ts`, `frontend/e2e/session-browser-pick.spec.ts`: 3,
+  27, 38 to 45.
 - `backend/test/cookie-import.test.ts`: 25.
-- `frontend/e2e/session-browser.spec.ts`, `session-browser-smooth.spec.ts`: 1 to 3, 5, 6, 9, 47, 55, 57 to 59.
+- `frontend/e2e/session-browser.spec.ts`, `session-browser-smooth.spec.ts`: 1 to 3, 5 to 7, 9, 28, 46, 47, 49, 53, 55 to
+  59, 61.
 - `frontend/e2e/session-browser-window.spec.ts`: 30, 31. `session-browser-keys.spec.ts`, `browser-input.spec.ts`: 18 to
-  22. `browser-preview.spec.ts`: 10 to 15, 24 to 26, 72, 73. `terminal-input.spec.ts`, `terminal-links.spec.ts`: 65.
+  22. `browser-preview.spec.ts`: 8, 10, 11, 13 to 17, 24 to 26, 71 to 73. `terminal-input.spec.ts`,
+  `terminal-links.spec.ts`: 65. `process-state.spec.ts`: the program names of 66.
 - `backend/test/devtools.test.ts`, `frontend/e2e/devtools.spec.ts`: 75, 83 to 86.
 - `backend/test/connections.test.ts`, `connection-tester.test.ts`, `connection-catalog.test.ts`,
   `session-connections.test.ts`: 77 to 82.
-- `backend/test/setup-tools.test.ts`, `secret-masking.test.ts`: 88 to 92. 87 and 93 are instructions to the agent; no
-  test pins them.
+- `backend/test/setup-tools.test.ts`, `secret-masking.test.ts`: 88 to 92. `os-keychains.test.ts`: 91. 87 and 93 are
+  instructions to the agent; no test pins them.
 
 ## Rejected
 

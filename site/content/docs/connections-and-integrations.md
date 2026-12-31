@@ -34,7 +34,7 @@ Integrations › On this machine also lists programs you already have, such as D
 
 ### Checks, Disconnect and Delete
 
-The console checks every Connector every hour, and every Connection every two hours, with no browser open. A failing one shows why, and the sidebar shows a count. Turn on Alert when a connection, integration or server breaks in Settings › Notifications for a desktop alert.
+The console checks every Connector every hour, and every Connection every two hours, with no browser open. Change how often next to Auto-check on the Integrations page. A failing one shows why, and the sidebar shows a count. Turn on Alert when a connection, integration or server breaks in Settings › Notifications for a desktop alert.
 
 - **Disconnect** stops the console using the Connector, deletes its token and takes access back at the service where it can.
 - **Delete** also resets everything kept for it. Use it to start fresh with another account.
@@ -53,7 +53,7 @@ A Connection is a database the agent may query. There is no Connections page: in
 
 > Add the orders Postgres at postgres://reader@db.example.com:5432/orders, read only.
 
-The agent works out the type, host and user, checks the login with one read, and saves it only if the check passes. When it needs a password, the Session shows a Masked field. It also finds databases on its own, in Docker, in your projects' `.env` and `docker-compose.yml` files, and in apps such as DBeaver. Ask "which Connections do I have?" for a list, and change or remove one in plain words.
+The agent works out the type, host and user, checks the login with one read, and saves it only if the check passes. When it needs a password, the Session shows a Masked field. It also finds databases on its own, in Docker, in your projects' `.env` and `docker-compose.yml` files, and in apps such as DBeaver. Ask "which Connections do I have?" for a list, and change or remove one in plain words. For a database on a machine you reach over SSH, use the [Databases tab of its Server](/docs/servers/#databases).
 
 | Access Level | The agent may |
 | ------------ | ------------- |
@@ -73,28 +73,7 @@ The types: Postgres, MySQL, MariaDB, SQL Server, CockroachDB, TiDB, OceanBase, P
 
 ## Servers
 
-A Server is a machine you reach over SSH: a box at home, a cloud VM or one behind a proxy. The console runs your own `ssh` and reads `~/.ssh/config`, so a machine that opens in your terminal opens here too, and nothing is installed on it.
-
-1. Open Servers and click Add server, or ask the agent in a Session: "Add the server web-1 at web-1.example.com, user deploy".
-2. Pick how it signs in: what `ssh` does by itself, a key file, a pasted key or a password.
-3. Compare the fingerprint with the machine's own and press Trust. If the machine later shows another one, the console refuses to connect until you trust that.
-
-| Tab | Shows |
-| --- | ----- |
-| Overview | CPU, memory, disks, what needs attention, trends up to 30 days and the busiest programs |
-| Workloads | What runs there: Docker or Podman containers, Kubernetes, Terraform folders, PM2 apps, `systemd` services and open ports, with logs, Start, Stop and Restart |
-| Databases | The databases in those containers. Connect saves one as a Connection through SSH |
-| Terminal | Shells on the machine or in a container, side by side |
-
-The numbers come from Linux and macOS machines. A Windows machine shows as online, and its Terminal works.
-
-<div class="callout warn">
-
-A new Server gets read and write: the agent may run any command there without asking. Set its Access Level to read, for checks, workloads and logs only, or none in the Server's Settings tab.
-
-</div>
-
-The console checks each Server every 30 minutes, and the sidebar counts the ones that fail.
+A Server is a machine you reach over SSH. Open Servers to add one, watch it, open terminals there and connect to its databases. See [Servers](/docs/servers/).
 
 ## Secrets in the Keychain
 
@@ -104,7 +83,7 @@ The console keeps every password, key and token in your OS secret store under th
 - **Placeholders**: the agent gets a placeholder such as `{{secret:1}}` in place of a secret. The console swaps the value back in only inside a call it makes itself, such as saving a Connection.
 - **Output**: what a command or a service prints is shown as it is. A secret in it shows in plain text in the Session, Terminals and logs, and in a commit or a pull request that holds it.
 
-A run's commands run as you, so a run can read a credential file of its own and send it on. Removing a Connection, an MCP Server, an account or a Connector deletes its secrets.
+A run's commands run as you, so a run can read a credential file of its own and send it on. Removing a Connection, a Server, an MCP Server, an account or a Connector deletes its secrets.
 
 On macOS the Keychain may ask for your login password before the console reads a secret. Answer it on the Mac, or runs that need it fail after 60 seconds.
 

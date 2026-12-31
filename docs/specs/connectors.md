@@ -24,11 +24,11 @@ and only their shared lifecycle is here.
 3. A check reads the CLI for a signed-in user (`pup auth status`, `gh api user` with the token runs get, `glab api
    user`, `bkt api /user` asked anew, `slashdocs auth whoami`), or the Connector's own check below, or one read of its
    server alone in the active account. A tool that does not answer reads `fail`; one signed out reads `auth`.
-4. A Connector whose server the operator turned off reads `fail`, "<server> is turned off in MCP servers"; Connect turns
-   it back on. A server-only Connector whose server is not registered reads `auth`, "<server> is not registered" (AWS,
-   Outlook and Teams read `fail`).
-5. For Render, Terraform, Jenkins and Azure DevOps, a server failure whose text says 401, 403 or unauthorized reads
-   `auth` with the service's words; any other failure reads `fail`.
+4. A server-only Connector, AWS, Outlook or Teams whose server the operator turned off reads `fail`, "<server> is turned
+   off in MCP servers"; Connect turns it back on. A server-only Connector whose server is not registered reads `auth`,
+   "<server> is not registered" (AWS, Outlook and Teams read `fail`).
+5. For Render, Terraform, Jenkins and Azure DevOps, a server failure whose text says 401, 403, unauthorized, forbidden
+   or an invalid key or token reads `auth` with the service's words; any other failure reads `fail`.
 6. An action that needs a Connector whose status is not `ok` is refused with 409 `connector_not_connected`, naming it.
    Nothing starts.
 7. Every check and sign-in change sends `connection.checked` with target `connector`. No response, event or log carries
@@ -65,9 +65,9 @@ and only their shared lifecycle is here.
 
 17. Delete (`DELETE /connectors/:id`) does what Disconnect does, then also: purges its server from the Claude Code home
     and every Claude account with `claude mcp logout` and `claude mcp remove` while registered there; deletes every
-    Keychain item for the server (`mcp:<name>`, `mcp-argv:<name>`, `mcp-sign-in:<name>`), its `hosted_sign_ins`
-    refusal, its `mcp_server_states` row and its check history; deletes the Connector's
-    own items (Loki logs' Grafana sign-in and both setups' tokens, New Relic's User API key); puts config back to
+    Keychain item for the server (`mcp:<name>`, `mcp-argv:<name>`, `mcp-sign-in:<name>`), its `hosted_sign_ins` refusal,
+    its `mcp_server_states` row, its Start with every Session entry and its check history; deletes the Connector's own
+    items (Loki logs' Grafana sign-in and both setups' tokens, New Relic's User API key); puts config back to
     `DEFAULT_CONNECTOR_CONFIG`; deletes its `health_checks` rows.
 18. Outlook and Teams first run Softeria's `--logout` for that app. A failed `--logout` does not stop Disconnect or
     Delete; the Connector's detail then says the saved sign-in may remain and names the folder to delete.
@@ -88,17 +88,22 @@ and only their shared lifecycle is here.
     stored before it stays.
 22. A server that turns the console's client away is kept refused in the `hosted_sign_ins` setting until the operator
     removes it, and the same Connect goes on with Claude Code's sign-in. New Relic and Vercel are refused by name; Slack
-    pins its client and never tries.
+    pins its client and never tries. A server with no sign-in metadata the console can use also goes on with Claude
+    Code's sign-in, and that is not kept as a refusal.
 23. The Hosted bridge holds no refresh token. It asks `POST /mcp-servers/:name/bridge-token` with its key at start and
     after a 401. The daemon refreshes one at a time per server.
 24. The Signed-in check of a Daemon sign-in is an authenticated initialize and tool list, then the first identity tool
     the server offers that is `readOnlyHint` and takes no argument (`atlassianUserInfo`, `notion-get-self`, `get_me`,
     `whoami`, `get_whoami`, `users-get-current`, `get_current_user`, `list_workspaces`, `slack_read_user_profile`) to
-    name who. A 401 gets one refresh and one retry. A per-account sign-in is checked by reading the token Claude Code
-    keeps in that account's Keychain item and making the same call; the daemon never writes the item or refreshes it.
-25. Checks run on Connect, Reconnect, the health watch, page open (when older than 2 minutes) and before a run. A run on
-    a server that needs a sign-in for its account gets one line in the Session, "<server> needs a sign-in for
-    <account>: sign in from Integrations", and its prompt tells the agent to send the operator there.
+    name who. A server that also lists its tools with no token reads `no_sign_in`, and one that answers the check with
+    an error reads `not_checked`. A 401 gets one refresh and one retry. A per-account sign-in is checked by reading the
+    token Claude Code keeps in that account's Keychain item and making the same call; the daemon never writes the item
+    or refreshes it. When that token is past its end the daemon has Claude Code reconnect the server and reads it again;
+    with no readable item the Probe answers, and the check reads `not_checked` at best.
+25. Checks run on Connect, Reconnect, the health watch, page open (when older than 2 minutes) and before a run. A
+    Claude Code run whose account needs a sign-in for a server it starts gets one line per such server in the Session,
+    "<server> needs a sign-in for <account>: sign in from Integrations", and its prompt tells the agent to send the
+    operator there.
 26. A Claude account added, or newly signed in, gets every server another account registers that it lacks. A server
     still on per-account sign-ins names the accounts missing it, offers Sign in for the other accounts, and counts on
     the sidebar's Integrations badge. The console opens no browser on its own.
@@ -107,17 +112,18 @@ and only their shared lifecycle is here.
 
 ### Reach in runs
 
-28. Every Session's runs, a PR Session's Rounds included, start every connected Connector's server and may call all its
-    tools, writes included, as the Session's Access mode allows. The console refuses no tool and asks nothing of its
-    own.
-29. A Verification keeps only the Alert's log source server (`datadog-pup` for a Datadog Alert or no Alert, `aws` for a
-    CloudWatch Alert, `grafana` or `newrelic`); a Fix keeps those plus `github` and `atlassian`; a Reply in thread keeps
-    `github` and `atlassian` (`backend/src/agent/mcp-scope.ts`). A Trigger skill cannot add more.
+28. Every Session's runs, a PR Session's Rounds included, start every connected Connector's server (except `grafana`
+    while the active Loki Setup reads an address) and may call all its tools, writes included, as the Session's Access
+    mode allows. The console refuses no tool and asks nothing of its own.
+29. A Verification keeps only the Alert's log source server (`datadog-pup`, `aws` for a CloudWatch Alert, `grafana` or
+    `newrelic`; with no Alert, `datadog-pup`, `grafana` and `newrelic`); a Fix keeps those plus `github` and
+    `atlassian`; a Reply in thread keeps `github` and `atlassian` (`backend/src/agent/mcp-scope.ts`). A Trigger skill
+    cannot add more.
 30. A call to Figma, Notion, Shortcut, Render, Terraform, Vercel, Cloudflare, Stripe, Jenkins, AWS, Azure DevOps,
-    Outlook or Teams writes an Action Log row before it runs with the tool and its main inputs, capped at 120
-    characters. The same vendor's server under another name (a claude.ai connector, a plugin, a hand-added
-    name, in any case) is logged the same way (`backend/src/agent/tool-classes.ts`). Per-server rules are in the
-    Connectors section below.
+    Outlook or Teams in a Claude Code or Codex run writes an Action Log row with the tool and up to five of its
+    inputs, each capped at 120 characters. The same vendor's server under another name (a claude.ai connector, a
+    plugin, a hand-added name, in any case) is logged the same way (`backend/src/agent/tool-classes.ts`). A Cursor run
+    writes no row for these calls. Per-server rules are in the Connectors section below.
 31. A service that refuses a call sends its own message to the agent as a tool error. The Connector's status does not
     change until its next check.
 32. In any Session but a PR Session, the agent's Setup tool `connect_connector` starts a Connect through the same code
@@ -222,13 +228,14 @@ and only their shared lifecycle is here.
 #### AWS
 
 48. Connect takes `{ profile, server_region, region, allow_writes }` and needs `aws` and `uvx` (`tool_missing`
-    otherwise). `server_region` is one of the eight in `AWS_MCP_REGIONS`; it defaults to `region` when that is one of
-    them, else `us-east-1`. A profile `aws sts get-caller-identity` accepts connects before Connect answers; otherwise
-    `aws sso login` for an IAM Identity Center profile, `aws login` for the rest. The server is `uvx
-    mcp-proxy-for-aws-cli@latest https://aws-mcp.<server_region>.api.aws/mcp --profile <p> --metadata
-    AWS_REGION=<region>`, plus `--read-only` with writes off (on by default). An `aws` server with another command is
-    left alone and Connect answers `duplicate`. No AWS secret is stored. The check is `get-caller-identity`; an
-    Identity Center role shows by its permission set. AWS is separate from CloudWatch logs; both may name the same
+    otherwise). A profile the AWS CLI does not list is refused with `validation_failed`, and an AWS CLI older than
+    2.32.0 is refused when the profile needs `aws login`. `server_region` is one of the eight in `AWS_MCP_REGIONS`; it
+    defaults to `region` when that is one of them, else `us-east-1`. A profile `aws sts get-caller-identity` accepts
+    connects before Connect answers; otherwise `aws sso login` for an IAM Identity Center profile, `aws login` for the
+    rest. The server is `uvx mcp-proxy-for-aws-cli@latest https://aws-mcp.<server_region>.api.aws/mcp --profile <p>
+    --metadata AWS_REGION=<region>`, plus `--read-only` with writes off (on by default). An `aws` server with another
+    command is left alone and Connect answers `duplicate`. No AWS secret is stored. The check is `get-caller-identity`;
+    an Identity Center role shows by its permission set. AWS is separate from CloudWatch logs; both may name the same
     profile, and the pane's Add an IAM Identity Center profile form is shared with it.
 
 #### Azure DevOps
@@ -286,12 +293,12 @@ and only their shared lifecycle is here.
 
 The agent cannot change a Connector's config, disconnect or delete one. Through `connect_connector` it only starts a
 sign-in the operator completes. In Session runs it gets every tool of every connected server, writes included, as the
-Access mode allows; text it reads (a log, a page, a mail) can steer a write. Every call to the servers named in
-Behavior 30 has an Action Log row before it runs. The Hosted bridge's key sits in the launcher's item with the exact
-command registered, and the launcher hands item values only to that command; a server that wraps the launcher gets
-nothing, and the API refuses a server that runs `ops-console` or sets an `OPS_CONSOLE_` variable. The launcher and
-bridges drop `NODE_OPTIONS`, `NODE_PATH` and `DYLD_*`. A run's own commands can still read `~/.aws`, the Microsoft token
-folders and Claude config as the operator (ADR 0006).
+Access mode allows; text it reads (a log, a page, a mail) can steer a write. Calls to the servers named in Behavior 30
+have an Action Log row in Claude Code and Codex runs, and none in Cursor runs. The Hosted bridge's key sits in the
+launcher's item with the exact command registered, and the launcher hands item values only to that command; a server
+that wraps the launcher gets nothing, and the API refuses a server that runs `ops-console` or sets an `OPS_CONSOLE_`
+variable. The launcher and bridges drop `NODE_OPTIONS`, `NODE_PATH` and `DYLD_*`. A run's own commands can still read
+`~/.aws`, the Microsoft token folders and Claude config as the operator (ADR 0006).
 
 ## Database
 
@@ -315,7 +322,7 @@ checked_at }` or `null`).
 | --------------- | ---- | ------- |
 | `GET /connectors` | | `Connector[]` in fixed order |
 | `PATCH /connectors/:id` | `{ config }` | `Connector`; 400 `validation_failed` |
-| `POST /connectors/:id/connect` | `connectBodySchema`: `api_key`; `url`, `username`; `slack_app`, `client_id`; `profile`, `server_region`, `region`, `allow_writes`; `organization`, `auth`, `pat`; `microsoft_account`; log source fields | 202; 400 `validation_failed`, 422 `tool_missing`, 409 `duplicate`, 409 `pick_required` |
+| `POST /connectors/:id/connect` | `connectBodySchema`: `api_key`; `url`, `username`; `slack_app`, `client_id`; `profile`, `server_region`, `region`, `allow_writes`; `organization`, `auth`, `pat`; `microsoft_account`; log source fields | 202; 400 `validation_failed` for a bad body, 422 `validation_failed` for a bad region or pick, 422 `tool_missing`, 409 `duplicate`, 409 `pick_required`, 409 `invalid_state` when the AWS CLI is too old for the sign-in; the log sources' own codes are in [log-sources](log-sources.md) |
 | `POST /connectors/:id/checks` | | `{ status, status_detail, account_label, login, last_checked_at }` |
 | `DELETE /connectors/:id/sign-in` | | `Connector` (Cancel) |
 | `DELETE /connectors/:id/credentials` | | `Connector`, `off` (Disconnect) |
@@ -325,7 +332,7 @@ checked_at }` or `null`).
 | `POST /mcp-servers/:name/share` | | 202 (Use for every account); 409 `invalid_state` |
 | `POST /mcp-servers/:name/sign-ins` | | 202 (Sign in for the other accounts); 409 `invalid_state` |
 | `POST /mcp-servers/signed-in-checks` | | 202, due checks run |
-| `POST /mcp-servers/:name/bridge-token` | `{ key, refused? }` | `{ access_token }`; 403 `unauthorized`; 409 `invalid_state` |
+| `POST /mcp-servers/:name/bridge-token` | `{ key, url, refused? }` | `{ access_token }`; 403 `unauthorized`; 409 `invalid_state`; 502 `upstream_failed` |
 
 The log source routes (`setup`, `log-groups`, `datasources`, `accounts`, `pick-folder`) are in the log source specs.
 `GET /machine/local-tools`, its refresh and install are in [mcp-servers](mcp-servers.md).
@@ -333,14 +340,16 @@ The log source routes (`setup`, `log-groups`, `datasources`, `accounts`, `pick-f
 ## UI
 
 - **Row**: brand mark, name, `via` and account label, a status pill (not connected, signing in, checking, connected,
-  needs auth, failed, and the Signed-in check's reading with the account it was for), and one action: Connect, Sign in,
-  Reconnect or Manage, plus Delete… per Behavior 20.
-- **Pane** (`?open=connector:<id>`): "Connect <name> to Ops Console", "Reached through <via>.", any choice card or fields
-  above one numbered step "Sign in to <name>" with Connect. Waiting: "Finish in the browser tab that opened. This
+  needs auth, failed, and the Signed-in check's reading, "signed in", "reachable (no sign-in needed)", "reachable,
+  sign-in not checked" or "needs sign-in", with the account it was for), and one action: Connect, Sign in, Reconnect or
+  Manage, plus Delete… per Behavior 20.
+- **Pane** (`?open=connector:<id>`): "Connect <name> to Ops Console", "Reached through <via>.", any choice card or
+  fields above one numbered step "Sign in to <name>" with Connect. Waiting: "Finish in the browser tab that opened. This
   updates on its own.", a disabled Waiting… button, Cancel, an Open <name> link, and the code with Copy for a device
-  code sign-in. Connected: "Signed in as <login>" or "Signed in to <account label>", Reconnect, Disconnect… and
-  Delete… with confirms that say what goes and what stays. A server Connector adds the Sign-in section: who holds the
-  sign-in, accounts signed in and missing, the last check, and Use for every account or Sign in for the other accounts.
+  code sign-in. Connected: "Signed in as <login>" or "Signed in to <account label>", Reconnect, Disconnect… and Delete…
+  with confirms that say what goes and what stays. A server Connector adds the Sign-in section: who holds the sign-in,
+  accounts signed in and missing, the last check, and Use for every account or Sign in for the other accounts. When the
+  Connector's own check passes and its MCP Server fails, the pane shows "MCP Server <name>: <detail>".
 - **Loading**: "Loading integrations…". **Error**: `status_detail` under the step; a failed call's message under the
   step; "Could not read Connectors: <reason>" when the list fails.
 - **Used by Connectors**: a section after On this machine, one tile per Connector program with version and "Used by …",

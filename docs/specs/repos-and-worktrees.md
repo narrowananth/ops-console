@@ -166,6 +166,8 @@ an Anonymous Session can move into a Repo with `join_repo`.
 39. Deleting a Session (`DELETE /sessions/:id?worktree=remove|keep`) removes its worktree unless `keep`, after its
     background pull ends. The folder is first renamed to a hidden sibling `.<name>.removing-<id>`, then git prunes and it
     is deleted. Branches and commits stay in the Repo. Opened Repo worktrees are removed even with `keep`.
+    With the On Session delete rule on, Delete does not ask about the worktree, and one with uncommitted changes stays
+    ([worktree-cleanup.md](worktree-cleanup.md), Behavior 13).
 
 ### Opened Repos
 
@@ -204,6 +206,12 @@ an Anonymous Session can move into a Repo with `join_repo`.
     It becomes a `repo` Session on the Repo's default branch. The run in progress ends; after it ends `done`, the console
     sends the next turn in the Session's worktree, telling the agent to make a branch, commit and call
     `open_pull_request`. A `repo` Session has no `join_repo`.
+
+### Search in files
+
+48. The command palette's Search the Repo's files looks for text in the files of a Session's folder, from two characters
+    on, with match case, whole word and regular expression as options. It returns at most 200 lines, 20 from one file,
+    each cut to 300 characters.
 
 ## Settled
 
@@ -275,13 +283,15 @@ Worktree paths are not stored; they follow from the ids.
 | `DELETE /repos/clones/:clone_id` | | 204; `not_found` |
 | `POST /repos/new` | `{ name, publish }` | `{ repo, publish_error }` |
 | `POST /repos/:id/publish` | `{ name }` | `Repo`; `invalid_state`, `upstream_failed` |
-| `GET /repos/browse` | `path` | folders inside it; 400 relative, 404 none |
+| `GET /repos/browse` | `path` | `{ path, parent, entries: [{ name, path, repo }] }`, hidden folders left out; 400 relative, 404 none |
 | `PATCH /repos/:id` | Behavior 14 | `Repo` |
 | `DELETE /repos/:id` | `sessions=keep\|delete` | 204; `repo_has_sessions`, `session_busy` |
 | `GET /repos/:id/branches` | | `{ name, current, remote, has_open_pr }[]`; `not_found` |
 | `PUT /repos/:id/actions` | `{ actions: [...] }` | `Repo`; `validation_failed` |
 | `GET /repos/:id/project-file`, `GET /repos/:id/icon` | | the text; the icon bytes; `not_found` |
 | `GET /repos/:id/issue-tracker` | | the Repo's issue tracker |
+| `GET /repos/:id/session-defaults`, `PUT` the same | `{ model, effort }` | the Repo's own model and effort for new Sessions; null inherits the Session defaults |
+| `GET /project-search` | `session_id`, `q`, `case_sensitive`, `whole_word`, `regex` | Behavior 48 |
 | `PATCH /settings` | `{ repos: { clone_folder } }` | the setting |
 | `GET /sessions/:id/actions` | | the Actions read from the worktree, `meta.error` when invalid |
 | `POST /sessions/:id/actions/:actionId/runs` | | the new Session process |
@@ -319,7 +329,7 @@ Opened Repos.
   stashed." after a stash; the Actions list (with the invalid-file line); the Opened Repos list.
 - **Composer**: the `&` menu and Repo chips; the workspace dialog.
 - **Conversation**: the Setup card.
-- **Delete dialog**: Delete worktree or Keep worktree for a `repo` Session.
+- **Delete dialog**: Delete worktree or Keep worktree for a `repo` Session, unless the On Session delete rule is on.
 
 ## Tests
 

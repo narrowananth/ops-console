@@ -35,8 +35,8 @@ Session changed from one Diff source, and lets the operator comment on picked li
    minutes. A failed install stops the action with `hook_failed`.
 7. A push runs the Repo's `pre-push` hook only once the operator approved that hook's exact text: the SHA-256 over its
    files' paths and text, one approval per Repo. An unapproved or changed hook stops before anything runs with
-   `push_hooks_unapproved`; the panel shows the files (with nothing out of sight, as on an Approval card) and
-   Approve and push. Scripts and programs the hook starts are outside the approval: they run as they are at each push, a
+   `push_hooks_unapproved`; the panel shows the files (with nothing out of sight, as on an Approval card) and a
+   button named for the action, such as Approve and push. Scripts and programs the hook starts are outside the approval: they run as they are at each push, a
    change in them asks nothing, and the panel says so. A push with its hook gets an hour, a commit 15 minutes.
 8. A push is never forced. A branch that moved on origin is rebased onto it and pushed again, up to 3 times; a rebase
    that conflicts is aborted with `branch_moved` and nothing pushed. The hook is compared with the approved text before
@@ -103,7 +103,8 @@ Session changed from one Diff source, and lets the operator comment on picked li
     yet."; nothing to show "No net changes in this selection.".
 30. The first 8 files draw at once; the rest hold a box of about their height and draw as a scroll nears them. With Wrap
     on, a line over 100,000 characters is hidden from screen readers and its line number says to turn wrapping off.
-31. The diff is read again as the agent works, at most every 4 seconds, and when a run ends.
+31. The diff is read again as the agent works: at most every 4 seconds for its steps and edits, at most every 1.5
+    seconds when the Session's state or its checkout changes, and at once when a run ends.
 32. Open Changes proactively: when a turn changed at least 3 files or 50 lines and the setting is on, the panel opens on
     Latest turn, unless the operator moved the right panel during the turn.
 
@@ -111,9 +112,9 @@ Session changed from one Diff source, and lets the operator comment on picked li
 
 33. Diffs: Diff layout (Unified), Wrap long lines (on), Hide whitespace changes (on), Default diff file state
     (Collapsed), Diff colors (Red & green, or Blue & orange), Open Changes proactively (off), kept in the browser. The
-    file tree and hide test files are kept too. The toolbar's Wrap and hide whitespace last until the page reloads.
+    file tree (closed) and hide test files (off) are kept too. The toolbar's Wrap and hide whitespace last until the page reloads.
 34. Pull requests: Default merge method (null starts with the repository's default) and Open pull requests in Ops
-    Console ([pull-requests](pull-requests.md)).
+    Console (on; desktop app only; [pull-requests](pull-requests.md)).
 
 ## Settled
 

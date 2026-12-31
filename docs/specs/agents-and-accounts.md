@@ -1,7 +1,7 @@
 # Agents and accounts
 
 **Status:** current
-**Screens:** Settings › Accounts (CLIProxy, Agent accounts, Add an account, Account switching, defaults), the Account settings panel, the Sign in by link dialog, the composer's model picker and its Runs on row, the sidebar's account card and its popover
+**Screens:** Settings › Accounts (CLIProxy, Agent accounts, Add an account, Account switching, defaults), the Account settings panel, the Sign in by link dialog, the composer's model picker, the sidebar's account card and its popover
 
 The console runs Sessions on seven agents, each through its own program, on accounts the operator signs in once. Claude
 Code and Codex are driven directly; Cursor through its own CLI; Google Gemini, Grok, DeepSeek and Antigravity run on a
@@ -38,8 +38,8 @@ sign-ins, so an integration signed in once serves every account.
 ### Harness
 
 7. A Session has a Harness: Claude Code, Codex or Cursor (`sessions.harness`, null before the first run). The first run
-   takes the one picked in the composer's Runs on, else the agent's own: Codex for Codex, Cursor for Cursor, Claude Code
-   for the rest.
+   takes the one set with `PATCH /sessions/:id` `{ harness }`, else the agent's own: Codex for Codex, Cursor for Cursor,
+   Claude Code for the rest. No screen sets it.
 8. Claude Code and Codex carry every agent but Cursor; Cursor carries only itself. A kept harness carries another agent
    only while CLIProxy is on (DeepSeek excepted) or the relay listens, and Claude on Codex also needs the relay's
    Anthropic upstream. When the kept harness cannot carry the agent now, the run goes on the agent's own harness.
@@ -61,7 +61,11 @@ sign-ins, so an integration signed in once serves every account.
 13. A Custom model an account lists shows under its agent, tagged Custom with the accounts that list it. A Session on
     one runs only on accounts that list it: switching, the relay and the retry after a limit pick among them.
 14. A new Session's default model is Claude Sonnet 5.6 (`claude-sonnet-5-6`), high effort, Full access
-    (`SESSION_DEFAULTS`); the operator changes them in Settings › Accounts › defaults, stored in `session_defaults`.
+    (`SESSION_DEFAULTS`); the operator changes them in Settings › Accounts › Defaults for new sessions (Default agent,
+    Default model, Default effort, Default access). Model, effort and access are stored in `session_defaults`. Default
+    agent is the active account's agent: picking another makes its Smart pick active, else its first signed-in,
+    enabled account, and sets that agent's first model, keeping the effort when the model has it, else
+    taking the model's last one. An agent with no signed-in account cannot be picked.
 
 ### Accounts
 
@@ -130,7 +134,7 @@ sign-ins, so an integration signed in once serves every account.
     daemon refreshes a token within 10 minutes of its end, one refresh per account at a time, writing the new tokens
     before it uses them; a refresh the provider refuses signs the account out. A sign-out while tokens are being saved
     wins: they are deleted.
-31. Cancel (`DELETE /:id/logins`) stops a sign-in and deletes an account that never signed in, unless `?keep=true`
+31. Delete sign-in (`DELETE /:id/logins`) stops a sign-in and deletes an account that never signed in, unless `?keep=true`
     (Skip for now). Closing the dialog keeps the sign-in waiting; the row's Show link or Show sign-in opens it again. An
     expired code or a page that never comes back also removes a never-signed-in account.
 
@@ -156,18 +160,20 @@ sign-ins, so an integration signed in once serves every account.
     again (`POST /relay/retry`), and sends the request on the next enabled, signed-in account. The active account does
     not change. Skips live in memory, so a restart tries every account again.
 37. A refresh that fails because the provider cannot be reached does not skip the account: the relay uses the token it
-    holds while it has not ended, else answers 503, which Claude Code and Codex retry.
+    holds while it has not ended, else answers 503, which Claude Code and Codex retry. A Claude Code request that cannot
+    reach Anthropic itself gets a 502.
 38. Only when every enabled, signed-in account is refused does the relay stop serving: the run that met it starts again
     in its account's own folder and the Session says so once, and runs use their accounts' folders until Try relay
     again or the first skip ends. With the relay unable to start, runs work in their accounts' folders too. No setting
     picks this.
-39. A Codex request for a ChatGPT account goes to ChatGPT's Codex backend as the Codex CLI sends it (`chatgpt-account-id`,
-    `originator: codex_cli_rs`, `store: false`), stripped of `max_output_tokens`, `previous_response_id`,
-    `prompt_cache_retention` and `safety_identifier`. A Codex request for any other agent becomes a Messages request at
-    the door, goes on that agent's route, and its answer becomes Responses events. A Claude Code request for a ChatGPT
-    account is translated to the Responses API and back. On a Custom endpoint either request goes to that endpoint with
-    its own key, or with none when none is saved; the ChatGPT sign-in is sent only to ChatGPT. The relay follows no
-    redirect, so the key reaches that address alone: a redirect is a 502 that names the endpoint.
+39. A Codex request for a ChatGPT account goes to ChatGPT's Codex backend as the Codex CLI sends it
+    (`chatgpt-account-id`, `originator: codex_cli_rs`, `store: false`), stripped of `max_output_tokens`,
+    `previous_response_id`, `prompt_cache_retention` and `safety_identifier`. A Codex request for any other agent
+    becomes a Messages request at the door, goes on that agent's route, and its answer becomes Responses events. A
+    Claude Code request for a ChatGPT account is translated to the Responses API and back. On a Custom endpoint either
+    request goes to that endpoint with its own key, or with none when none is saved; the ChatGPT sign-in is sent only
+    to ChatGPT. The relay follows no redirect, so the key reaches that address alone. A request sent on untranslated
+    gets the endpoint's redirect back as it came; a translated one gets a 502 that names the endpoint and its status.
 40. A harness agent's request goes to the agent's route (`accounts/harness/`): DeepSeek's OpenAI-compatible chat, Grok
     CLI's chat proxy (Responses API), Google Code Assist for Gemini, Cloud Code's daily endpoint for Antigravity. A 429
     limits the account until the wait the provider names (a minute without one; a day when xAI says its free usage is
@@ -205,7 +211,7 @@ sign-ins, so an integration signed in once serves every account.
 
 ### Account settings
 
-48. Each account's row menu has Settings, opening the Account settings panel: Name and colour, Custom endpoint,
+48. Each account's row has a Settings button, opening the Account settings panel: Name and colour, Custom endpoint,
     Program, Launch arguments, Check timeout, Custom models and Environment. Each section saves on its own and shows its
     error beside it. Empty fields keep the agent's defaults. `DELETE /agent-accounts/:id/settings` resets them all.
 49. Display name is up to 60 characters and shows in place of the email, which stays beside it. Accent colour is
@@ -251,9 +257,9 @@ sign-ins, so an integration signed in once serves every account.
 
 ### Switching
 
-58. `agent_accounts` holds the active account, Auto-switch (on), the Threshold (95) and Smart usage (on). A threshold
-    that is not a whole number from 1 to 100 is refused with `validation_failed` naming it; the input takes digits only
-    and clamps on blur or Enter.
+58. `agent_accounts` holds the active account and what Settings › Accounts › Account switching sets: Auto-switch
+    accounts (on), the Threshold (95) and Smart usage (on). A threshold that is not a whole number from 1 to 100 is
+    refused with `validation_failed` naming it; the input takes digits only and clamps on blur or Enter.
 59. Smart rank: candidates are enabled, signed in, with known usage, 5-hour usage under the threshold and weekly under
     100%; score is weekly percent left ÷ days to the weekly reset, highest first. With Smart usage on, the list's `meta`
     carries `smart_pick` and each row a `smart_note`, and the daemon makes the Smart pick active by itself whenever usage
@@ -265,6 +271,9 @@ sign-ins, so an integration signed in once serves every account.
     to Smart usage, Auto-switch or the threshold, ends the hold.
 62. A run moves between accounts and agents on limits as `agent-runs.md` describes. A run that fails to authenticate
     marks its account signed out and moves on with reason `sign_in_failed`. A run on a Custom endpoint does neither (56).
+63. Settings › Accounts › Models, stored in `model_preferences` (`favorites`, `hidden` and `order`, each a list of
+    model ids), arranges the model pickers: starred models come first, then the operator's order, then the rest. A
+    hidden model leaves the pickers, except in a Session already on it, and stays listed in Models to be shown again.
 
 ## Settled
 
@@ -321,7 +330,7 @@ See `backend/src/db/schema.ts`. Not obvious from it:
 - `sessions.agent` (fixed at a run, null before), `sessions.harness` and `sessions.last_run_harness` (the program of the
   last run, so a run on another program hands over), `sessions.codex_thread_id`, `sessions.cursor_session_id`, and
   `cursor_turns` (the turns the console kept of each Cursor run, since Cursor replays with no times).
-- Settings keys: `agent_accounts`, `agent_account_hold`, `cliproxy`, `session_defaults`.
+- Settings keys: `agent_accounts`, `agent_account_hold`, `cliproxy`, `session_defaults`, `model_preferences`.
 
 ## API
 
@@ -365,19 +374,19 @@ WebSocket: `account.updated` (`account_id`, `signed_in`, `enabled`, percents, `u
   the "brew install cliproxyapi" hint while it cannot turn on, a relay skip notice per refused account and an alert when
   every account is refused, each with Try relay again). Then Agent accounts: Check all, Add an account (a card per
   agent), Claude Code's group always and every other agent's once it has an account. Then, once an account is signed
-  in, Account switching (Auto-switch, threshold, Smart usage and the Smart banner) and the defaults for new Sessions.
+  in, Account switching (Auto-switch, threshold, Smart usage and the Smart banner), Defaults for new sessions and Models.
   States: "Loading agents…", "Could not load the agent accounts." with Retry, "Sign in to an agent account", every
   account disabled.
 - **Account row**: badge, display name with email, agent chip, plan, bars, ACTIVE, SMART PICK, DISABLED or CUSTOM
-  ENDPOINT, smart note and "usage seen" age. Upper line: Sign in, Show link or Re-login and Cancel while waiting,
-  Re-login and Log out when signed in. Lower line of icons: Use, Refresh, the Enable switch, Remove (asks first),
-  Settings in its menu. A signed-out row's switch is dimmed "Sign in first"; under CLIProxy every switch reads "CLIProxy
-  picks the account".
+  ENDPOINT, smart note and "usage seen" age. Upper line: Sign in, or Sign in again and Sign out when signed in. While a
+  sign-in waits: Show link (Claude by link), Sign in again (Claude in the browser) or Show sign-in (the other agents),
+  Skip for now on an account that never signed in, and Delete sign-in. Lower line, hidden while a sign-in waits: Use,
+  Refresh, Settings, the Enable switch, Remove (asks first). A signed-out row's switch is dimmed "Sign in first"; under
+  CLIProxy every switch reads "CLIProxy picks the account".
 - **Sign in by link dialog**: says the agent then runs on that person's plan; the link with Copy and Open, a code box,
-  a countdown, Cancel sign-in; a turned-down code shows the reason and the new link.
+  a countdown, Delete sign-in; a turned-down code shows the reason and the new link.
 - **Composer**: the model picker's rail of agents that can run Sessions, each agent's models with search, the efforts
-  the model takes, Custom tags; a Session that has run lists only models its harness carries. The settings popover's
-  Runs on row: Claude Code and Codex, or Cursor alone; disabled "Applies after this run" while a run goes.
+  the model takes, Custom tags; a Session that has run lists only models its harness carries.
 
 ## Tests
 

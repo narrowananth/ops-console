@@ -35,6 +35,8 @@ The agent works in its own git worktree, so your checkout never changes. New Ses
 
 To let the agent query a database, ask in a Session: "add the orders Postgres on localhost:5432, read only".
 
+To work on a machine you reach over SSH, open Servers and click Add server. See [Servers](/docs/servers/).
+
 ## 6. Watch a Service
 
 1. Connect a log source, such as Datadog.
@@ -50,5 +52,6 @@ To let the agent query a database, ask in a Session: "add the orders Postgres on
 | Monitor | Scan logs and fix Alerts. See [Monitor and Fix](/docs/monitor/) |
 | Repos | Add the repositories Sessions run in |
 | Integrations | Connect services. See [Connections and integrations](/docs/connections-and-integrations/) |
+| Servers | Watch machines over SSH and open terminals there. See [Servers](/docs/servers/) |
 | Skills | Install Skill packs and write your own skills |
 | Settings | Accounts, appearance, notifications and storage. See [Settings and privacy](/docs/settings-and-privacy/) |
