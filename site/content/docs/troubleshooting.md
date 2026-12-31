@@ -43,7 +43,7 @@ export PATH="$HOME/.local/bin:$PATH"
 | Message | Fix |
 | ------- | --- |
 | `keychain_unavailable` (Linux) | Start GNOME Keyring or KWallet, then save again |
-| `Keychain is waiting for the Mac's password prompt` (macOS) | Answer the password prompt on the Mac, then retry |
+| `Keychain is waiting for its password prompt` (macOS) | Answer the password prompt on the Mac, then retry |
 | `Handover refused: previous app failed its check` (macOS) | Delete the broken folder under `~/.ops-console/versions`, then stop and start the console |
 
 ## Administrator access won't turn on
@@ -73,6 +73,25 @@ Full Disk Access is off. In Settings › General under On this machine, press Op
 | `<name> needs signing in again` | Press Connect again |
 | Google blocks the app on a work account | Ask your Workspace admin to allow the client ID the sign-in shows |
 | `Google sign-in is not set up in this build` | Use a release build. A build from source needs its own Google client |
+
+## A Server won't connect
+
+Try `ssh` to the same address in a terminal on this machine first. If that works, My SSH setup in the Server's Settings tab works too.
+
+| Message | Fix |
+| ------- | --- |
+| `No machine answers at this address` | Check the address, and that this machine is online |
+| `nothing accepts SSH on this port` | Check the port, and that SSH is running on the Server |
+| `The machine did not answer in time` | Check that it is on and awake, and that a firewall lets you in |
+| `The machine refused the sign-in` | Check the user, and the key or password, in the Server's Settings tab |
+| `The private key cannot be used` | Check the key file's path and the passphrase |
+| `Trust its fingerprint first` | Open the Server, compare the fingerprint and press Trust |
+| `The fingerprint is not the one you trusted` | Find out why first. If you set the machine up again, press Trust the new one |
+| `The proxy this address goes through failed` | Check `ProxyJump` or `ProxyCommand` in `~/.ssh/config`, and the proxy's own sign-in |
+| `This machine has no ssh program` | Install OpenSSH, then check again |
+| `This user may not use Docker` | On the Server, run `sudo usermod -aG docker <user>`, then check again |
+| `Docker is installed on this Server and is not running` | Start Docker there, then check again |
+| `sudo asks for a password there` | Run the command in the Server's Terminal tab, where you can type the password |
 
 ## Report a problem
 

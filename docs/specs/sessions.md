@@ -34,7 +34,8 @@ The Running tray in the sidebar follows every run that is going or ended unfinis
 10. Deleting a Session (`DELETE /sessions/:id`, `worktree=remove|keep`) is refused with `session_busy` while its run or
     a side chat's run goes. It deletes its side chats, outputs, attachments, the transcripts and Codex threads `/clear`
     closed, its checkpoint refs and the Remembered views this browser holds for it. Its branch, Agent Reviews and agent
-    comments stay.
+    comments stay. With no `worktree` in the call and the On Session delete rule on, a worktree with uncommitted changes
+    stays ([worktree-cleanup.md](worktree-cleanup.md), Behavior 13).
 
 ### Sessions inbox
 
@@ -116,7 +117,9 @@ The Running tray in the sidebar follows every run that is going or ended unfinis
     the search. An archived Session refuses messages ("the Session is archived and cannot receive messages. Unarchive it
     first.") and lifecycle changes, with `invalid_state`. Archiving twice, or unarchiving one that is not, is
     `invalid_state`. Unarchive restores it and the side chats archived at the same time.
-35. Unpin and Archive ask first when Settings › General's confirmations say so.
+35. Settings › General has Confirm unpin and Confirm archive, off by default, and Confirm delete, on by default. Each
+    makes its action ask first. With Confirm delete off a Session is deleted at once, unless it has a worktree to keep
+    or delete.
 36. Unpin, Settle and Archive show a toast at the foot of the inbox for 5 seconds with Undo; `session.undo` (mod+z outside
     a text field) runs it. Undo plans its calls from the Session as it was: unarchive; pin back at its order; unsettle,
     then its Active place, then its pin. A newer toast replaces the older.
@@ -134,9 +137,9 @@ The Running tray in the sidebar follows every run that is going or ended unfinis
 41. The pull requests are those the console opened for the Session plus a PR Session's or a pull request's Fix session's
     own. While any is open, or the Git host did not answer for one, only inactivity settles it. Otherwise the one that
     finished last decides: closed settles, merged settles while "Settle when the pull request merges" is on.
-42. Rules (Settings › Sessions, each a Repo override): days of inactivity 1 to 90 or off (7), settle on merge (on), keep
-    Sessions with a pull request (off; on, such a Session is never settled for inactivity). The per-Session switch,
-    Auto-settle On or Never, is in the command palette's Session actions.
+42. Rules (Settings › Sessions, each a Repo override): Settle after inactivity, 1 to 90 days or off (7), settle on
+    merge (on), keep Sessions with a pull request (off; on, such a Session is never settled for inactivity). The
+    per-Session switch, Auto-settle On or Never, is in the command palette's Session actions.
 43. The settle time is the last activity, so Settled keeps activity order. The rule is checked again against the row it
     writes, so a message or a reopen that landed meanwhile wins. A host that fails leaves the Session for the next pass.
 
@@ -173,11 +176,11 @@ The Running tray in the sidebar follows every run that is going or ended unfinis
     commits with hooks and calls `open_pull_request`; Research, Review and Test change nothing and report), and that its
     final reply goes back as its result. One that cannot start stays, failed, with the reason. A Spawned Session cannot
     spawn. The call writes an Action Log row; it may wait for results (`wait`, `timeout_seconds`).
-50. A Spawned Session's result is its last reply when its run ends, cut, delivered once to the starter: by
-    `wait_for_sessions`, `session_status`, or else as a message from it (which starts an idle starter's turn).
-    `wait_for_sessions` returns when all named finished, one asks or needs the operator, the timeout passes (600 s by
-    default, at most 1,800 s) or the run stops; a timeout stops nothing. `cancel_sessions` stops runs and drops queues.
-    `answer_session_question` answers a Spawned Session's Agent question, never one asking for a secret.
+50. A Spawned Session's result is its last reply when its run ends, cut at 6,000 characters, delivered once to the
+    starter: by `wait_for_sessions`, `session_status`, or else as a message from it (which starts an idle starter's
+    turn). `wait_for_sessions` returns when all named finished, one asks or needs the operator, the timeout passes
+    (600 s by default, at most 1,800 s) or the run stops; a timeout stops nothing. `cancel_sessions` stops runs and drops
+    queues. `answer_session_question` answers a Spawned Session's Agent question, never one asking for a secret.
     `send_to_session` messages any Session whose Access mode allows no more than the sender's (`auto` steers or starts,
     `queue` waits).
 51. Stopping, deleting or renaming the starter leaves its Spawned Sessions running; a deleted starter drops their
@@ -230,6 +233,13 @@ The Running tray in the sidebar follows every run that is going or ended unfinis
     ones with `archived: true`, narrowed by Repo name or by text in the title or branch, 30 by default and at most 100.
     Each entry gives id, title, Repo, branch, state, unread, settled, archived time and last activity.
 
+### Message search
+
+64. The command palette lists under "In messages" the Sessions whose messages hold the typed words, in any case, from
+    three characters on. It reads the 100 most recently active Sessions that are not archived and shows at most 10. In
+    each, the operator's newest matching message wins over the agent's. The snippet is 160 characters, starting 40
+    before the match. A Session whose transcript cannot be read matches nothing.
+
 ## Settled
 
 - **Sections from columns**: `sessionSection` in `shared` works the section out on read; no section column.
@@ -274,7 +284,7 @@ See `backend/src/db/schema.ts`. Columns of `sessions` this area owns:
 Errors: 404 `not_found`, 409 `invalid_state`, 409 `session_busy`, 400 `validation_failed`.
 
 - `POST /sessions`: body `{ kind?, repo_id, branch, from_origin?, new_branch?, workspace_mode?, model?, effort?,
-  access_mode? }` for `repo`; `{ kind: "anonymous", title? }`. 200 `{ data: Session }`.
+  access_mode? }` for `repo`; `{ kind: "anonymous", title? }`. 201 `{ data: Session }`.
 - `GET /sessions?kind=&q=&archived=&cursor=&limit=`: `{ data, meta }`; archived ones only with `archived=true`, newest
   archived first. `GET /sessions/:id`.
 - `PATCH /sessions/:id`: `title`, `model`, `effort`, `access_mode`, `interaction_mode`, `model_options`, `harness`,
@@ -289,10 +299,13 @@ Errors: 404 `not_found`, 409 `invalid_state`, 409 `session_busy`, 400 `validatio
   (`{ data: { stopped } }`), `DELETE /agent-runs` (`{ data: { dismissed } }`), `DELETE /agent-runs/:id` (204,
   `session_busy` while it runs), `DELETE /agent-runs/:id/resume` (Don't resume).
 - `POST /sessions/:id/stop`, `/pause` (204), `/resume` (202, Play or Retry), `/subagents/:taskId/resume` (202).
+- `GET /message-search?q=` (3 to 200 characters): `{ matches: [{ session_id, message_id, source, snippet }] }`, `source`
+  `user` or `agent`.
 - `GET /welcome`, `POST /welcome/complete`, `GET /welcome/past-work`, `POST /welcome/import`,
   `POST /welcome/import-conversations`.
 - Console tools: `spawn_sessions`, `session_status`, `wait_for_sessions`, `cancel_sessions`, `answer_session_question`,
-  `send_to_session`. A refused `spawn_sessions` answers `No Sessions were started: <why>` as an error result.
+  `send_to_session`, `list_sessions`, `read_session` (`composer-and-conversation.md`). A refused `spawn_sessions`
+  answers `No Sessions were started: <why>` as an error result.
 - WebSocket `session.updated` on every row change, queue change and lifecycle change.
 - Every work-starting Session command takes an optional `command_id`; a repeat gets the first answer.
 
@@ -309,7 +322,7 @@ Errors: 404 `not_found`, 409 `invalid_state`, 409 `session_busy`, 400 `validatio
 - `backend/test/session-lifecycle.test.ts`: 28 to 34, 37, 39 to 43.
 - `backend/test/workspace.test.ts`: 1 to 3, 9, 26 (branch list).
 - `backend/test/side-chats.test.ts`: 10, 46. `backend/test/multiple-model-send.test.ts`: 47.
-- `backend/test/spawn-parallel-sessions.test.ts`, `backend/test/session-spawn.test.ts`: 48 to 51.
+- `backend/test/spawn-parallel-sessions.test.ts`: 48 to 51.
 - `backend/test/agent-sessions.test.ts`: 58, 61.
 - `frontend/e2e/session-lifecycle.spec.ts`: 14, 30, 31, 35, 36, 42, 44. `frontend/e2e/session-list-actions.spec.ts`,
   `sessions-list.spec.ts`, `session-card.spec.ts`: 16 to 22. `frontend/e2e/workspace.spec.ts`, `shell.spec.ts`: 15, 25

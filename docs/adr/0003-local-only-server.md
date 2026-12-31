@@ -14,8 +14,9 @@ asks for a Media ticket, which answers GETs of one path for 5 minutes.
 
 The Claude account hub's CLIProxy address must be a loopback address too, since every prompt and file the agent reads
 goes there. The Console relay listens on `127.0.0.1` as well, on a port of its own, and answers only a key made for a
-run that is still going, since it sends each request to Anthropic signed in as one of the operator's Claude accounts
-([ADR 0005](0005-claude-code-is-the-integration-layer.md)).
+run that is still going, since it sends each request to the provider of the run's agent, signed in as one of the
+operator's Agent accounts ([ADR 0005](0005-claude-code-is-the-integration-layer.md),
+[ADR 0012](0012-harness-agents-through-the-relay.md)).
 
 A Connection through a Server needs an address its MCP Server can connect to, and no such server speaks SSH. So the
 console opens a Server door for it: a listener on `127.0.0.1`, on a port the OS picks, that carries what it is sent over

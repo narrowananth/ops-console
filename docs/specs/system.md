@@ -16,12 +16,14 @@ behavior is specified, and what the console stores. Each area's behavior lives i
    the `/browser`, `/processes` and `/server-terminals` streams on `127.0.0.1` ([ADR
    0003](../adr/0003-local-only-server.md)). The installed app listens on port 4545; `pnpm dev` runs the backend on 4556
    and Vite on 4555.
-2. `frontend/` is the web UI (React 18, Vite). It talks to the daemon only through REST and `/ws`, with the session token.
+2. `frontend/` is the web UI (React 18, Vite). It talks to the daemon only through REST, `/ws` and the
+   streams above, with the session token.
 3. `shared/` holds the types and Zod schemas both sides import: every REST body and WebSocket event.
 4. `cli/` is the `ops-console` command (start, stop, status, open, logs, update, uninstall and the rest). `desktop/` is
    the Electron shell beside the web UI ([ADR 0016](../adr/0016-a-desktop-shell-beside-the-web-ui.md)).
-5. `site/` is opsconsole.org ([website](website.md)). `install.sh` and `install.ps1` install release tarballs; `Formula/`
-   and `bucket/` hold the Homebrew formula and the Scoop manifest ([app and install](app-and-install.md)).
+5. `site/` is opsconsole.org ([website](website.md)). `install.sh` and `install.ps1` install release tarballs; `Formula/`,
+   `Casks/` and `bucket/` hold the Homebrew formula and cask and the Scoop manifests
+   ([app and install](app-and-install.md)).
 
 ### Stack
 
@@ -44,7 +46,7 @@ behavior is specified, and what the console stores. Each area's behavior lives i
     - `common`, `auth`, `db`, `settings`, `scheduler`, `updates`, `desktop-app`, `welcome`, `policy`: [app and install](app-and-install.md), [settings and appearance](settings-and-appearance.md).
     - `keychain`, `secrets`, `machine`: [app and install](app-and-install.md).
     - `agent`, `action-log`, `triggers`, `skills`, `accounts`, `drafts`: [agent runs](agent-runs.md), [agents and accounts](agents-and-accounts.md), [skills and triggers](skills-and-triggers.md), [usage](usage.md), [sessions](sessions.md), [composer and conversation](composer-and-conversation.md).
-    - `workspace`, `repos`: [repos and worktrees](repos-and-worktrees.md), [git and diffs](git-and-diffs.md), [pull requests](pull-requests.md).
+    - `workspace`, `repos`: [repos and worktrees](repos-and-worktrees.md), [git and diffs](git-and-diffs.md), [pull requests](pull-requests.md), [worktree cleanup](worktree-cleanup.md).
     - `monitor`: [monitor and fixes](monitor-and-fixes.md), [log sources](log-sources.md).
     - `connections`, `setup-tools`: [connections](connections.md), [browser and dev tools](browser-and-dev-tools.md) (saving, checks, Results, import).
     - `servers`: [servers](servers.md).
@@ -57,15 +59,17 @@ behavior is specified, and what the console stores. Each area's behavior lives i
     - `keybindings`, `themes`: [settings and appearance](settings-and-appearance.md).
 13. Frontend folders follow the same areas: `workspace` (Sessions and Pull requests pages), `monitor`, `integrations`,
     `servers`, `repos`, `skills`, `activity` and `agent-runs`, `usage`, `settings`, `privacy`, `browser`,
-    `notifications`, `keybindings`, `palette`, `app` (shell, sidebar, routes), `lib` (API client, queries, `/ws` events)
-    and `components/ui` (the shared controls).
+    `notifications` ([notifications](notifications.md)), `keybindings`, `palette`, `appearance`, `i18n`,
+    `welcome`, `agents` (accounts and the conversation's parts), `health`, `mcp`, `triggers`, `devtools`, `app` (shell,
+    sidebar, routes), `lib` (API client, queries, `/ws` events),
+    `styles` (theme tokens) and `components/ui` (the shared controls).
 
 ### What the console stores
 
 14. `state.db` holds what the console owns: settings the operator changed, Agent accounts, Sessions, Connections and
     Servers without secrets, Repos, Services, Routes, Scans, Alerts, Reports and Fixes, the Action Log and Approvals,
-    run steps, usage and outcomes, the Usage history, health checks, Custom Skills and installed Skill packs, and
-    Session processes. `backend/src/db/schema.ts` is the full list.
+    run steps, usage and outcomes, the Usage history, health checks, Custom Skills and installed Skill packs,
+    Session processes, Drafts and queued messages. `backend/src/db/schema.ts` is the full list.
 15. Pull requests stay on the Git host. Conversations stay in each agent's own store: Claude Code's transcript, the Codex
     thread and Cursor's session, with the console's copy of Cursor turns in `cursor_turns`.
 16. Secrets stay in the OS secret store and in daemon memory only.

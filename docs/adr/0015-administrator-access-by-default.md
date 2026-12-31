@@ -25,8 +25,8 @@ the console reads "waiting" and asks at the next terminal `start` and in a banne
 
 Admin commands run without asking, like every other command ([ADR 0006](0006-agent-runs-are-not-sandboxed.md)). They
 keep their Action Log rows, and no page or API answer returns the stored password. A password that stops working,
-say after the operator changes it, makes the helper fail, `sudo` fails with its own error, and Accounts & Privacy reads
-"password no longer accepted" until the operator enters it again.
+say after the operator changes it, makes the helper fail, `sudo` fails with its own error, and Settings › General says
+sudo no longer accepts the stored password until the operator enters it again.
 
 The trade-off is reach against risk. With it, a run can install system packages, edit system files, manage services and
 read other users' data, which the operator wants from an ops agent. Since nothing asks first, a mistaken or

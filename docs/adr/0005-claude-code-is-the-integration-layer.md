@@ -1,7 +1,8 @@
 # Each agent runs through its own driver; integrations are MCP servers and CLIs
 
 The console runs each agent through that agent's own SDK or CLI, behind an Agent driver: Claude Code through the Claude
-Agent SDK today, with room for more. The driver turns the agent's events into the console's steps, parts, Approvals and
+Agent SDK, Codex through its app-server ([ADR 0011](0011-codex-through-its-app-server.md)), Cursor through its own CLI
+([ADR 0013](0013-cursor-through-acp.md)), and the agents with no such CLI on a harness ([ADR 0012](0012-harness-agents-through-the-relay.md)). The driver turns the agent's events into the console's steps, parts, Approvals and
 usage, and says which console features the agent supports; the rest of the console speaks to drivers only. Each driver hands its agent the MCP servers a run of its kind gets: the Claude driver through the servers registered in each Claude Code folder, the Codex driver through the app-server's config for the run ([ADR 0011](0011-codex-through-its-app-server.md)). Everything
 below that names Claude Code is how the Claude driver does it.
 
@@ -49,7 +50,7 @@ A run uses those CLIs in its own shell with the operator's sign-in, or asks the 
 Claude Code keeps an MCP server's OAuth sign-in in the Keychain item of the Claude Code folder it runs with, and each
 Claude account has a folder of its own. So every run works in one shared folder, the Claude Code home, and signs in to
 Claude through the Console relay: a daemon endpoint on `127.0.0.1` that runs reach as their Anthropic API
-with a key made per run. The relay sends each request to Anthropic with the OAuth token of the Claude account the
+with a key made per run. For a Claude account, the relay sends each request to Anthropic with the OAuth token of the account the
 switching rules pick for it, read from that account's own Claude Code item and never written, and moves a request a usage
 limit refused to the next account with room, as CLIProxy does. An integration signed in once in the home, Slack and New
 Relic included, serves every account, one added later and an account switch mid-run alike. No setting picks how runs
@@ -72,7 +73,7 @@ goes around the relay.
 
 The relay key reaches the run's environment, so a run's commands can read it. It reaches only the relay on this machine and
 is refused once the run ends; the accounts' tokens never reach a run. The relay takes `/v1/messages`,
-`/v1/messages/count_tokens` and `/v1/models` alone, caps a request at 64 MB and compares keys in constant time. It depends
+`/v1/messages/count_tokens`, `/v1/models` and `/v1/responses` alone, caps a request at 64 MB and compares keys in constant time. It depends
 on Anthropic accepting an account's OAuth token with Claude Code's own requests, as CLIProxy does. When Anthropic refuses
 an account through the relay, or its sign-in cannot be read, the relay skips that account for an hour and sends the
 request on the next account, so the run keeps the home and its integration sign-ins, as with CLIProxy; the Accounts page

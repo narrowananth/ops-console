@@ -22,9 +22,10 @@ Connectors and the servers they register are in [connectors](connectors.md); ser
 2. Servers that back a Connection are left out of the list; `meta.connection_server_count` counts them.
 3. Each server's `used_by` names the Connector whose server it is (`CONNECTOR_SERVERS`), else null.
 4. Status comes from the kept Probe of each signed-in account. A server reads the worst reading: `fail` from any
-   account, then `auth` from the active account only (the others sign in when they become active), then `ok`. An
-   account not yet probed reads `checking`. With no signed-in Claude account it reads `fail`, "no signed-in Claude
-   account". A disabled server reads `off` with no tools. `status_detail` names the account and the error.
+   account, then `auth` from the active account only (the others sign in when they become active), then `ok`. A
+   Signed-in check the server refused makes it read `auth` whatever the Probe read. An account not yet probed reads
+   `checking`. With no signed-in Claude account it reads `fail`, "no signed-in Claude account". A disabled server reads
+   `off` with no tools. `status_detail` names the account and the error.
 5. Through the Console relay the Claude Code home is the active account: it is probed and signed in, and its sign-ins
    serve every account.
 6. A read never waits for a Probe. It answers from the kept one and starts one in the background when due: the active
@@ -72,10 +73,12 @@ Connectors and the servers they register are in [connectors](connectors.md); ser
 ### Sign-in, Reconnect, Disable
 
 21. Authenticate (`POST /mcp-servers/:name/auth`, 202) on an http or sse server the console may hold the sign-in for
-    signs in once through the Daemon sign-in and registers its Hosted bridge in every folder ([connectors](connectors.md)).
-    Otherwise it runs `claude mcp login <name>` in a pseudo-terminal in each account whose reading is `auth`, which
-    opens the browser. On success the reading turns `ok` at once and a one-server read brings the tools; a failed or
-    cancelled sign-in leaves `auth` with Claude Code's reason.
+    signs in once through the Daemon sign-in and registers its Hosted bridge in every folder
+    ([connectors](connectors.md)). Otherwise it runs `claude mcp login <name>` in a pseudo-terminal in the active
+    account when its reading is `auth`, which opens the browser; `POST /mcp-servers/:name/sign-ins` signs in the
+    accounts that lack it. A Daemon sign-in that still works is only checked again, with no browser. On success the
+    reading turns `ok` at once and a one-server read brings the tools; a failed or cancelled sign-in leaves `auth` with
+    Claude Code's reason.
 22. `POST /mcp-servers/:name/share` moves a per-account server to the Daemon sign-in ("Use for every account"), or
     refuses with `invalid_state` and the server's refusal. `POST /mcp-servers/:name/sign-ins` runs Claude Code's
     sign-in in each signed-in account still missing one.
@@ -92,19 +95,23 @@ Connectors and the servers they register are in [connectors](connectors.md); ser
 
 26. A stdio server the launcher starts has `on_demand: true`. With Start with every Session off (the default), the
     launcher answers the agent's `initialize` and `tools/list` from the tools the server listed at its last start, kept
-    4 hours in `mcp-tools/` in the data folder under a hash of its argv, and starts the server at the first call that
-    needs it. With no kept tools, or kept tools older than 4 hours, it starts at once.
+    4 hours in `mcp-tools/<name>.json` in the data folder with a hash of its argv, and starts the server at the first
+    call that needs it. With no kept tools, or kept tools older than 4 hours, it starts at once. Once the server is up,
+    a changed tool list is kept and sent to the agent as `notifications/tools/list_changed`. A server that does not
+    answer within Claude Code's `MCP_TIMEOUT` (30 seconds when unset) is stopped, the waiting calls get an error, and it
+    is started once more in the background.
 27. `PATCH` `start_with_session` sets the switch, kept in `mcp-start-with-session.json` in the data folder. On a server
     that is not on demand (http, sse, a Hosted bridge, the console's own helpers) it is refused with
     `validation_failed`.
 
 ### Remove and Delete
 
-28. Remove (`DELETE /mcp-servers/:name/credentials`) sets `removed` on its `mcp_server_states` row and answers at once with
-    `registered: false`, status `auth`. In the background, one Remove after another and after every queued config
+28. Remove (`DELETE /mcp-servers/:name/credentials`) sets `removed` on its `mcp_server_states` row and answers at once
+    with `registered: false`, status `auth`. In the background, one Remove after another and after every queued config
     write, it runs `claude mcp logout` and `claude mcp remove -s <scope>` in every folder (a project server once, in its
-    Repo), deletes `mcp:<name>`, then sends `connection.checked`. A failure lists it as registered again, and the event
-    carries `fail`, "not removed: …".
+    Repo), deletes `mcp:<name>`, `mcp-argv:<name>`, the Daemon sign-in with any kept refusal and the last Signed-in
+    check, then sends `connection.checked`. A failure lists it as registered again, and the event carries `fail`, "not
+    removed: …".
 29. Authenticate on a removed http or sse server registers it again from its row, signs in and drops the row. On a
     removed stdio server it is refused with `invalid_state`.
 30. `DELETE /mcp-servers/:name` (Delete) waits for the Remove, then drops every Keychain item for the server
@@ -181,9 +188,9 @@ Connectors and the servers they register are in [connectors](connectors.md); ser
     (21) and `list_mcp_servers` (name, scope, transport and URL, no headers). Each runs at once with no Approval,
     though in plan mode the agent asks before the first two. The agent cannot edit, disable or remove a server.
 45. A run starts only the servers its purpose uses (`agent/mcp-scope.ts`): opening a pull request starts none, PR jobs
-    keep the Git host and Atlassian servers of the Connectors, a Verification or Fix keeps the Alert's log source
-    server. Codex and Cursor runs get the registered stdio and http servers (`agent/run-mcp-servers.ts`); sse servers
-    are left out for them.
+    keep the Git host and Atlassian servers of the Connectors, a Verification keeps the Alert's log source server, and a
+    Fix keeps it with the Git host and Atlassian servers. Codex and Cursor runs get the registered stdio and http
+    servers (`agent/run-mcp-servers.ts`); sse servers are left out for them.
 46. Reads show `env_keys` and `has_headers`, never an env var or header value. `status_detail` is the server's own error
     and `target` the command or address as registered, so a value the server prints or the operator put there shows.
 
@@ -228,7 +235,8 @@ Connectors and the servers they register are in [connectors](connectors.md); ser
     a cluster or a container before changing it and to say which context a kubectl command uses. Cursor runs get only
     the Administrator access line. Connector programs are never named.
 57. A command of these tools is a shell command like any other (ADR 0006): nothing sorts or asks about it, and it gets
-    an Action Log row before it runs. A nginx on a server is reached over `ssh` with the operator's own config.
+    an Action Log row: before it runs on Claude Code, as it starts on Codex and Cursor. A nginx on a server is reached
+    over `ssh` with the operator's own config.
 
 ### Managed policy
 
@@ -236,20 +244,26 @@ Connectors and the servers they register are in [connectors](connectors.md); ser
     configuration profile for `dev.ops-console.desktop` (macOS), `/etc/ops-console/policy.json` (Linux), or
     `C:\Program Files\OpsConsole\policy.json` or `HKLM\SOFTWARE\Policies\OpsConsole` (Windows).
     `OPS_CONSOLE_POLICY_FILE` names another file. A policy deployed later applies at the next start.
-59. A policy that does not parse, has a key this build does not know, or manages a setting no Settings key takes stops
-    the daemon with exit code 78 and a message naming the source and the first problem.
+59. A policy that does not parse, has a key this build does not know, or manages a setting no Settings key takes or a
+    value it does not accept stops the daemon with exit code 78 and a message naming the source and the first problem.
+    So do two policy sources at once.
 60. A managed setting with `locked: true` reads as the policy says and refuses changes with 409 `setting_locked`, a
     Repo's own value included; one not locked replaces the default until the operator changes it.
-61. Limits: `maxAccessMode` caps every Session's Access mode; `agents.allowed` keeps the other agents out of pickers,
-    runs and moves (403 `policy_denied`); `agents.accounts` pins Program, Launch arguments and Environment on an
-    agent's accounts, locked or as a default; `otlpExport: false` turns OTLP export off; `updates` turns updates off,
-    points them at an HTTPS mirror, or keeps installs on Stable.
+61. Limits: `maxAccessMode` caps every Session's Access mode (a new Session starts lowered to it, and a Session set
+    above it, or a run of one left above it, answers 409 `access_mode_above_ceiling`); `agents.allowed` keeps the other
+    agents out of pickers, runs and moves (403 `policy_denied`); `agents.accounts` pins Program, Launch arguments and
+    Environment on an agent's accounts, locked (a change answers 409 `setting_locked`) or as a default; `otlpExport:
+    false` turns OTLP export off; `updates` turns updates off, points them at an HTTPS mirror, or keeps installs on
+    Stable.
 62. `GET /policy` names the organization, support link, source and fingerprint (12 hex digits of the document's
-    SHA-256), the locked settings and each limit, never a feed URL or an agent's environment values. Settings shows
-    "Managed by <organization>".
+    SHA-256), the locked settings and each limit, never a feed URL or an agent's environment values. Every Settings
+    tab starts with a banner: "Managed by <organization>", then "Its policy limits what this console may do." when
+    nothing is locked, or "Its policy locks N settings; they show Managed by beside them.", and Get help when the
+    policy has a support link.
 63. `ops-console policy show | check <file> | settings | templates <folder>` shows the installed policy and whether the
-    running daemon loaded it, checks a draft (`POST /policy/check`), lists the manageable settings
-    (`GET /policy/settings`), and writes ADMX, ADML and a configuration profile.
+    running daemon loaded it, checks a draft (`POST /policy/check`; with no daemon running, its format only) and exits 1
+    when the daemon would refuse it, lists the manageable settings (`GET /policy/settings`), and writes ADMX, ADML and a
+    configuration profile, filled from `--policy <file>` or an example.
 
 ## Settled
 
@@ -351,13 +365,14 @@ WebSocket:
 ## UI
 
 - **Integrations**: a group list on the left (All; Needs attention with its count; the Services groups; then On this
-  machine, Used by Connectors and Other MCP servers, each shown when it holds any), picked by `?group=`. The open card
-  lives in `?open=mcp:<name>`, so Back, reload and a copied link open the same pane; Close clears it.
+  machine, and Used by Connectors and Other MCP servers when they hold any), picked by `?group=`. The open card lives in
+  `?open=mcp:<name>`, or `?open=connector:<id>` for a Connector, so Back, reload and a copied link open the same pane;
+  Close clears it.
 - **Other MCP servers** ("Servers you added yourself"): one card per server no Connector stands for, A to Z, with brand
-  icon, name, and a line of scope, target, tool count, the last Signed-in check and the accounts still missing a
-  sign-in (or the failure detail). Status: connected, needs auth, failed, disabled or removed. One action: Sign in for
-  `auth` or a removed http or sse server, Sign in for the other accounts when some account lacks it, Reconnect when
-  failed, else Manage.
+  icon, name, and a line of scope, target, tool count, the last Signed-in check and the accounts still missing a sign-in
+  (or the failure detail). Status: connected, needs auth, failed, disabled or removed. One action: Sign in for `auth` or
+  a removed http or sse server, Sign in for the other accounts when some account lacks it, Reconnect when failed, else
+  Manage. A removed stdio server shows Manage.
 - **MCP Server pane**: Details (name, the Connector that signs it in, scope, transport, command or URL, config file,
   auth, status and detail, env var names, "set (values are never shown)" for headers), the sign-in section, Tools A to Z
   ("Tools are listed once the server is connected."), Reconnect, Start with every Session (on-demand servers only),
@@ -367,10 +382,11 @@ WebSocket:
   and "Install N missing". A found tile shows version and facts as chips; a missing one "Not installed", Install and a
   folded "Or run it yourself" with the vendor's commands (shown open when the console cannot install it). Installing
   shows "Installing…" and the last lines; queued shows Queued; a failure shows "install failed: <reason>" and Try again.
-- **States**: "Loading integrations…" until both lists answer; "Could not read MCP servers: <reason>"; a row reads
-  "checking" until its first Probe; On this machine reads "Reading…" then "Could not read: <reason>" on failure.
+- **States**: "Loading integrations…" until both lists answer; "Could not read MCP servers: <reason>" or "Could not read
+  Connectors: <reason>"; a row reads "checking" until its first Probe; On this machine reads "Reading…" then "Could not
+  read: <reason>" on failure.
 - **Sidebar badge**: counts Integrations failing their automatic check, a Connector and its server as one; with none
-  failing, the Connectors and listed servers reading `auth` or `fail`.
+  failing, the Connectors and listed servers reading `auth` or `fail`, or with accounts still to sign in.
 - **Settings**: a Managed by banner with the support link; a locked setting shows "Managed by <organization>" and takes
   no change.
 

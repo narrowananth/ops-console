@@ -15,12 +15,12 @@ wrapper that the daemon was asked to stop, until the next `start` deletes it.
 
 The run detail (each run's steps, subagents, cost and outcome) is kept 90 days. The clean-up rebuilds the file once 5% of it
 or 20 MB is free and no run is going, whatever freed it. The Usage history, a few rows per day, is kept as long as the console runs on the
-machine: no delete, clean-up or retention removes it, because the Usage tab and Insights read it.
+machine: no delete, clean-up or retention removes it, because the Usage page and Insights read it.
 
 `better-sqlite3` answers on the thread that asks, so a long read stops every request, run and terminal. The heaviest lists
 are read on a second thread through a read-only connection; every write stays on the main one.
 
 The file grows with the Monitor: a resolved Alert keeps up to 25 sample log lines with all their attributes, request
-bodies included and with no size limit. At 9 KB an Alert, without bodies, they were most of one install's 180 MB. The
-Privacy tab shows the file's size, clears those lines for resolved Alerts and rebuilds the file; open Alerts keep
+bodies included and with no size limit. At 9 KB an Alert, without bodies, they were most of one install's 180 MB. Settings ›
+Storage & privacy shows the file's size, clears those lines for resolved Alerts and rebuilds the file; open Alerts keep
 theirs, because Verify reads them.

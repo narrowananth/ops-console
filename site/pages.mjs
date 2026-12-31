@@ -41,6 +41,12 @@ export const DOCS = [
     blurb: 'Connectors, MCP Servers, databases, secrets in the Keychain and agent accounts.',
   },
   {
+    slug: 'servers',
+    title: 'Servers',
+    group: 'Use the console',
+    blurb: 'Add a machine over SSH, watch it, read its logs, open terminals and set what the agent may do.',
+  },
+  {
     slug: 'settings-and-privacy',
     title: 'Settings and privacy',
     group: 'Settings and help',

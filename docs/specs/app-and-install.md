@@ -45,7 +45,10 @@ optional window onto that daemon.
 8. `irm <install url>/install.ps1 | iex` installs on Windows x64 or arm64 (arm64 takes its own build): the zip is
    checked against `checksums.txt`, unpacked to `%LOCALAPPDATA%\ops-console\versions\<version>`, `current` is a
    directory junction, and `%LOCALAPPDATA%\ops-console\bin` (holding `ops-console.cmd`) joins the user's PATH. It hashes
-   with .NET so Windows PowerShell 5.1 started from pwsh works. Downloads behave as in 3.
+   with .NET so Windows PowerShell 5.1 started from pwsh works. Downloads behave as in 3. On Windows 11 arm64 it takes
+   the x64 build when a release has no arm64 one, and says so. A version that is running cannot be replaced: the script
+   says to run `ops-console stop`, then install again. The first install asks, starts and opens as in 7, and the Desktop
+   app's installer runs silently after its checksum matches.
 
 ### Package managers
 
@@ -61,7 +64,8 @@ optional window onto that daemon.
 12. Every install the entry command makes sets `OPS_CONSOLE_NO_LINK`, so no `~/.local/bin` link shadows it. A link made
     earlier still works, and a shell that finds it first skips the version check. It also sets `OPS_CONSOLE_NO_DESKTOP`
     and `OPS_CONSOLE_NO_OPEN`: the release folder holds no Desktop app, and `brew test` runs the command on a terminal
-    where nobody answers a question.
+    where nobody answers a question. A first install at a terminal still starts the console, and asks for the sudo
+    password while Administrator access waits.
 13. A failed install prints the script's message, runs no command, leaves the installed version and exits non-zero. A
     Rosetta Homebrew on Apple silicon (an x64 formula tarball on arm64 hardware) refuses to install and says the native
     Homebrew is needed.
@@ -71,7 +75,9 @@ optional window onto that daemon.
     unextracted and its entry command (`scripts/scoop/entry.ps1`) behaves as the Brew entry command does, installing
     into `%LOCALAPPDATA%\ops-console` with the same three variables.
 16. `npx ops-console` installs the release the package names with the install script the package carries, then starts
-    and opens the console; `npx ops-console <command>` installs if needed and runs the command. The AUR package
+    and opens the console; `npx ops-console <command>` installs when no app is installed and runs the command. It never
+    compares versions with an installed app, and `uninstall` with none says there is nothing to remove and exits 0. A
+    first install may still ask about the Desktop app. Nightlies are on npm under the `nightly` tag. The AUR package
     `ops-console-bin` carries the release tarball for x86_64 and aarch64 and the Brew entry command.
 
 ### Service manager and CLI
@@ -114,8 +120,10 @@ optional window onto that daemon.
     browser.
 22. `ops-console logs` follows the daemon log, where each control character but a new line and a tab is written as its
     code (`\u001b`). `ops-console --version` prints the installed version.
-23. `ops-console uninstall` turns Administrator access off, stops the daemon, removes the Service manager entry, the
-    install folder and the link, and prints the data and log folders it left.
+23. `ops-console uninstall` stops the daemon, removes the Service manager entry, the install folder and the link (on
+    Windows its `bin` from the user's PATH), and prints the data and log folders it left. On macOS and Linux it first
+    turns Administrator access off when the daemon runs; with the daemon stopped, the stored sudo password stays in the
+    Keychain. It leaves the Desktop app installed.
 24. `ops-console serve [--port <n>]` runs the installed daemon in the terminal with the service's environment, less
     `OPS_CONSOLE_LOG_FILE`, since it leaves the service's log alone. It forwards Ctrl-C and SIGTERM, exits with the
     daemon's code, and refuses while a daemon holds the data folder.
@@ -128,50 +136,59 @@ optional window onto that daemon.
     `90-ops-console-protect.conf` so the OOM killer ends agents before the daemon: with one `sudo` call `MemoryLow=2G`
     on `user.slice`, `user-<uid>.slice` and `user@<uid>.service` (with `OOMScoreAdjust=-900`); as the operator
     `DefaultOOMScoreAdjust=200`, `app.slice` `MemoryLow=1536M`, `init.scope` `MemoryLow=256M` and the unit's
-    `OOMScoreAdjust=-900`. It offers to protect `tailscaled` and SSH too, prints every file, asks `Apply these
+    `OOMScoreAdjust=-900`. It offers to protect `tailscaled` and SSH too, with `MemoryLow=512M` on `system.slice` and
+    `MemoryLow=256M` and `OOMScoreAdjust=-900` on each of their units. It prints every file, asks `Apply these
     settings?`, and takes back its own drop-ins when `sudo` fails. `--undo` removes them, keeping a shared one while
     another user's remains.
 27. On Linux the daemon raises every process it starts, and their children, to `oom_score_adj` 300 when lower.
 28. `service.env` in the data folder holds `KEY=VALUE` lines the daemon adds to its environment at each start: literal
-    values, `#` comments, `export ` allowed. It cannot set `PATH`, `OPS_CONSOLE_DATA_DIR`, `NODE_COMPILE_CACHE` or
-    `UV_THREADPOOL_SIZE`; the daemon logs the names it ignored. The CLI reads `OPS_CONSOLE_PORT` from it before the
-    shell's. It survives installs, updates and uninstall.
+    values, `#` comments, `export ` allowed. Quotes keep spaces, `#` and line breaks, and the last line for a name wins.
+    A value here wins over the one the Service manager passed. It cannot set `PATH`, `OPS_CONSOLE_DATA_DIR`,
+    `NODE_COMPILE_CACHE` or `UV_THREADPOOL_SIZE`; the daemon logs the names it ignored. The CLI reads `OPS_CONSOLE_PORT`
+    from it before the shell's and passes over one that is not a port. It survives installs, updates and uninstall.
 29. Work commands call the running daemon's API with the Session token and exit 1 when it is down; `--json` prints the
     daemon's answer. In text from the daemon each control character prints as its code (`\u001b`), in `--json` too, so a
     title or a reply can't control the terminal; new lines and tabs stay in longer text. `feedback`, `theme`,
     `admin` and `trace summary` print names and the daemon's text the same way.
-    - `session list [--repo] [--archived] [--limit] [--json]`, `session start <repo|path|none> [--branch]
-      [--new-branch] [--title] [--model] [<message>|-] [--wait]`, `session send <id> <message|-> [--wait]` (a working
-      Session queues it), `session show <id> [--messages <n>]`, `session configure <id> [--model] [--effort] [--access]
-      [--title]`, `session archive|unarchive|read|unread <id>`. `--wait` prints the reply and exits 0 done, 1 failed,
-      3 waiting on the operator.
+    - `session list [--repo] [--archived] [--limit] [--json]`, `session start <repo|path|none> [--branch] [--new-branch]
+      [--title] [--model] [<message>|-] [--wait]`, `session send <id> <message|-> [--wait]` (a working Session queues
+      it), `session show <id> [--messages <n>]`, `session configure <id> [--model] [--effort] [--access] [--title]`,
+      `session archive|unarchive|read|unread <id>`. `--wait` prints the reply and exits 0 done, 1 failed, 3 waiting on
+      the operator; with `--json` it prints `session`, `reply` and `outcome`. With no `--branch` a Session starts from
+      the Repo's current branch, else its default one; `none` starts one with no Repo. `session list` shows 50 (at most
+      200) and `session show` the last 10 messages, unless told otherwise.
     - `repo list`, `repo add <path>`, `repo rename|hide|unhide <repo>`, `repo remove <repo>
       [--keep-sessions|--delete-sessions]`; a Repo with Sessions needs one flag. A Repo is named by id, name or a path
       inside it.
     - `usage [cost|tokens|limits] [--range today|7d|30d|90d|all]`, `cost` over `7d` by default.
+    - A mistyped command, option or value exits 2.
 30. `ops-console admin on|off|status`, `theme …` and `policy …` are covered under Administrator access, Themes and the
     Managed policy.
 
 ### Daemon start and life
 
 31. The daemon listens on `127.0.0.1:<port>` only: 4545, or `OPS_CONSOLE_PORT`. `/api/*` is REST, `/ws` the event
-    socket, `/browser/<id>` and `/processes/<id>` the sockets of a browser tab and a Session process, and every other
-    path the built UI with unknown routes falling back to `index.html`. A taken port ends the daemon with a log line
-    naming it. The console page runs only script files the daemon serves and inline scripts of the console's own, loads
-    no `<object>` or `<embed>`, and no other site can frame it. `/agent-page.html` holds a page an agent wrote (an
+    socket, `/browser/<id>`, `/browser/<id>/devtools`, `/processes/<id>` and `/server-terminals/<id>` the sockets of a
+    browser tab, its DevTools, a Session process and a terminal on a server, and every other path the built UI, where a
+    GET for an unknown route gets `index.html`. A socket on any other path is dropped. Each socket is pinged every 20
+    seconds and closed when it missed the last ping. A JSON body may hold 2 MB. A taken port ends the daemon with a log
+    line naming it. The console page runs only script files the daemon serves and inline scripts of the console's own,
+    loads no `<object>` or `<embed>`, and no other site can frame it. `/agent-page.html` holds a page an agent wrote (an
     `html_render` page or an MCP app) in a sandbox with an origin of its own, so its scripts reach neither the console
     page nor its storage.
 32. A request whose `Host` is not a loopback name gets 403 `host_not_allowed`; one with `Sec-Fetch-Site: cross-site` or
     a non-loopback `Origin` gets 403 `cross_site`, except a browser tab that opens `/`, as the page of 20 does, since a
     browser counts a file as another site, and a frame that loads `/agent-page.html`, as a page in it does when it
-    reloads itself. A request with no Session token gets 401 `unauthorized`; a socket without it
-    is refused. Routes that read or save a file a client names refuse Server-internal files with `server_internal_file`.
+    reloads itself. A request with no Session token gets 401 `unauthorized`, `/api/health` too; a socket without it is
+    refused. A GET may carry a Media ticket in its place. Routes that read or save a file a client names refuse
+    Server-internal files with `server_internal_file`.
 33. At start the daemon writes `runtime.json` (`pid`, `port`, `version`, `started_at`, a new Session token) with mode
     `0600` once the port is open; a clean stop removes it. One a crash left is deleted, with `open-pages/`, once the new
     daemon holds the lock and before it listens.
 34. `daemon.lock` holds the pid and when that process started. A live holder stops the new daemon before it opens
     `state.db`, with a log line naming the folder and the pid. A dead pid, or a live pid that started at another time,
-    is taken over. A clean stop removes the lock.
+    is taken over. When the OS can't say when a live pid started, the lock counts as held. A clean stop removes the
+    lock.
     - The CLI, the Desktop app and a Linux terminal's `$BROWSER` program send the Session token, and the CLI the sudo
       password, only while the process `runtime.json` names is alive and is the one that took the lock. Otherwise no
       daemon runs, as far as they can say. A lock from an older version that lacks the start time goes by pid alone.
@@ -198,7 +215,8 @@ optional window onto that daemon.
     then SIGKILL two seconds later; on Windows the tree is killed at once.
 40. `GET /api/settings` returns every registered key, stored or default. `PATCH /api/settings` validates each key with
     its schema: an unknown key or bad value is 400 `validation_failed` naming it and nothing is written; a key the
-    Managed policy locks is 409 `setting_locked`. `settings.updated` names the keys after the commit.
+    Managed policy locks is 409 `setting_locked` unless the value is the policy's own. A setting the policy names but
+    leaves unlocked only replaces the default. `settings.updated` names the keys after the commit.
 41. Lists page with `limit` (50, at most 200) and `cursor`; `meta.next_cursor` is null on the last page. A WebSocket
     event goes out only after its transaction commits.
 
@@ -246,21 +264,29 @@ optional window onto that daemon.
     with `xdg-mime`, and on Windows starts the default browser's program, which it reads from the registry. Choose
     folder uses `osascript`, `zenity` or `kdialog`, or the PowerShell dialog; with none it says to type the path.
 52. Terminals run `$SHELL` (zsh on macOS, bash on Linux when unset), on Windows `pwsh` when found, else Windows
-    PowerShell. Every `powershell.exe` the console starts gets no `PSModulePath`.
+    PowerShell. The PowerShell the CLI and the installer run, and the one the daemon reads processes, ports and
+    Credential Manager or opens the folder dialog with, gets no `PSModulePath` from the console, since one left by
+    `pwsh` breaks Windows PowerShell's own modules.
 53. Claude Code's sign-in is read from its Keychain item on macOS and from `<config dir>/.credentials.json` on Linux and
     Windows. Programs that exist only as `.cmd` run through `cmd.exe /d /s /c` with each argument escaped; MCP helpers
     on Windows are registered as the bundled `node.exe` on the script.
-54. Local tools and Connector programs install with Homebrew (macOS, Linux when present) or winget. Where neither has
-    the program, or winget fails, they come from the program's own release checked against its checksum, but not when the
-    operator cancelled winget or a policy blocks it; else from `npm install -g`. With none it shows the manual way and no
-    Install. Linux with Administrator access on and no Homebrew uses `apt-get` or `dnf`.
+54. Local tools and Connector programs install by the first route the OS has. With none, the row shows the manual way
+    and no Install.
+    - macOS: Homebrew.
+    - Windows: winget. When it fails, or has no such program, the program's own release checked against its checksum,
+      but not when the operator cancelled winget or a policy blocks it. An elevated daemon installs a portable package
+      for the whole machine, since winget refuses one for the user there.
+    - Linux: Homebrew when present; else, with Administrator access on, the distribution's package through `apt-get`,
+      `dnf` or `pacman`; else AWS's own build for the AWS CLI or the program's own checked release. With Administrator
+      access off, a program only the distribution has says to turn it on.
 55. Listeners come from `ss -ltnp`, `lsof` or `/proc/net/tcp` on Linux and `Get-NetTCPConnection` on Windows; the
     process tree on Windows from the CIM table. `list_keychain_items` and `read_keychain_secret` read the Secret Service
     through `gdbus` and Credential Manager through PowerShell.
 56. Start at login reads the launchd job, the systemd unit or the task. On Linux and Windows it can be switched (an
     Action Log row per switch); on macOS the row opens Login Items and a switch is 409. Full Disk Access shows only on
     macOS, as on, off with Open System Settings, or "off · dev build" under `pnpm dev`, and nothing when the daemon
-    cannot read it. Local tools themselves are in `mcp-servers.md`. The stall warning ignores a window in which the machine slept, by wall clock against monotonic clock.
+    cannot read it. Local tools themselves are in `mcp-servers.md`. The stall warning ignores a window in which the
+    machine slept, by wall clock against monotonic clock.
 
 ### Administrator access
 
@@ -277,11 +303,14 @@ optional window onto that daemon.
 59. Windows: one UAC prompt registers the task with highest privileges, so the daemon and all it starts run elevated. A
     refused prompt leaves `waiting_for_approval`; the daemon starts unelevated and the banner and next `start` ask again.
 60. `admin on [--password-stdin]`, `admin off`, `admin status` (exit 0 on, 3 off, 4 waiting or not working). A wrong
-    password stores nothing. Once the password is typed, the CLI checks again that the daemon is the one that holds the
-    data folder, as `start` and `open` do; when it has stopped, the password is sent nowhere.
+    password stores nothing. The terminal echoes nothing of the password, from before the prompt shows. Once it is
+    typed, the CLI checks again that the daemon is the one that holds the data folder, as `start` and `open` do; when it
+    has stopped, the password is sent nowhere. `start` and `open` in a terminal ask again when the stored password stops
+    working. `admin on` and `admin off` start a stopped daemon; `admin status` with no daemon exits 1.
 61. The agent's instructions say it is on and how: `sudo -A <command>` on Linux and macOS, running as Administrator on
-    Windows. A password that stops working makes `sudo` fail and the row read "password no longer accepted" with Turn
-    on; the banner says sudo no longer accepts the password the console keeps.
+    Windows, or that it waits for the operator. When sudo stops accepting the stored password, the row reads "not
+    working" and "sudo no longer accepts the stored password: enter it again.", with a Masked field, Save and Turn off;
+    the banner says sudo no longer accepts the password the console keeps.
 
 ### Updates
 
@@ -338,11 +367,12 @@ optional window onto that daemon.
 74. Open in a window, in the Session header, opens `/session-window/<id>`: the Session alone, one window per Session,
     also as a pop-up in a plain browser. While it is out, the Sessions page shows "This Session is open in its own
     window." with Show the window and Bring it back. Links in it to other pages open in the window that opened it.
-75. Menus: App (macOS only: About, Check for Updates…, Settings…, Hide, Quit), File, Edit (with Paste as Text,
-    Cmd/Ctrl+Shift+V), View (reload, DevTools, Custom frontend items, zoom, full screen), Window and Help (Docs, Show the
-    Daemon Log, Restart the Daemon, Report an Issue, and off macOS Check for Updates… and About). Settings… is
-    Cmd/Ctrl+, and opens Settings. On Windows and Linux, Alt pressed and released alone opens the menu. Menus, dialogs
-    and status pages follow the console's Language setting, English where the app has no text.
+75. Menus: App (macOS only: About, Check for Updates…, Settings…, Services, Hide, Quit), File (Close Window on macOS,
+    else Settings… and Quit, named Exit on Windows), Edit (with Paste as Text, Cmd/Ctrl+Shift+V), View (reload,
+    DevTools, Custom frontend items, zoom, full screen), Window and Help (Docs, Show the Daemon Log, Restart the Daemon,
+    Report an Issue, and off macOS Check for Updates… and About). Settings… is Cmd/Ctrl+, and opens Settings. On Windows
+    and Linux, Alt pressed and released alone opens the menu. Menus, dialogs and status pages follow the console's
+    Language setting, English where the app has no text.
 76. In the Desktop app, Check for Updates… opens Settings › About at the Desktop app section and runs the check there.
     The row follows it: Checking…, up to date, a version to Download, Downloading…, Restart once it is ready, or why
     this copy cannot update, with a link to Releases. The row's own Check for Updates does the same.
@@ -362,13 +392,16 @@ optional window onto that daemon.
 80. Custom frontend (View › Use Custom Frontend…): the UI from a development server on this machine, the LAN or the
     tailnet, which must prove the Ops Console Vite plugin's key, or from a build folder with `index.html`. A native
     trust prompt shows the key's fingerprint for a new address off this machine, and for a saved address, a loopback one
-    too, that answers with another key; the first use of a loopback address asks nothing. Only the UI's files change
-    source: `/api`, `/ws`, `/terminals`, `/server-terminals`, `/browser`, `/processes`, `/mcp`, `/oauth` and
-    `/.well-known` stay the daemon's. A server that goes away shows a page with Try again and Use bundled frontend; a folder reloads when its
-    `index.html` changes. Restore Bundled Frontend goes back.
-81. On macOS the app can be the default browser. A web page it gets opens a pull request of an imported Repo on its page
-    (Settings › Diffs & pull requests › Open pull requests in Ops Console, on by default), else a tab in the open
-    Session's Browser panel, else a new Session with no Repo browsing it. Links wait until the page is ready.
+    too, that answers with another key; the first use of a loopback address asks nothing. A public host is refused, and
+    the prompt warns of a plain HTTP address on the LAN. A saved source that is missing, or answers with another key, at
+    launch shows the daemon's own UI and stays saved. Only the UI's files change source: `/api`, `/ws`, `/terminals`,
+    `/server-terminals`, `/browser`, `/processes`, `/mcp`, `/oauth` and `/.well-known` stay the daemon's. A server that
+    goes away shows a page with Try again and Use bundled frontend; a folder reloads when its `index.html` changes.
+    Restore Bundled Frontend, there while a source is saved, goes back.
+81. On macOS the app can be the default browser, and opens HTML files too. A web page it gets opens a pull request of an
+    imported Repo on its page (Settings › Diffs & pull requests › Open pull requests in Ops Console, on by default),
+    else a tab in the open Session's Browser panel when that panel shows, else a new Session with no Repo browsing it.
+    Links wait until the page is ready.
 82. SnapShot (Cmd+Shift+Option+S, Ctrl+Shift+Alt+S; Settings › General, Desktop app only, on by default) opens the OS's
     screenshot tool and puts the capture in the open Session's Draft, with the front window's accessibility text as
     `snapshot-text.txt` on macOS and Windows (cut at 200,000 characters). A tool that saves the capture to a file gets a
@@ -393,11 +426,11 @@ optional window onto that daemon.
     traffic lights have a strip of their own above that row; in full screen macOS hides them and the strip goes. Every
     row of the sidebar is 36 px high with an 18 px icon, the icons in one column under the logo and the names in one
     under its name; with icons only, the logo and every row are 36 px squares. Below it the sidebar groups Work
-    (Sessions, Pull requests, Monitor) and Set up (Repos, Integrations, Skills), with the Resource notice, the Update
-    card, Running, the account usage card, Settings, the theme and collapse buttons and the version line at its foot. A
-    page link opens the address it had when last left; `/` opens the last page visited. Every page's top row has one
-    height and one line under it. In the Desktop app on Windows and Linux the window buttons sit at the right end of that
-    row, the page's own buttons stop before them, and the line runs on under them.
+    (Sessions, Pull requests, Monitor) and Set up (Repos, Integrations, Servers, Skills), with the Resource notice, the
+    Update card, Running, the account usage card, Settings, the theme and collapse buttons and the version line at its
+    foot. A page link opens the address it had when last left; `/` opens the last page visited. Every page's top row has
+    one height and one line under it. In the Desktop app on Windows and Linux the window buttons sit at the right end of
+    that row, the page's own buttons stop before them, and the line runs on under them.
 87. The Update card shows when an update is due and auto-update is off, waiting, installing or failed: Update and What's
     new, Update now while waiting, Updating to vX, the error with Try again. The version line opens the version panel:
     installed and latest, last check with Check now, notes, Update automatically and Update ("Update to vX when idle"
@@ -409,45 +442,62 @@ optional window onto that daemon.
 ### Release
 
 89. A `v*.*.*` tag builds `ops-console-darwin-arm64.tar.gz`, `-darwin-x64`, `-linux-x64`, `-linux-arm64`,
-    `ops-console-win32-x64.zip` and `-win32-arm64.zip` with one `checksums.txt`, installs and starts each on its own OS's
-    runner, and only then publishes. The packages in each archive are the versions and hashes `pnpm-lock.yaml` pins,
-    only those `pnpm-workspace.yaml` allows run an install script, and a build that installed any other version fails.
-    The Windows archives carry Microsoft's C++ runtime beside each native module that needs it, since Windows does not
-    come with it.
-    Only the jobs that publish the release or push a branch can write to the repository, and every action runs at a
-    pinned commit. Nothing else starts a build by itself: running the workflow by hand is a dry run, or with `nightly`
-    set publishes a nightly from that commit. The Desktop installers (dmg and zip per Mac architecture, NSIS for Windows
-    x64 and arm64, a deb and an AppImage for Linux x64 and arm64) and electron-updater's feed join the same release;
-    signing comes from the environment, else macOS is signed ad hoc. The AppImage carries its own FUSE library, so it
-    needs only `fusermount3`, which desktop distributions have. The `MAC_CSC_LINK` and `MAC_CSC_KEY_PASSWORD` secrets sign
-    the macOS app with a Developer ID under the hardened runtime; `APPLE_ID`, `APPLE_APP_SPECIFIC_PASSWORD` and
-    `APPLE_TEAM_ID` beside them notarize it; `WIN_CSC_LINK` and `WIN_CSC_KEY_PASSWORD` sign the Windows installers. Each
-    of these secrets reaches only the step that signs, on the OS it signs for. The job checks what it signed. When the
-    only failed jobs of a tag's run are ones GitHub found no runner for, `runner-retry.yml` re-runs them, up to the
+    `ops-console-win32-x64.zip` and `-win32-arm64.zip` with one `checksums.txt`, installs and starts each on its own
+    OS's runner, and only then publishes. The packages in each archive are the versions and hashes `pnpm-lock.yaml`
+    pins, only those `pnpm-workspace.yaml` allows run an install script, and a build that installed any other version
+    fails. The Windows archives carry Microsoft's C++ runtime beside each native module that needs it, since Windows
+    does not come with it. The Linux archives need glibc 2.35 or newer. Only the jobs that publish the release or push a
+    branch can write to the repository, and every action runs at a pinned commit. Nothing else starts a build by itself:
+    running the workflow by hand is a dry run, which builds and tests every artifact and publishes nothing, or with
+    `nightly` set publishes a nightly from that commit. The Desktop installers (dmg and zip per Mac architecture, NSIS
+    for Windows x64 and arm64, a deb and an AppImage for Linux x64 and arm64) and electron-updater's feed join the same
+    release; signing comes from the environment, else macOS is signed ad hoc. The AppImage carries its own FUSE library,
+    so it needs only `fusermount3`, which desktop distributions have. The `MAC_CSC_LINK` and `MAC_CSC_KEY_PASSWORD`
+    secrets sign the macOS app with a Developer ID under the hardened runtime; `APPLE_ID`, `APPLE_APP_SPECIFIC_PASSWORD`
+    and `APPLE_TEAM_ID` beside them notarize it; `WIN_CSC_LINK` and `WIN_CSC_KEY_PASSWORD` sign the Windows installers.
+    Each of these secrets reaches only the step that signs, on the OS it signs for. The job checks what it signed. When
+    the only failed jobs of a tag's run are ones GitHub found no runner for, `runner-retry.yml` re-runs them, up to the
     run's fifth attempt; a Release run started by hand is not retried. The `MAC_RUNNER` repository variable moves the
     darwin-arm64 build and the macOS Desktop job to a self-hosted runner with that label, run by a macOS user of its own
-    that never logs in, with `OPS_CONSOLE_PORT` set; unset, they run on `macos-latest`.
-    On that runner each job works in an empty home folder of its own in the runner's temp folder, with its own keychain,
-    and removes both at the end, also when it fails, so no job finds what an earlier one left there. That user has no
-    launchd GUI domain and no login keychain, so there the arm64 smoke unlocks the job's keychain and starts the
-    installed daemon directly, without launchd or admin access.
+    that never logs in, with `OPS_CONSOLE_PORT` set; unset, they run on `macos-latest`. On that runner each job works in
+    an empty home folder of its own in the runner's temp folder, with its own keychain, and removes both at the end,
+    also when it fails, so no job finds what an earlier one left there. That user has no launchd GUI domain and no login
+    keychain, so there the arm64 smoke unlocks the job's keychain and starts the installed daemon directly, without
+    launchd or admin access.
 90. Before publishing, each Windows installer is checked for its architecture, feed size and sha512 (and signature when
     signed), installed silently, run 15 seconds and uninstalled. On Ubuntu 26.04 of each architecture apt installs the
     deb with nothing else, the installed app and the AppImage each show a window for 15 seconds, and apt removes the deb.
-91. After publishing, the job renders the formula (four tarballs), the Desktop cask and both Scoop manifests, installs
-    the formula from a local tap, runs `brew audit --strict`, `brew style` and its test, then commits them to `main`. A
-    failure fails that job and leaves the release up. npm and AUR publish only when their token or key exists.
+91. After publishing a stable release, the job renders the formula (four tarballs), the Desktop cask and both Scoop
+    manifests, installs the formula from a local tap, runs `brew audit --strict`, `brew style` and its test, then
+    commits them to `main`. A failure fails that job and leaves the release up. npm (stable and nightly) and the AUR
+    (stable) publish only when their token or key exists.
 92. Release notes group commits by area, fixes and unnamed last, drop merges and housekeeping, and link every commit
     since the last release of the same track. `RELEASE_WEBHOOK_URL` announces a release to Discord or Slack.
 93. `desktop-macos-preview.yml`, run by hand on a branch, builds the macOS dmgs and keeps them 14 days as an artifact.
-94. `pnpm check` runs lint, typecheck and tests in every package, never downloading Electron. `pnpm install` sets up a
-    husky pre-push hook that runs it on the machine that pushes, and a failure stops the push. A push that changed only
-    the site and docs runs `pnpm check:site`: lint and the site's tests. The hook refuses a commit that
-    is not the one checked out, and a folder with uncommitted changes. Files that passed once are not checked again,
-    and a push that only deletes branches checks nothing. The install also sets git's `core.sshCommand`, when the
-    checkout has none, to send keepalives: GitHub closes an SSH connection that is silent while the checks run. No check runs on GitHub by itself;
-    `ci.yml`, run by hand, runs them on macOS, Linux and Windows, and `runner-retry.yml` re-runs its jobs that GitHub found
-    no runner for in the same way.
+94. `pnpm check` runs lint, the site and scripts tests, and typecheck and tests in every package, never downloading
+    Electron. `pnpm install` sets up a husky pre-push hook that runs it on the machine that pushes, and a failure stops
+    the push. When the branch differs from `origin/main` only in the site and docs, it runs `pnpm check:site`: lint and
+    the site's tests. The hook refuses a commit that is not the one checked out, and a folder with uncommitted changes.
+    Files that passed the full check are not checked again (the last 50 sets), and a push that only deletes branches
+    checks nothing. The install also sets git's `core.sshCommand`, when the checkout has none, to send keepalives:
+    GitHub closes an SSH connection that is silent while the checks run. No check runs on GitHub by itself. `ci.yml`,
+    run by hand, runs `pnpm check` on macOS, and on Linux and Windows the typecheck, the backend and CLI tests, page
+    tests and a drive of the running daemon. `runner-retry.yml` re-runs its jobs that GitHub found no runner for in the
+    same way.
+
+### More on starting, updating and the Desktop app
+
+95. A stop that takes over 20 seconds ends the daemon with exit code 1. A Managed policy the daemon cannot enforce, such
+    as one that names an unknown setting or a value its schema refuses, stops the start with exit code 78.
+96. An update is refused, before anything stops, when the disk cannot hold the database copy of 65: the size of
+    `state.db` and its WAL plus 5%, and 256 MB free besides.
+97. While an update restarts the daemon, the page reads "Ops Console is restarting on v<version>. This page reloads by
+    itself."
+98. On macOS and Linux the Desktop app's first launch links the installed `ops-console` into `~/.local/bin`, when
+    nothing is there and no other `ops-console` is on PATH. It tries once, so a link the operator removes stays removed.
+    The `ops-console` row in Settings › About removes only a link the console made, and Install there makes it again.
+99. A Desktop page that crashes reloads after half a second, at most three times a minute. Closing the last window quits
+    the app, except on macOS.
 
 ## Settled
 
@@ -509,10 +559,10 @@ optional window onto that daemon.
 
 ## Database
 
-`settings` (`key`, `value` JSON, `updated_at`): a row only once a key is changed. Files in the data folder this area owns:
-`runtime.json`, `daemon.lock`, `daemon.pid` (detached Linux), `stop-requested` (Windows), `service.env`,
-`keychain-owner.json`, `keychain-manifest.json`, `admin-bin/`, `db-backup/`, `open-pages/`, `update-rollback.json`,
-`browser.json`.
+`settings` (`key`, `value` JSON, `updated_at`): a row only once a key is changed. The Administrator access choice is the
+key `admin`, `on` by default. Files in the data folder this area owns: `runtime.json`, `daemon.lock`, `daemon.pid`
+(detached Linux), `stop-requested` (Windows), `service.env`, `keychain-owner.json`, `keychain-manifest.json`,
+`admin-bin/`, `db-backup/`, `open-pages/`, `update.json` (the update under way), `update-rollback.json`, `browser.json`.
 See `backend/src/db/schema.ts`.
 
 ## API
@@ -538,18 +588,20 @@ never holds a secret.
 - `GET /api/health` → `{ status: "ok", version, started_at }`.
 - `GET /api/settings`, `PATCH /api/settings` `{ "<key>": value }`.
 - `GET /api/updates` → `UpdateState`: `current`, `channel`, `latest`, `tracks`, `status` (`dev | disabled | unknown |
-  up_to_date | available | waiting | updating | failed`), `checked_at`, `error`, `auto_update`, `runs_going`,
-  `updated`, `policy`, `continue_after_restart`, `rolled_back`. `POST /api/updates/checks` `{ channel? }` reads now.
-  `POST /api/updates` `{ when: "now" | "idle", channel?, version?, allow_downgrade? }` → 202; 409 `invalid_state` in a
-  development build, with updates off, nightly refused, same version, or a downgrade not allowed.
+  up_to_date | available | waiting | updating | failed`), `checked_at`, `error`, `auto_update`, `runs_going`, `updated`,
+  `policy`, `continue_after_restart`, `rolled_back`. `POST /api/updates/checks` `{ channel? }` reads now. `POST
+  /api/updates` `{ when: "now" | "idle", channel?, version?, allow_downgrade? }` → 202; 409 `invalid_state` in a
+  development build, with updates off, nightly refused, same version, or a downgrade not allowed; 502 when the newest
+  release cannot be read.
 - `GET /api/terminals/keychain-wait` → `{ waiting, since, pending }`; `GET /api/terminals/keychain-handover` →
   `{ refused, reason }`.
-- `GET /api/terminals/start-at-login` → `{ os, on }` (`on` null before `start`); `PUT` `{ on }` (409 on macOS or before
-  `start`, 502 when the switch fails); `POST /api/terminals/start-at-login/settings` opens Login Items.
-  `GET /api/terminals/disk-access`, `POST /api/terminals/disk-access/settings`.
-- `GET /api/machine/admin` → `{ on, os, mechanism: "sudo" | "elevated_task", problem }`; `PUT` `{ on, password?,
-  record_only? }` writes an Action Log row; 400 with no password on Linux or macOS, 409 for a wrong password or a
-  refused UAC prompt.
+- `GET /api/terminals/start-at-login` → `{ os, on, dev_build }` (`on` null before `start`); `PUT` `{ on }` (409 on macOS
+  or before `start`, 502 when the switch fails); `POST /api/terminals/start-at-login/settings` opens Login Items. `GET
+  /api/terminals/disk-access` → `{ granted, app_path }`, `POST /api/terminals/disk-access/settings`.
+- `GET /api/machine/admin` → `{ on, state, os, mechanism: "sudo" | "elevated_task", problem }`, `state` one of `on | off
+  | waiting_for_password | waiting_for_approval | not_working`; `PUT` `{ on, password?, record_only? }` writes an Action
+  Log row; 409 for a wrong password or a refused UAC prompt. Turned on with no password where sudo needs one, the choice
+  is kept and the state waits.
 - `POST /api/daemon/stop` → 202 `{ stopping: true }`, an Action Log row and `stop-requested`, then a SIGTERM-like stop.
 - `PUT /api/desktop-app` `{ state }` → `{ actions }`; `GET /api/desktop-app` → `{ state, seen_at }` or null;
   `POST /api/desktop-app/requests` `{ action: "check" | "download" | "install" }` → 202, the same action twice runs once.
@@ -563,8 +615,9 @@ never holds a secret.
 - **Keychain banner** above every page during a wait, no close button. **Administrator access banner** with a Masked
   field while the password waits, or a UAC ask on Windows.
 - **Settings › General › On this machine**: Start at login (switch, or Open Login Items on macOS), Administrator access
-  (on, off, waiting or not working, the OS mechanism named, Turn on with a Masked field or Turn off), Keychain (asks each
-  time, waiting since, or Handover refused with the reason; no control), Full Disk Access (macOS only).
+  (on, off, waiting or not working, the OS mechanism named, Turn on or Turn off; while it waits or does not work, a
+  Masked field with Save, or Approve (UAC) on Windows), Keychain (asks each time, waiting since, or Handover refused
+  with the reason; no control), Full Disk Access (macOS only).
 - **Settings › Appearance › Display**: the Display size segmented control.
 - **Settings › About**: the daemon's version and updates, the Desktop app section in the app (track, state, Download,
   Restart, the metered pause, why it cannot update) or "Desktop app on <machine>" in a browser, and the `ops-console`
@@ -575,11 +628,11 @@ never holds a secret.
 ## Tests
 
 - `cli/test/install.test.ts`, `install-ps1.test.ts`: 1-8. `brew-entry.test.ts`, `brew-formula.test.ts`,
-  `scoop-manifest.test.ts`: 9-15. `release-scripts.test.ts`: 16, 91-92. `scripts/pipeline.test.mjs`: 89, 94.
-- `cli/test/cli.test.ts`, `cli-linux.test.ts`, `task-scheduler.test.ts`, `service-files.test.ts`: 17-23.
-  `open-page.test.ts`: 20. `daemon.test.ts`: 34. `serve.test.ts`: 24. `service-env.test.ts`, `protect.test.ts`: 25-28.
-  `work-commands.test.ts`: 21, 29. `feedback.test.ts`, `theme.test.ts`: 29.
-  `admin.test.ts`: 57-60. `update-channels.test.ts`: 20, 64, 67-68. `paths.test.ts`, `powershell.test.ts`: 50, 52.
+  `scoop-manifest.test.ts`: 9-15. `release-scripts.test.ts`: 16, 90-92. `scripts/pipeline.test.mjs`: 89, 94.
+- `cli/test/cli.test.ts`, `cli-linux.test.ts`, `task-scheduler.test.ts`, `service-files.test.ts`: 17-23, 25, 67.
+  `follow-log.test.ts`: 22. `open-page.test.ts`: 20. `daemon.test.ts`: 34. `serve.test.ts`: 24. `service-env.test.ts`,
+  `protect.test.ts`: 25-28. `work-commands.test.ts`: 21, 29. `feedback.test.ts`, `theme.test.ts`: 29. `admin.test.ts`:
+  57-60. `update-channels.test.ts`: 20-21, 64-65, 67-68. `paths.test.ts`, `powershell.test.ts`: 50, 52.
 - `backend/test/daemon.test.ts`, `api.test.ts`, `ws.test.ts`, `startup-queue.test.ts`, `scheduler.test.ts`,
   `defects.test.ts`: 31-41. `daemon-stop.test.ts`: 18. `http-transport.test.ts`: 32. `crashed-daemon.test.ts`: 34.
   `kept-copy.test.ts`: the kept copy in 65.
@@ -587,14 +640,14 @@ never holds a secret.
   `secret-references.test.ts`: 42-46. `keychain-handover.test.ts`, `keychain-handover-state.test.ts`: 47-49.
 - `backend/test/platform.test.ts`, `listeners.test.ts`, `os-keychains.test.ts`, `install-routes.test.ts`,
   `machine.test.ts`, `loop-lag.test.ts`, `claude-credentials-file.test.ts`: 50-56. `admin-access.test.ts`: 57-61.
-- `backend/test/updates.test.ts`: 62-66. `desktop-app.test.ts`: 79.
-- `desktop/test/attach.test.ts`, `shell-and-daemon.test.ts`: 69-71. `links.test.ts`, `open-policy.test.ts`: 72-73.
-  `menu.test.ts`: 75. `updates.test.ts`, `metered.test.ts`: 77-78. `app-report.test.ts`: 79.
-  `custom-frontend.test.ts`: 80. `snapshot.test.ts`: 82. `text-menu.test.ts`, `drag-out.test.ts`: 83.
-  `linux-desktop.test.ts`: 84. `builder-config.test.ts`: 89.
+- `backend/test/updates.test.ts`: 62-66. `release-channels.test.ts`: 62, 64-65, 68, 96. `desktop-app.test.ts`: 79.
+- `desktop/test/attach.test.ts`, `shell-and-daemon.test.ts`: 69-71, 98-99. `install-console.test.ts`: 69.
+  `links.test.ts`, `open-policy.test.ts`: 72-73. `menu.test.ts`: 75. `updates.test.ts`, `metered.test.ts`: 77-78.
+  `app-report.test.ts`: 79. `custom-frontend.test.ts`: 80. `snapshot.test.ts`: 82. `text-menu.test.ts`,
+  `drag-out.test.ts`: 83. `linux-desktop.test.ts`: 84. `builder-config.test.ts`: 89.
 - `frontend/e2e/shell.spec.ts`: 85-86. `updates.spec.ts`, `desktop-and-updates.spec.ts`: 76, 79, 87.
   `session-window.spec.ts`: 74. `desktop-native.spec.ts`: 82-83. `keychain-wait.spec.ts`, `keychain-handover.spec.ts`:
-  43, 48. `display-size.spec.ts`: 88. `managed-policy.spec.ts`: 68.
+  43, 48. `display-size.spec.ts`: 88. `managed-policy.spec.ts`: 40. `dev-proxy.spec.ts`: the Vite proxy in Settled.
 
 ## Rejected
 

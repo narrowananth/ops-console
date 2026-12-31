@@ -8,7 +8,7 @@ runs it also watches the daemon: it reads health every 5 seconds and runs `ops-c
 answering, backing off from half a second to ten seconds and never giving up, with a recovery window from the third
 failure (`desktop/src/supervisor.ts`). The web UI
 stays the one UI. It works in a plain browser as before, and the Desktop app adds only what a browser can't: Desktop
-links (`ops-console://`), native menus, app windows for a Session and for another machine's console, and its own
+links (`ops-console://`), native menus, app windows for a Session, and its own
 updates.
 
 The Desktop app updates itself from this repository's GitHub Releases with electron-updater, apart from the daemon's

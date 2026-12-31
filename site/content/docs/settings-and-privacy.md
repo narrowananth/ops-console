@@ -6,17 +6,17 @@ Change how the console looks and behaves, find what it keeps on your machine, an
 
 | Tab | Holds |
 | --- | ----- |
-| General | Language and time format, Background work, and On this machine: Start at login, Administrator access and programs |
-| Appearance | Theme and display size |
-| Chat | Follow-up behaviour while the agent works, and Handoff size |
+| General | Language and time format, which pages the sidebar shows, Background work, and On this machine: Start at login, Administrator access and programs |
+| Appearance | Theme, display size, fonts, contrast and chat width |
+| Chat | The send shortcut, Follow-up behaviour while the agent works, which tool calls show, and Handoff size |
 | Diffs & pull requests | The Diff panel's layout and colours, and where pull request links open |
 | Keybindings | Every shortcut |
 | Notifications | Alerts, sounds and screen reader announcements |
 | Accounts | [Agent accounts](/docs/connections-and-integrations/#agent-accounts), switching and defaults for new Sessions |
 | Sessions | Auto-settle |
 | Browser | The Browser panel's access, links and cookies |
-| Storage & privacy | What the console keeps, cleanup and the database |
-| Diagnostics | The daemon log, traces, CPU and memory, and child processes |
+| Storage & privacy | What the console keeps, Cleanup rules and the database |
+| Diagnostics | Problems, the daemon log, traces, CPU and memory, and child processes |
 | Archive | Archived Sessions |
 | About | The version, the Update track and Update everything |
 
@@ -85,6 +85,7 @@ What leaves your machine goes where you send it:
 | The agent's prompts, the files it reads, tool results | The provider of the Session's agent, under your account |
 | Rows the agent reads from a database | The same provider |
 | The agent's calls to a Connector | That service, with your sign-in. What it returns goes to the agent's provider |
+| Commands, checks and terminals on a [Server](/docs/servers/) | That machine, over SSH. What the agent reads there goes to its provider |
 | The console's own checks, Scans and pull request lists | That service. The results stay on your machine |
 | Log lines from a Scan | Stay on your machine. They reach the provider only as Samples in a Verification or Fix |
 
@@ -103,17 +104,21 @@ A run's commands run as you. They can read what you can in a terminal, including
 
 Settings › Storage & privacy lists how much each kind of data takes: Session worktrees, transcripts, attachments, files the agent made, the database and browser data.
 
-| Button | Removes |
-| ------ | ------- |
+| Row | Its button removes |
+| --- | ------------------ |
+| Ended Sessions | Every Session with no run going |
+| Delete every Session | Every Session, after stopping its runs. Type DELETE to confirm |
 | Clear what no Session holds | Files left behind by deleted Sessions |
 | Shrink the Monitor's saved log lines | Log lines of resolved Alerts older than 7, 30 or 90 days |
-| Delete Sessions that have ended | Every Session with no run going |
-| Delete every Session | Every Session, after stopping its runs. Type DELETE to confirm |
 
 A deleted Session takes its worktree, conversation, files and browser tabs, and cannot come back. Your Git host and branches are not touched. For a Session on Cursor, its commands' output and its subagents' conversations stay in the Cursor account's folder until you remove that account.
 
-Under Clean up by itself, choose when ended Sessions and old log lines go. Both are off until you turn them on. On its own, the console trims Monitor history after 30 days, run details after 90 days, and transcripts no Session holds after 14 days.
+To have the console do it once a day, pick an age next to Delete ended Sessions by itself or Clear resolved Alerts' log lines by itself. Both are off until you do.
+
+Cleanup rules, all off until you turn them on, run when the console starts and every hour. They delete old rotated logs and unused browser data, and remove worktrees that are idle, already on the default branch, or merged in a pull request. A worktree with uncommitted changes always stays, and so do the branch and its commits.
+
+On its own, the console trims Monitor history after 30 days, run details after 90 days, and transcripts no Session holds after 14 days.
 
 ## Diagnostics
 
-Settings › Diagnostics shows the daemon log, the latest errors, trace spans, CPU and memory per process, and the process tree, where you can stop a process the console started. It can also send traces and logs to an OpenTelemetry collector you name. Nothing is sent until you set a URL.
+Settings › Diagnostics opens on Problems, the latest errors. Its other views show the daemon log, trace spans, CPU and memory per process, and the process tree, where you can stop a process the console started. It can also send traces and logs to an OpenTelemetry collector you name. Nothing is sent until you set a URL.

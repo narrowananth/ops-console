@@ -37,7 +37,8 @@ What the console still does in a run, in every Access mode:
 - every Bash and MCP call writes an Action Log row before it runs.
 
 The Setup tools of a Session message, in any Session but a PR Session, run in the daemon. They add, edit and delete Connections,
-register MCP Servers and Connectors, read the operator's Keychain, and read a local file or folder or a web page, each at
+register MCP Servers and Connectors, add, trust, check and change Servers and run commands on them,
+read the operator's Keychain, and read a local file or folder or a web page, each at
 once. The file and folder reads open any path the operator can, the Keychain folder and `~/.ops-console` included, and
 what they return has its secrets swapped for placeholders. A Session process (the Terminals dock) and the Session's
 browser page run as the operator too, outside any agent run

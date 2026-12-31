@@ -46,12 +46,13 @@ starts a `repo` Session for each Repo on its list, `start_process` and the `brow
 Terminals dock and Browser panel ([ADR 0007](0007-session-pages-and-processes-run-as-the-operator.md)), and
 `run_integration` runs an integration CLI ([ADR 0006](0006-agent-runs-are-not-sandboxed.md)). The MCP tools of other
 services, Notion, Shortcut, Render, Terraform, Figma, Grafana, New Relic and AWS included, are ordinary tools:
-the Access mode decides whether Claude Code asks before one. Jobs and Reply in thread start no Connector's server but
-GitHub's, Atlassian's and the Alert's log source's (AWS's for a CloudWatch Alert); a PR Session's Rounds run as chats and
-start every server.
+the Access mode decides whether Claude Code asks before one. Jobs and Reply in thread start only the Connector
+servers their work needs ([ADR 0019](0019-trigger-runs-start-only-the-servers-their-job-needs.md)); a PR
+Session's Rounds run as chats and start every server.
 
 In a Session message, in any Session but a PR Session, the agent also has the console's Setup tools: it adds, edits, checks and deletes
-Connections, registers MCP Servers and Connectors, reads files, folders, pages and other apps' Keychain items, and asks
+Connections, registers MCP Servers and Connectors, adds, trusts, checks and changes Servers and runs
+commands on them, reads files, folders, pages and other apps' Keychain items, and asks
 for a secret. Each runs at once and writes an Action Log row. A secret reaches the agent only as a `{{secret:<n>}}`
 placeholder that the daemon swaps back in inside a call it runs ([ADR 0004](0004-secrets-in-keychain.md),
 [ADR 0005](0005-claude-code-is-the-integration-layer.md)), and the operator types one in a masked field of the Session,
@@ -118,10 +119,9 @@ only.
   a chat's flow: an update to an open pull request waited for a click each time.
 - **An Approval on a `spawn_sessions` call**, one per Spawned Session or one for the whole list: it lost with the
   console's other asks.
-- **A cap and a queue on the Sessions one `spawn_sessions` call starts**: past the limit, a Session waits for a place. It
-  lost while an Approval showed the operator the count, and no cap came when that Approval went. Every Spawned Session
-  runs at once, and each boots its own Claude Code process with every Connection's MCP server, so a large batch slows
-  the console. That cost is accepted.
+- **A queue for the Sessions a `spawn_sessions` call starts past the limit**: a Session waits for a place. It
+  lost to a cap that refuses the whole call and says how many still work, so the agent waits or starts fewer
+  ([ADR 0021](0021-a-session-starts-sessions-without-an-approval.md)).
 - **The agent asks for a Connection and the operator approves in one click**: the safer option, and offered first. It lost
   because the operator had already said which database a Repo uses by putting it in the Repo's `.env`, and a click on every
   Session that touches data repeated that answer.

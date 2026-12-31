@@ -32,11 +32,11 @@ console's own tools as a Claude run does, and its runs are counted in tokens onl
 _Avoid_: proxied agent, translated agent
 
 **Harness**:
-The agent program a Session's runs go through: Claude Code, Codex or Cursor. A Session takes the one picked in Runs on,
-else its agent's own (Codex for Codex, Cursor for Cursor, Claude Code for the rest), and keeps it when it moves to an
-agent the Console relay can carry there, so its conversation stays in one store. Claude Code and Codex carry every agent
-but Cursor; Cursor carries only itself.
-_Avoid_: host, runner, program (in the UI it reads Runs on)
+The agent program a Session's runs go through: Claude Code, Codex or Cursor. A Session takes its agent's own (Codex for
+Codex, Cursor for Cursor, Claude Code for the rest), and keeps it when it moves to an agent the Console relay can carry
+there, so its conversation stays in one store. Claude Code and Codex carry every agent but Cursor; Cursor carries only
+itself.
+_Avoid_: host, runner, program
 
 **Handoff**:
 The earlier turns a run gets when its Session moved to a Harness whose store has not seen them: items (each message, text,
@@ -800,8 +800,8 @@ _Avoid_: annotation, selection
 
 **Spawned Session**:
 A Session the agent started in an imported Repo through `spawn_sessions`, with a task the agent wrote. One call starts
-one for each Repo on its list, at once. It is a `repo` Session in every other way: its own worktree, branch and pull request, in
-the starting Session's model, effort and Access mode, with a Spawn role. It cannot start others. Its header names the
+one for each Repo on its list, at once; a call that would leave more than 8 of one Session's at work is refused. It is a
+`repo` Session in every other way: its own worktree, branch and pull request, in the starting Session's model, effort and Access mode, with a Spawn role. It cannot start others. Its header names the
 Session that started it. The starting Session's agent can read its state, wait for it, stop it and answer its Agent
 questions, except one asking for a secret.
 _Avoid_: child chat, subtask
@@ -880,7 +880,7 @@ _Avoid_: project setting, scoped setting
 
 **Sidebar**:
 The left bar: New Session and Search at the top, then Work (Sessions, Pull requests, Monitor) and Set up (Repos,
-Integrations, Skills); at its foot the Activity card, which opens the Activity page, the account card, which opens the
+Integrations, Servers, Skills); at its foot the Activity card, which opens the Activity page, the account card, which opens the
 Usage page, Settings, and the theme and collapse buttons. Each card's arrow opens its popover beside the sidebar: the
 Running tray, or the agent accounts. Search (`mod+K`) opens the Sessions list with the cursor in its search field. Collapsed (the button or `[`), it shows icons only: a short
 rule between the groups, a count on the corner of an icon, and each name beside its icon on hover or focus.
@@ -1076,7 +1076,7 @@ run any command on it; at read it may check the Server and read its workloads an
 
 **Server**:
 A machine the console reaches over SSH: a box at home, a cloud VM, one behind a proxy. It has a name, an address, a Server
-sign-in, a Fingerprint and an Access Level. The operator adds one on the Servers page or through the agent in a Session.
+sign-in, a Fingerprint (Server) and an Access Level. The operator adds one on the Servers page or through the agent in a Session.
 The page shows whether it answers, its CPU, memory and disks now and over time, what needs a look, its Specification and
 its Workloads, opens terminals on it and connects its databases.
 _Avoid_: host, node, remote, Local server (a process listening on this machine), MCP Server
@@ -1093,7 +1093,7 @@ PM2 app or a Terraform folder. The Server's Workloads tab lists the kinds it fin
 How the console signs in to a Server: what `ssh` does by itself (the SSH config, the SSH agent and the default keys), a key
 file by path, a pasted key, or a password. A pasted key, a password and a key's passphrase live in the Keychain.
 
-**Fingerprint**:
+**Fingerprint (Server)**:
 The short form of the host key a Server shows, `SHA256:…`. The operator trusts it once, before anything signs in. When the
 Server shows another, every use of it is refused, with both named, until the operator trusts the new one.
 _Avoid_: host key, for what the operator sees
@@ -1158,7 +1158,7 @@ daemon runs as a plain background process until logout.
 
 **Start at login**:
 The Service manager starting the installed console when the operator logs in, and again if it stops. macOS lists it as
-Ops Console under App Background Activity, where the operator switches it; on Linux and Windows Accounts & Privacy turns it
+Ops Console under App Background Activity, where the operator switches it; on Linux and Windows Settings › General turns it
 on and off. A dev build never starts at login.
 
 **Administrator access**:
@@ -1238,7 +1238,7 @@ The first start of a new version taking the Keychain items from the previous ver
 login password once per item. macOS only: on Linux and Windows the items belong to the user.
 
 **Handover refusal**:
-The console declining a Keychain handover because the previous app failed its check. It shows on Accounts & Privacy,
+The console declining a Keychain handover because the previous app failed its check. It shows in Settings › General,
 under On this machine, until the next start.
 
 **Brew entry command**:
@@ -1246,11 +1246,22 @@ The `ops-console` command Homebrew installs. It installs the matching app into t
 an upgrade, then runs the command typed.
 
 **Tap**:
-This repository's `Formula` folder, which holds the console's Homebrew formula and which `brew tap` adds by URL.
+This repository as Homebrew reads it: `Formula` holds the console's formula and `Casks` the Desktop app's cask. `brew tap`
+adds it by URL.
 
 **Bucket**:
-This repository's `bucket` folder, which holds the console's Scoop manifest and which `scoop bucket add` adds by URL. Its
-entry command works on Windows as the Brew entry command does.
+This repository's `bucket` folder, which holds the Scoop manifests of the console and the Desktop app and which
+`scoop bucket add` adds by URL. Its entry command works on Windows as the Brew entry command does.
+
+**SnapShot**:
+A Desktop app shortcut that opens the OS's screenshot tool and puts the capture in the open Session's Draft, with the
+front window's text on macOS and Windows.
+_Avoid_: screen grab
+
+**MCP app**:
+A page an MCP server's tool answers with, drawn in the conversation in a sandbox. It may ask to call a tool or send a
+message.
+_Avoid_: widget, plugin
 
 **Tip**:
 The words a control, status or label shows on hover or keyboard focus: what it means, what pressing it makes the

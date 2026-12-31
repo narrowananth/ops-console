@@ -32,7 +32,8 @@ operator rewind any prompt, with the files, from Turn checkpoints.
 5. In a new `repo` Session that never ran, Shift-click in the model list adds or removes models for a Multiple-model send;
    the pill names two and counts the rest ("Opus 5.5, Sonnet 5.5, 1 more"). A plain click drops the selection. The pick is
    kept per Session in this browser until a send spends it.
-6. The first key typed in an idle box warms an agent process for the next message where the agent supports it.
+6. The first key typed in an idle box warms an agent process for the next message where the agent supports it. Claude
+   keeps at most two such processes, each closed after 60 seconds unused.
 7. A message holds at most 120,000 characters; one larger than the model can take with room to work is refused with
    422 `message_too_large`.
 
@@ -102,8 +103,9 @@ operator rewind any prompt, with the files, from Turn checkpoints.
     thumbnail or icon, name, size and ×. A file over 200 MB (413) or one that would leave the disk nearly full (507) is
     refused; an empty file is refused in its chip; a failed upload says why and the others stay.
 27. A file is kept in the Session's folder under the hash of its bytes; an image is served by the type its bytes show.
-    An Office, OpenDocument, RTF, EPUB or notebook file also gets its text read out beside it, unless it unpacks to
-    more than 128 MB in all, or a notebook is over 16 MB. The console keeps answering while it reads.
+    An Office, OpenDocument, RTF, EPUB or notebook file also gets its text read out beside it, cut at 2,000,000
+    characters, unless the file is over 50 MB (a notebook 16 MB) or unpacks to more than 128 MB in all. The console
+    keeps answering while it reads.
 28. A PNG, JPEG or WebP over 2000 px on its long edge is scaled down before upload unless Settings › Chat › Resize image
     attachments is off. An attached image opened from its chip offers Annotate (a pen in three colours, Undo, Clear,
     Save), which uploads the drawing in place.
@@ -115,8 +117,8 @@ operator rewind any prompt, with the files, from Turn checkpoints.
     daemon was away goes out when it is back. The same holds for the edit of a sent prompt or a queued message, answers
     to an Agent question, the commit message, the Open pull request fields, line, Cite and pull request comments and an
     edited plan. The text of a file open to edit and of a pasted text is kept in this browser
-    only, and a draft holding a stored secret stays in the window it was typed in:
-    the daemon keeps it as cleared. A file stays until its × or a send: a chip cut out of the text leaves its file in the row, and Undo or pasting the words
+    only, and a draft holding a stored secret stays in the window it was typed in: the daemon keeps it as cleared. A file
+    stays until its × or a send: a chip cut out of the text leaves its file in the row, and Undo or pasting the words
     puts it back. Words pasted with a file the box already places bring a copy under a new name (`shot (2).png`). A file
     removed mid-upload stays removed; one still uploading when the page reloads is lost.
 31. Deleting a Session, its Repo with its Sessions, or Sessions from Privacy leaves nothing of them in this browser or the
@@ -129,7 +131,8 @@ operator rewind any prompt, with the files, from Turn checkpoints.
 33. A Cite is a chip above the box naming the passage's first words, the whole passage in its tip; clicking it scrolls to
     the reply. Its pencil adds a comment (Enter or Save keeps, Escape or Cancel leaves). Cites go with the next message,
     Steer and Queue included, as `> ` lines before the operator's words with the comment under each; a message of cites
-    alone sends. A comment still open goes with its Cite. A refused send puts them back. Editing a queued message neither shows nor sends them.
+    alone sends. A comment still open goes with its Cite. A refused send puts them back. Editing a queued
+    message neither shows nor sends them.
 34. Add to chat on a terminal selection makes a Cite naming the terminal and its line numbers.
 
 ### Prompt stash and recall
@@ -147,8 +150,7 @@ operator rewind any prompt, with the files, from Turn checkpoints.
     to the stash too, with a note: the Draft when Edit from here brings a prompt back, a changed queued edit when its
     message leaves the queue and the Draft holds text or another queued message is edited, and the edit of a prompt that
     is no longer the last. With the stash full, or a file of the Draft still uploading or failed, the
-    Draft stays above the prompt Edit from here brings back, and a
-    queued edit stays open when another is asked for.
+    Draft stays above the prompt Edit from here brings back, and a queued edit stays open when another is asked for.
 39. Prompt recall: ArrowUp in an empty box on its first line brings back the Session's earlier prompts, newest first,
     with skill and mention chips and without files; ArrowDown goes forward and past the newest empties the box. Equal
     prompts in a row are one step. A box holding files, elements, a queued edit or an open question keeps its arrows.
@@ -471,6 +473,18 @@ Errors: 400 `validation_failed`, 404 `not_found`, 409 `invalid_state`, 409 `sess
 - `GET /file-menu?session_id=&q=&own=`: `{ items: [{ path, name, dir, repo }] }`.
 - `GET /sessions/:id/file`, `GET /sessions/:id/file/raw`, `PUT /sessions/:id/file`
   `{ path, repo_id?, text, base_version, force }`.
+- `GET /sessions/:id/media?path=&repo_id=`: a PNG, JPEG, GIF or WebP up to 20 MB in the Session's folder or an
+  Opened Repo's, for a reply that shows it inline.
+  `GET /sessions/:id/tool-images/:file`: an image a tool returned.
+- `POST /media-tickets` `{ path }`: a ticket that loads that one path for 5 minutes, any number of times, for a `<video>`
+  or `<audio>` element, which sends no header. Kept in memory.
+- `GET /editors`: `{ editors: [{ id, label }], file_manager }`, looked up at most once in 30 seconds.
+- `GET /sessions/:id/html-renders`, `/html-renders/:call_id`, `/html-renders/:call_id/document`: the pages the agent
+  showed. `GET /sessions/:id/mcp-apps`, `/mcp-apps/:call_id/document`; `POST /mcp-apps/:call_id/tool-info`,
+  `/tools/call`, `/resources/read`; `PUT /mcp-apps/:call_id/model-context`: an MCP app's page and its requests.
+- `GET /sessions/:id/secret-requests`, `POST /sessions/:id/secret-requests/:request_id`: the Masked field of
+  `request_secret` and its answer.
+- `GET /access-ceiling`: `{ max_access_mode, message }`.
 - Console tools `save_file` `{ name, folder }` and `read_session`.
 - WebSocket `session.output` patches the streaming message; `session.updated` follows the queue.
 

@@ -303,8 +303,9 @@ checks and the Recheck are reads, the same reach as a Scan.
 
 - `feedback_reports`: id, created_at, source (`agent`, `cli`, `console`), session_id, kind, subject, expected, actual,
   workaround, version, platform, trace (JSON). The newest 200 are kept.
-- `health_checks`: id (a number, in the order checked), target (`connection`, `connector`, `mcp_server`), target_id, status (`ok`, `fail`, `auth`),
-  detail, latency_ms, checked_at; indexed on (target, target_id, checked_at) and checked_at; pruned at 90 days.
+- `health_checks`: id (a number, in the order checked), target (`connection`, `connector`, `mcp_server`, `server`),
+  target_id, status (`ok`, `fail`, `auth`), detail, latency_ms, checked_at; indexed on (target, target_id, checked_at)
+  and checked_at; pruned at 90 days.
 - Settings keys: `daemon_log`, `otlp_export` (`traces_url`, `logs_url`, `metrics_url`, null by default), `feedback`
   (`mode`), `keep_awake_while_agents_work`, `background_activity` (`profile`, `overrides`), `health_checks`.
 
@@ -376,7 +377,7 @@ See `backend/src/db/schema.ts`.
 
 ## Rejected
 
-- **The tab reading the trace files on each poll**: up to 100 MB of NDJSON on the daemon's one thread.
+- **The tab reading the trace files on each poll**: up to 100 MB of NDJSON on the daemon's main thread.
 - **t3code's native resource monitor binary**, **OTLP protobuf**, **a restart to apply an OTLP URL**.
 - **Restarting the daemon to reclaim from Settings**: holding and pausing runs gives the same result.
 - **Checking health from the page**: nothing would run with the tab closed.

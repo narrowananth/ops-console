@@ -289,7 +289,8 @@ and Viewed ticks on hosts that keep none.
 - `session_rounds`: the current Round of a PR Session, one row, replaced when the next one starts; a Session that never ran
   one has none. `threads` is JSON: per thread `comment_id`, `file_path`, `line`, `author`, `excerpt`, `outcome`, `reply`,
   `reply_comment_id`, `resolved`; for a review `{ note, base_branch, base_sha }`.
-- `sessions.pr_number`: the pull request of a `pr_review`, PR or Fix session. A PR Session is the one with a Round on that Repo and number, found through `sessions_repo_idx`; a per-pull-request lock in the daemon keeps it single.
+- `sessions.pr_number`: the pull request of a `pr_review`, PR or Fix session. A PR Session is the one with a
+  Round on that Repo and number, found through `sessions_repo_idx`; a per-pull-request lock in the daemon keeps it single.
   `sessions_one_pr_review_idx` keeps one `pr_review` Session per pull request.
 - `pr_agent_reviews`: one row per submitted review; `findings` JSON `[{ severity, file, line, text, comment_id,
   post_error }]`.

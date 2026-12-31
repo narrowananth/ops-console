@@ -32,7 +32,7 @@ runs is Insights, on the Activity page (`agent-runs.md`).
    after each failure in a row, up to an hour; Refresh does not wait out that pause. A sign-in reads at once and ignores
    the 30 seconds.
 6. A failure that names a 401, "unauthorized", "not logged in", a `/login` hint, or a token, session or credential as
-   expired, revoked or invalid has reason `auth` and reads "Sign-in expired. Re-login to read usage again"; a bare
+   expired, revoked or invalid has reason `auth` and reads "Sign-in expired. Sign in again to read usage again"; a bare
    "expired" (a TLS certificate) does not. Anything else reads "Couldn't read usage: <first line, 200 characters>".
 7. A read that comes back as another account than the row's email is not stored; the account is checked again, and a
    folder signed in as another added account is signed out and hands the active role on.
@@ -138,7 +138,7 @@ runs is Insights, on the Activity page (`agent-runs.md`).
 - **Exact split of a run across accounts**: a run counts whole for one.
 - **Failure history**: only the last failed read is kept.
 - **Usage per account through CLIProxy**: runs count under CLIProxy.
-- **Subagents of runs kept before subagents were recorded**: they read "Type not kept (earlier runs)".
+- **Subagents of runs kept before subagents were recorded**: they read "Type not kept".
 
 ## Safety
 

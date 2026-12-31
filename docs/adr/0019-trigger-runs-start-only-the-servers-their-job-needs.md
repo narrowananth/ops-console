@@ -1,6 +1,6 @@
 # Trigger runs start only the MCP servers their job needs
 
-A Verification, a Fix and a PR action run start without the Connectors' MCP servers (`agent/mcp-scope.ts`). A Verification keeps its Alert's log source server; a Fix and Reply in thread also keep `github` and `atlassian`. Connections reach every run, and a Session message starts every server.
+A Verification, a Fix and Reply in thread start without the Connectors' MCP servers their work does not need (`agent/mcp-scope.ts`). A Verification keeps its Alert's log source server (the AWS Connector's for a CloudWatch Alert), Reply in thread keeps `github` and `atlassian`, and a Fix keeps all of these. Connections reach every run. A Session message starts every server, and so does a PR Session's Round, which runs as a chat ([ADR 0002](0002-console-pushes-and-opens-pull-requests.md)).
 
 ## Consequences
 

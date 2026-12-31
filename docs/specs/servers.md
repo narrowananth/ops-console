@@ -15,7 +15,8 @@ up to the Server's Access Level. Why the console runs the machine's own `ssh` is
 
 1. A Server has a name, an address (a host, an IP or a `Host` alias from `~/.ssh/config`), an optional user and port, a
    Server sign-in and an Access Level. The operator fills them in on the Servers page, or gives them to the agent in a
-   Session. Both store the same thing.
+   Session. Both store the same thing. A name is unique and at most 60 characters: letters, digits, spaces, dots, dashes
+   and underscores. A key path is absolute or starts with `~/`.
 2. A Server sign-in is one of four: `agent` (what `ssh` does by itself: the SSH config, the SSH agent, the default
    keys), `key_file` (a path to a private key), `key` (a private key pasted in) and `password`. The two key kinds take
    an optional passphrase.
@@ -28,9 +29,11 @@ up to the Server's Access Level. Why the console runs the machine's own `ssh` is
    trusts the new one. Nothing is retried and no password is sent.
 6. When the agent adds a Server it gets the fingerprint back and shows it to the operator. It trusts it with a second
    call that repeats that fingerprint; a fingerprint that is not the one the machine shows is refused.
-7. Editing the address or port of a Server clears its trust. Editing the sign-in keeps it, and picking another kind of
-   sign-in drops the secrets stored for the last one. Deleting a Server removes its Keychain items, files, open
-   terminals and history. A Server that a Connection goes through is not deleted: the refusal names those Connections.
+7. Editing the address or port of a Server clears its trust, its last overview and its trends. Editing the sign-in keeps
+   them, and picking another kind of sign-in drops the secrets stored for the last one. Either edit ends its terminals
+   and checks it again; a new name or Access Level does neither. Deleting a Server removes its Keychain items, files,
+   open terminals, trends and check history. A Server that a Connection goes through is not deleted: the refusal names
+   those Connections.
 8. Jump hosts, proxy commands, certificates, hardware keys and agent forwarding come from `~/.ssh/config`, which every
    call reads after the Server's own settings.
 
@@ -47,18 +50,21 @@ up to the Server's Access Level. Why the console runs the machine's own `ssh` is
     says how many attempts were made. A sign-in, fingerprint or key failure is never retried, and a check of a Server
     that did not answer last time tries once.
 11. Every call has a time limit, after which it is stopped and reads `timeout`: 20 seconds to connect, 45 for an
-    overview, 60 for a command unless the caller gives up to 600. A command stopped at its limit keeps what it wrote,
-    and may still run on the Server.
+    overview, 90 for the workloads, 60 for a command unless the caller gives up to 600. The command itself must start
+    within 25 seconds, proxies and sign-in included. A command stopped at its limit keeps what it wrote, and may still
+    run on the Server.
 
 ### Overview and Specification
 
 12. A check signs in once and reads: system name and version, uptime, CPU count and use, load, memory, swap, network
     traffic, each disk, the busiest programs, how many package updates wait and whether a restart is needed, the
     `systemd` services that failed, the containers with their Compose project, and the machine's Specification. It
-    stores what it read and when. A
-    Server that answers is `ok`, one refused or untrusted is `auth`, anything else is `fail`.
+    stores what it read and when. A Server that answers is `ok`, one refused or untrusted is `auth`, anything else is
+    `fail`.
 13. The Servers page opens with four numbers over all Servers: online, how many need a look, containers running, updates
-    waiting. Under them is a card per Server, A to Z: name, address, online or offline, CPU, memory, the fullest disk,
+    waiting, with how many Servers need a restart. A Server needs a look when it is not answering or refused, or when 18
+    lists something other than waiting updates or its container engine. Under them is a card per Server, A to Z: name,
+    address, status (Online, Needs you for `auth`, Offline, Checking or Not checked), CPU, memory, the fullest disk,
     what needs a look, containers running, updates and uptime. An offline Server keeps its last numbers, dimmed, with
     their time.
 14. An open Server checks itself every 30 seconds while the page is visible. Two checks of one Server at once share one
@@ -84,9 +90,10 @@ up to the Server's Access Level. Why the console runs the machine's own `ssh` is
     memory modules from `systemd` 248 on, and its graphics and network cards where `lspci` is installed.
 18. Needs attention lists what the last check says to look at, worst first, each with Ask the agent and, where a tab
     shows it, Show: a disk 80% full (90% is worse), memory 90% used, a five-minute load over the number of threads, a
-    processor or drive at the temperature its maker calls high, containers that are unhealthy, restarting or stopped with an error, failed services, a restart that is needed,
-    waiting updates, and a container engine that is stopped or refuses the user. Exit codes 137 and 143 are how Stop
-    ends a container, so they are no error. When there is nothing it says so.
+    processor or drive at the temperature its maker calls high, containers that are unhealthy, restarting or stopped
+    with an error, failed services, a restart that is needed, waiting updates, and a container engine that is stopped or
+    refuses the user. Exit codes 137 and 143 are how Stop ends a container, so they are no error. When there is nothing
+    it says so.
 19. Trends draw CPU, memory, load, the fullest disk and network in and out over the last hour, 24 hours, 7 days or 30
     days. Every check that read the machine keeps one reading a minute at most, for 30 days. A range is read as averages
     of 1 minute, 15 minutes, 1 hour or 6 hours. A measure the machine never gave has no chart, and a stretch with no
@@ -98,7 +105,7 @@ up to the Server's Access Level. Why the console runs the machine's own `ssh` is
 20. Workloads lists everything found running on the Server, and only the kinds that are there: containers, Kubernetes,
     Terraform, PM2 apps, `systemd` services, listening ports, and the programs of note that are installed. A picker
     keeps one kind. Containers come with the check of 12; the rest is read when the tab opens and once a minute while it
-    shows.
+    shows, as long as the Server is online.
 21. Containers are what Docker, or else Podman, has, grouped by Compose project and A to Z: name, image, state, ports,
     CPU and memory. A stopped engine and one this user may not use each say so, with what to do. No engine says so only
     when nothing else was found.
@@ -110,13 +117,14 @@ up to the Server's Access Level. Why the console runs the machine's own `ssh` is
       state holds, its workspaces and when it changed. The state is counted on the Server and never sent, since it
       holds secrets.
     - Services: those that run, failed or start at boot, and every one set up on the machine by hand; the failed ones
-      first, then those set up by hand, then the system's.
+      first, then those set up by hand, marked Yours, then the system's. The first 12 show, with Show all under them.
     - PM2 apps, when PM2 runs under that user. Ports: each with its container or program, and whether the network
       reaches it.
 23. Each row has its actions as icons, with their names as tips. A running, paused or restarting container, a running
     service and an online PM2 app have Restart and Stop, any other has Start; a Kubernetes workload has Restart, which
     is a rolling one. Stop and Restart ask first on the page. After one the list is read again, and a refusal shows the
-    program's own words. A service takes root: the user is root, or `sudo` asks for no password.
+    program's own words. A service takes root: the user is root, or `sudo` asks for no password. When `sudo` wants one,
+    the refusal says to run the command in the Terminal tab. Actions and logs are off while the Server is offline.
 24. Logs of a container, a pod or a service opens its last 300 lines and follows it, with Find and Clear. It takes no
     input, and the read on the Server ends when its last viewer closes it. A viewer that loses the console opens the
     log anew by itself.
@@ -128,20 +136,23 @@ up to the Server's Access Level. Why the console runs the machine's own `ssh` is
     KB of output. A terminal ends when it is closed, the shell exits, the Server is deleted or its address or sign-in
     changes, or the daemon stops.
 26. It has what a Session's terminals have, with the same shortcuts: split right and down, a list of the open ones from
-    the second on, Find, Clear, Maximize, the right-click menu with Copy, Paste and Select all, and Ask the agent about
-    the selected lines. Closing a running one asks first, unless Settings says not to.
+    the second on, Find, Clear, Maximize, the right-click menu with Copy, Paste, Select all, Find, Clear and Jump to
+    latest, and Ask the agent about the selected lines. Closing a running one asks first, unless Settings says not to.
 27. While a shell signs in the terminal says so. One whose shell ended keeps its output, says whether it exited or the
-    connection to the Server was lost, and offers a new one in its place. When the page loses the console it says so and
-    attaches again by itself, with the output so far.
+    connection to the Server was lost, and offers a new one in its place with Open again. When the page loses the
+    console it says so and attaches again by itself, with the output so far: after 0.5, 2 and 5 seconds, then every 10,
+    or at once with Try now.
 
 ### Databases
 
 28. A container whose image is one the Connection type catalog knows shows in Databases. Connect saves it as a
     Connection through the Server. User, database and password are read from the container's own settings where it has
     them; the password goes straight to the Keychain, and the page says only that one was found. The operator can type
-    them instead, and can add a database that is on the Server but in no container. A container removed since the last
-    check is left out. The agent's `save_connection` and `test_connection` take a Server and a container too: they read
-    the same settings, and the agent is not shown the password. A container named without a Server is refused.
+    them instead, and can add a database that is on the Server but in no container. The form starts at the type's first
+    Access Level above `none`. The tab also lists the other Connections that go through the Server. A container removed
+    since the last check is left out. The agent's `save_connection` and `test_connection` take a Server and a container
+    too: they read the same settings, and the agent is not shown the password. A container named without a Server is
+    refused.
 29. A Connection through a Server opens a Server door when its MCP Server starts: a port the OS picks on `127.0.0.1`,
     whose traffic goes over SSH to the database. The door closes with that MCP Server. SSH connects only when the
     first program uses the door.
@@ -156,8 +167,8 @@ up to the Server's Access Level. Why the console runs the machine's own `ssh` is
 ### Agent
 
 33. The operator's chat gets Server tools: list, save, update, delete, trust and check a Server, read its workloads, run
-    a command on one, and read logs of, start, stop or restart a container. They sit with the Setup tools and reach the
-    same Sessions.
+    a command on one, and read logs of (the last 200 lines, or up to 5,000 when asked), start, stop or restart a
+    container. They sit with the Setup tools and reach the same Sessions.
 34. A new Server's Access Level is write. At `write` the agent may run any command and every container action. At `read`
     it may check the Server, trust its fingerprint, and read its workloads and container logs. Saving, testing or moving
     a Connection through the Server needs `write`. At `none` it reaches nothing, and sees the Server without its
@@ -171,7 +182,8 @@ up to the Server's Access Level. Why the console runs the machine's own `ssh` is
 
 37. Servers are the third area of the Health checks, every 30 minutes by default, with the same Off, retries, history,
     sleep handling and Desktop alerts as Connections ([diagnostics and health](diagnostics-and-health.md)). A Server
-    that never answered raises no alert. Checks the open page makes do not add to the history unless the status changed.
+    that never answered raises no alert, and the sidebar's Servers badge counts those failing their check. Checks the
+    open page makes do not add to the history unless the status changed.
 38. Settings that name no Servers interval read as every 30 minutes.
 
 ## Settled
@@ -351,7 +363,8 @@ name }` (logs only) or `{ kind: 'folder', path }` (a shell only); without one a 
 - **Add server**: a dialog with the fields of 1 and 2; the secret fields follow the sign-in picked. After saving it
   shows the fingerprint with Trust and Not now.
 - **One Server**: name, address and status, Check now, Ask the agent; tabs Overview, Specification, Workloads,
-  Databases, Terminal and Settings. A banner with the fingerprint and Trust while one waits; a changed one is a warning that names both.
+  Databases, Terminal and Settings. A banner with the fingerprint and Trust while one waits; a changed one is a warning
+  that names both.
 - **Settings tab**: the same fields as rows under Connection, Sign-in and Agent, with Save and Discard once something
   changed; the trusted fingerprint; Delete.
 

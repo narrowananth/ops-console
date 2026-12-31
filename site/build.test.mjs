@@ -117,7 +117,7 @@ test('the build writes every page, each dark, with the links Google asks of a ho
   assert.match(sitemap, /<loc>https:\/\/opsconsole\.org\/privacy\/<\/loc>/);
 });
 
-test('the docs are nine pages in three groups, with no diagrams', async () => {
+test('the docs are ten pages in three groups, with no diagrams', async () => {
   assert.deepEqual(
     DOCS.map(({ slug }) => slug),
     [
@@ -127,6 +127,7 @@ test('the docs are nine pages in three groups, with no diagrams', async () => {
       'repos-and-pull-requests',
       'monitor',
       'connections-and-integrations',
+      'servers',
       'settings-and-privacy',
       'troubleshooting',
     ],
@@ -181,6 +182,7 @@ test('the troubleshooting page lists messages by area, then how to report a prob
     "Administrator access won't turn on",
     "The agent can't read a folder (macOS)",
     "A Connector won't connect",
+    "A Server won't connect",
     'Report a problem',
     'FAQ',
   ]);
@@ -324,6 +326,18 @@ test('the Sessions page names Full access as the default Access mode and how a c
   assert.match(section(html, 'when-a-run-is-cut-off'), /5 seconds, 30 seconds, then 2 minutes/);
 });
 
+test('the Servers page covers adding one, its fingerprint, and the Access Levels the app offers', async () => {
+  await build();
+  const html = await page('/docs/servers/');
+  assert.match(section(html, 'add-a-server'), /ssh-keygen -lf/);
+  const form = await readFile(path.join(root, 'frontend', 'src', 'servers', 'server-form.tsx'), 'utf8');
+  const levels = [...form.matchAll(/value: AccessLevel\.\w+, label: '([^']+)'/g)].map(([, label]) => label);
+  assert.equal(levels.length, 3, 'the app offers three Access Levels');
+  const access = section(html, 'what-the-agent-may-do');
+  for (const level of levels) assert.ok(access.includes(`<td>${level}</td>`), `the table has ${level}`);
+  assert.match(access, /A new Server gets Full access/);
+});
+
 test('the privacy section says the console is local, names each provider, and that only GitHub hears from it', async () => {
   await build();
   const html = await page('/docs/settings-and-privacy/');
@@ -382,7 +396,7 @@ test('each docs page lists its sections on this page, each h3 under its h2, with
   );
 });
 
-test('the home page has one headline, the install tabs, the product window, six feature tiles and three platforms', async () => {
+test('the home page has one headline, the install tabs, the product window, seven feature tiles and three platforms', async () => {
   await build();
   const source = await readFile(path.join(root, 'shared', 'src', 'connectors.ts'), 'utf8');
   const block = source.slice(source.indexOf('export const CONNECTOR_NAMES'));
@@ -393,7 +407,11 @@ test('the home page has one headline, the install tabs, the product window, six 
   assert.doesNotMatch(home, /\{\{/, 'no placeholder is left');
   assert.match(home, /<figure class="shot" role="img" aria-label="[^"]+">/, 'the product window has a name');
   const tiles = [...home.matchAll(/<a class="tile" href="([^"]+)"><span class="tile-icon" aria-hidden="true"><svg/g)];
-  assert.equal(tiles.length, 6, 'six tiles, each with its icon');
+  assert.equal(tiles.length, 7, 'seven tiles, each with its icon');
+  assert.ok(
+    tiles.some(([, href]) => href === '/docs/servers/'),
+    'Servers has its tile',
+  );
   assert.equal(home.match(/<ul class="os">[\s\S]*?<\/ul>/)?.[0].match(/<li>/g)?.length, 3, 'three platforms');
   const install = await page('/docs/install/');
   const tabs = [...home.matchAll(/role="tabpanel" id="install-(\w+)"[^>]*data-copy-text="([^"]+)"/g)];

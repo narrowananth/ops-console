@@ -61,8 +61,8 @@ and diagrams.
     reads. Agent: the program takes it by its own syntax, `$name` on Codex and `/name` on Claude Code and Cursor. Every
     other skill in reach stays available.
 14. A typed name that matches several resolves Project, then Custom, then Built-in; one that matches none is a plain
-    message. A picked skill gone by the time of sending refuses with 404 `skill_not_found` ("skill not found"): no run
-    starts and the text stays.
+    message. A picked skill gone by the time of sending refuses with 404 `skill_not_found` ("no skill named <name>"): no
+    run starts and the text stays.
 15. A message starting `/ship` or `/steward` runs the console's own skill of that name, a Custom Skill first, then the
     Ops Console pack's `ship` when installed. With none the send is refused as not found, saying the console pushes and
     opens pull requests. Claude Code's bundled `ship` and `steward` never run from a message.

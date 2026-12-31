@@ -248,7 +248,7 @@ WebSocket, server to client (schemas in `shared/src/ws.ts`):
 - `backend/test/scheduler.test.ts`: 11 to 13. `backend/test/log-setups.test.ts`: the Local setup note in 7. `backend/test/perf-budget.test.ts`: the `/alerts` payload size.
 - `frontend/e2e/monitor-lists.spec.ts`: 52 to 62 (no Services menu, `?service=` ignored, no-code Alerts, Needs attention and the Low row, Scanning and Stop, source pick and reload, the code picker, status sentence and tabs, Query text, Suspicious badge, chip and search, pages of 100, a page that could not be read, Closed in order, the open Alert past the rows read, tab counts).
 - `frontend/e2e/triggers.spec.ts`: 66, 68 and 70 (Followed, Verify again, Fix stages, Retry, Cancel Fix, Stop). `frontend/e2e/prod-parity.spec.ts`: the freshness and merge notes in 60 and 64. `frontend/e2e/session-links.spec.ts`: an Alert Session links its Alert.
-- Not pinned by a test: the drawer's width, resize and close (63), the footer (66), row paging and "Load older" (60, 61), the count line (58), "N of M ok" (57) and the load, empty and error states (51, 62).
+- Not pinned by a test: the drawer's width, resize and close (63), the footer (66), the count line (58), "N of M ok" (57) and the load, empty and error states (51, 62).
 
 ## Rejected
 
