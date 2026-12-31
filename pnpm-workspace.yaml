@@ -38,6 +38,6 @@ overrides:
   "semver@>=7.7.0 <7.8.6": ^7.8.6
   # tar 8 needs node-gyp 13; @electron/rebuild asks for 12.
   "node-gyp@<13": ^13.2.0
-  "tar@>=7.0.0 <8.0.2": ^8.0.2
-  "minimatch@>=7.0.0 <11.0.8": ^11.0.8
+  "tar@>=7.0.0 <8.2.2": ^8.2.2
+  "minimatch@>=7.0.0 <11.0.25": ^11.0.25
   "esbuild@<0.24.3": ^0.25.12
