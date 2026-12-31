@@ -540,6 +540,20 @@ describe.runIf(process.platform === 'darwin')('Session browser while Chrome has 
     expect((await chrome.commands())[1]?.startsWith(copy)).toBe(true);
   });
 
+  it('leaves no Chrome starting from an unfinished copy when the console stops', async () => {
+    const version = '158.0.8127.108';
+    const chrome = await fakeChrome('Google Chrome', version, [version], null);
+    await writeFile(chrome.scanning, '');
+    const daemon = await startAgentDaemon({
+      modules: [BrowserModule.forRoot({ chromePath: chrome.executable, processes: async () => [] })],
+    });
+    const unfinished = path.join(daemon.dataDir, 'chrome', `${version}.partial`);
+    const starting = async () => (await commandLines()).some(({ command }) => command.includes(unfinished));
+    await until(starting, Boolean, 'the copy to be started');
+    await daemon.stop();
+    expect(await starting()).toBe(false);
+  });
+
   it('starts its own copy of the app, which no other Chrome links to, and drops it for the next version', async () => {
     const dataDir = await tempDir();
     const copyOf = (version: string) => path.join(dataDir, 'chrome', version, 'Google Chrome.app');

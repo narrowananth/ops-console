@@ -54,7 +54,7 @@ export async function chromeFrameworkMissing(executable: string): Promise<boolea
 const chromeCopies = (dataDir: string): string => path.join(dataDir, 'chrome');
 
 /** The copies being made, by where they go. */
-const copying = new Map<string, Promise<void>>();
+const copying = new Map<string, { made: Promise<void>; stop: AbortController }>();
 
 /** Where the console's copy of the Chrome app of `executable` goes; `null` for an executable it starts as it is. */
 async function copyPlace(executable: string, dataDir: string) {
@@ -76,17 +76,21 @@ export async function copyChrome(executable: string, dataDir: string): Promise<s
   if (place === null) return executable;
   const { app, folder, inFolder } = place;
   if (!existsSync(folder)) {
-    const partial = `${folder}.partial`;
-    const made =
-      copying.get(folder) ??
-      rm(partial, { recursive: true, force: true })
+    let copy = copying.get(folder);
+    if (copy === undefined) {
+      const partial = `${folder}.partial`;
+      const stop = new AbortController();
+      const { signal } = stop;
+      const made = rm(partial, { recursive: true, force: true })
         .then(() => mkdir(partial, { recursive: true }))
-        .then(() => execProgram('/bin/cp', ['-cRp', app, partial]))
-        .then(() => execProgram(path.join(partial, inFolder), ['--version'], { timeout: 120_000 }))
+        .then(() => execProgram('/bin/cp', ['-cRp', app, partial], { signal }))
+        .then(() => execProgram(path.join(partial, inFolder), ['--version'], { timeout: 120_000, signal }))
         .then(() => rename(partial, folder))
         .finally(() => copying.delete(folder));
-    copying.set(folder, made);
-    await made;
+      copy = { made, stop };
+      copying.set(folder, copy);
+    }
+    await copy.made;
   }
   return path.join(folder, inFolder);
 }
@@ -105,6 +109,16 @@ export async function ownChrome(executable: string, dataDir: string): Promise<st
     new Logger('browser').warn(`could not copy Chrome, so the original runs: ${String(error)}`),
   );
   return executable;
+}
+
+/**
+ * Ends the copies being made in this data folder, and the Chrome each may have started: the next daemon deletes an
+ * unfinished copy, and a Chrome still starting from it would lose its framework.
+ */
+export async function stopCopies(dataDir: string): Promise<void> {
+  const mine = [...copying].filter(([folder]) => path.dirname(folder) === chromeCopies(dataDir));
+  for (const [, { stop }] of mine) stop.abort();
+  await Promise.allSettled(mine.map(([, { made }]) => made));
 }
 
 /** Deletes the copies of the versions Chrome has since replaced. Only for when no Chrome of the console runs. */

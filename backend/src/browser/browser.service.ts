@@ -44,6 +44,7 @@ import {
   runningChromeVersions,
   runningProcesses,
   startFailure,
+  stopCopies,
 } from './browser-options';
 import { BrowserProfiles, cookieKey } from './browser-profiles';
 import { BrowserTab, type TabHooks } from './browser-tab';
@@ -165,7 +166,7 @@ export class BrowserService implements OnModuleInit, OnModuleDestroy {
   }
 
   async onModuleDestroy(): Promise<void> {
-    await Promise.all([...this.slots.values()].map((slot) => this.stop(slot)));
+    await Promise.all([...[...this.slots.values()].map((slot) => this.stop(slot)), stopCopies(this.dataDir)]);
   }
 
   chrome(): ChromeState {
