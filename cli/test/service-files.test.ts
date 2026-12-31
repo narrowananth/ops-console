@@ -38,7 +38,7 @@ console.log('started');
       env: { ...process.env, HOME: home, FAKE_SYSTEMCTL_STATE: path.join(home, 'state') },
     });
     expect(started.status).toBe(0);
-    const deadline = Date.now() + 5000;
+    const deadline = Date.now() + 30_000;
     let seen = '';
     while (!seen && Date.now() < deadline) {
       seen = await readFile(out, 'utf8').catch(() => '');

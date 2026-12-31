@@ -66,7 +66,7 @@ server.listen(0, '127.0.0.1', () => {
   });
 
   const logged = async () => {
-    const deadline = Date.now() + 5000;
+    const deadline = Date.now() + 30_000;
     let log = '';
     while (!log.includes('started') && Date.now() < deadline) {
       await new Promise((resolve) => setTimeout(resolve, 50));

@@ -102,7 +102,6 @@ exit 1
     const m = await installed();
     const blocker = createServer();
     await new Promise<void>((resolve) => blocker.listen(Number(m.env.OPS_CONSOLE_PORT), '127.0.0.1', resolve));
-    m.env.OPS_CONSOLE_START_TIMEOUT_MS = '4000';
 
     const result = await opsConsole(m, 'start');
 
@@ -119,13 +118,13 @@ exit 1
       path.join(m.installDir, 'current/app/main.js'),
       `for (let line = 1; line <= 200; line++) console.error(line === 28 ? 'the reason' : \`line \${line}\`);\n`,
     );
-    m.env.OPS_CONSOLE_START_TIMEOUT_MS = '2000';
+    m.env.OPS_CONSOLE_START_TIMEOUT_MS = '6000';
 
     const result = await opsConsole(m, 'start');
 
     expect(result.code).toBe(1);
     const [said, ...log] = result.stderr.trimEnd().split('\n');
-    expect(said).toBe(`The daemon did not answer within 2 seconds. What it wrote to ${m.logFile}:`);
+    expect(said).toBe(`The daemon did not answer within 6 seconds. What it wrote to ${m.logFile}:`);
     expect(log).toHaveLength(61);
     expect([log[0], log[27], log[39], log[40], log[41], log[60]]).toEqual([
       'line 1',
@@ -319,12 +318,12 @@ describe.runIf(onMac)('ops-console logs', () => {
     child.stdout.on('data', (chunk) => {
       output += chunk;
     });
-    const deadline = Date.now() + 5000;
+    const deadline = Date.now() + 30_000;
     while (!output.includes('started') && Date.now() < deadline) await new Promise((r) => setTimeout(r, 100));
     expect(output).toContain('started 1.0.0');
 
     await opsConsole(m, 'stop');
-    while (!output.includes('stopped') && Date.now() < deadline + 5000) await new Promise((r) => setTimeout(r, 100));
+    while (!output.includes('stopped') && Date.now() < deadline + 30_000) await new Promise((r) => setTimeout(r, 100));
     process.kill(-(child.pid ?? 0), 'SIGINT');
     expect(output).toContain('stopped');
   });

@@ -671,13 +671,15 @@ describe.skipIf(process.platform === 'win32')('a Server behind a scripted ssh', 
     const { id } = await add({ auth: 'agent' });
     await http.post(`/servers/${id}/checks`);
     const { db } = daemon.app.get<Store>(STORE);
-    const at = (ago: number) => new Date(Date.now() - ago).toISOString();
     const hour = 60 * 60_000;
+    // The start of an hour, so both are in the same stretch.
+    const threeDaysAgo = (Math.floor(Date.now() / hour) - 3 * 24) * hour;
+    const at = (after: number) => new Date(threeDaysAgo + after).toISOString();
     const old = { serverId: id, cpuPercent: 10 };
     db.insert(serverSamples)
       .values([
-        { ...old, at: at(3 * 24 * hour) },
-        { ...old, at: at(3 * 24 * hour + 1), cpuPercent: 30 },
+        { ...old, at: at(0) },
+        { ...old, at: at(1), cpuPercent: 30 },
       ])
       .run();
     const history = async (range = '') =>

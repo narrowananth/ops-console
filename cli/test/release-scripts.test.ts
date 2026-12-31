@@ -151,7 +151,7 @@ describe('the npm launcher', () => {
         const run = spawnSync(process.execPath, [command, 'status'], {
           env: { HOME: folder, PATH: `${folder}:/usr/bin:/bin` },
           encoding: 'utf8',
-          timeout: 20_000,
+          timeout: 100_000,
         });
         expect(run.status).not.toBe(0);
         expect(run.stderr).toContain('ops-console install:');

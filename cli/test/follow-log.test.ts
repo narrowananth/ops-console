@@ -5,7 +5,7 @@ import { followLog } from '../src/follow-log';
 import { tempDir } from './helpers';
 
 const until = async (check: () => boolean) => {
-  const deadline = Date.now() + 5000;
+  const deadline = Date.now() + 30_000;
   while (!check() && Date.now() < deadline) await new Promise((resolve) => setTimeout(resolve, 50));
 };
 

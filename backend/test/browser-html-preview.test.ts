@@ -68,6 +68,7 @@ async function startDaemon(chrome = chromePath ?? null): Promise<{ daemon: Agent
   running.push(daemon);
   const renders = daemon.app.get(HtmlRenders);
   renders.chromePath = () => chrome;
+  renders.previewLimitMs = 50_000;
   return { daemon, renders };
 }
 

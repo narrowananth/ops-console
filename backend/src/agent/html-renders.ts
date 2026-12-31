@@ -32,7 +32,6 @@ const MIN_PREVIEW_WIDTH = 240;
 const MAX_PREVIEW_WIDTH = 1600;
 const MAX_CONCURRENT_BROWSERS = 2;
 const MEASURE_TIMEOUT_MS = 6000;
-const PREVIEW_TIMEOUT_MS = 20_000;
 const MAX_CONSOLE_MESSAGES = 50;
 /** The page's height as its frame reports it, run in the page. */
 const PAGE_HEIGHT =
@@ -405,6 +404,8 @@ export class HtmlRenders {
   private readonly places = new Places();
   /** The Chrome to use; tests set one, or none to skip measuring. */
   chromePath: () => string | null = () => findChrome();
+  /** The longest a preview may take; tests set a longer one, for a busy machine. */
+  previewLimitMs = 20_000;
 
   constructor(
     @Inject(DATA_DIR) private readonly dataDir: string,
@@ -695,8 +696,8 @@ export class HtmlRenders {
       {
         width,
         scheme: input.appearance ?? 'dark',
-        limitMs: PREVIEW_TIMEOUT_MS,
-        late: new HtmlRenderRefusal('The preview took longer than 20 seconds.'),
+        limitMs: this.previewLimitMs,
+        late: new HtmlRenderRefusal(`The preview took longer than ${this.previewLimitMs / 1000} seconds.`),
       },
       async (page) => {
         page.on('console', (message) => {
