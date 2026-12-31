@@ -104,6 +104,8 @@ export async function machine(release: string, port: number): Promise<Machine> {
       FAKE_OPEN_RECORD: openRecord,
       // No Desktop app, whatever this machine has installed.
       OPS_CONSOLE_DESKTOP_APP: '',
+      // Nor a Chrome: a daemon on macOS copies the one it finds as it starts.
+      OPS_CONSOLE_CHROME_PATH: path.join(home, 'no-chrome'),
       FAKE_UNAME_S: 'Darwin',
       FAKE_UNAME_M: 'arm64',
     },

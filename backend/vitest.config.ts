@@ -29,6 +29,9 @@ const shared = {
   env: {
     // Test Repos name a GitHub origin for its host and slug; git reaches only local remotes, never the network.
     GIT_ALLOW_PROTOCOL: 'file',
+    // The console gives every agent run these, and a test run started by an agent must not pass them on to the daemon.
+    NO_PROXY: '',
+    no_proxy: '',
     ...(process.platform === 'win32' ? windowsEnv() : {}),
   },
 };
