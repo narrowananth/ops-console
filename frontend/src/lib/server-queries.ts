@@ -4,16 +4,22 @@ import {
   type CreateServer,
   type CreateServerTerminal,
   connectionSchema,
+  type EditConnection,
   type Server,
   type ServerRange,
   ServerTerminalKind,
+  serverAdminSchema,
   serverDatabaseListSchema,
   serverHistorySchema,
   serverListSchema,
   serverSchema,
   serverTerminalListSchema,
   serverTerminalSchema,
+  serverUpdateRunSchema,
+  serverUpdatesSchema,
   serverWorkloadsSchema,
+  type UpdateAction,
+  UpdateRunState,
   type UpdateServer,
   type WorkloadAction,
 } from '@ops-console/shared';
@@ -27,11 +33,17 @@ const serverBody = z.object({ data: serverSchema });
 const terminalBody = z.object({ data: serverTerminalSchema });
 const connectionBody = z.object({ data: connectionSchema });
 const workloadsBody = z.object({ data: serverWorkloadsSchema });
+const adminBody = z.object({ data: serverAdminSchema });
+const updatesBody = z.object({ data: serverUpdatesSchema });
+const updateRunBody = z.object({ data: serverUpdateRunSchema.nullable() });
 
 /** An open Server reads itself again this often. */
 const CHECK_MS = 30_000;
 /** The daemon keeps one reading of a Server's load a minute. */
 const HISTORY_MS = 60_000;
+/** How often a page reads an install that is under way, and looks for one the agent started. */
+const RUN_MS = 3_000;
+const RUN_IDLE_MS = 30_000;
 
 const at = (id: string) => `/servers/${encodeURIComponent(id)}`;
 
@@ -86,6 +98,17 @@ export const useTrustServer = () =>
     apiSend('POST', `${at(id)}/trust`, { fingerprint }, serverBody),
   );
 
+/** Restarts the machine itself. */
+export const useRestartServer = (id: string) =>
+  useServerChange<undefined>(() => apiSend('POST', `${at(id)}/restart`, undefined, serverBody));
+
+/** Tries what takes an administrator, which `sudo` writes to the Server's log, so only a press of a button does. */
+export function useServerAdmin(id: string) {
+  return useMutation({
+    mutationFn: () => apiGet(`${at(id)}/admin`, adminBody).then((body) => body.data),
+  });
+}
+
 export const useContainerAction = (id: string) =>
   useServerChange(({ container, action }: { container: string; action: ContainerAction }) =>
     apiSend('POST', `${at(id)}/containers/${encodeURIComponent(container)}/actions`, { action }, serverBody),
@@ -118,6 +141,30 @@ export function useConnectDatabase(id: string) {
       void client.invalidateQueries({ queryKey: queryKeys.connections });
       void client.invalidateQueries({ queryKey: ['server-databases', id] });
     },
+  });
+}
+
+/** Saves a change to a Connection once one read with it works, or as it is when `check` is off. */
+export function useEditConnection(connectionId: string) {
+  const client = useQueryClient();
+  return useMutation({
+    mutationFn: (body: EditConnection) =>
+      apiSend('PATCH', `/connections/${encodeURIComponent(connectionId)}`, body, connectionBody),
+    onSuccess: () => {
+      void client.invalidateQueries({ queryKey: queryKeys.connections });
+      // The rows name the Connection that reaches each database.
+      void client.invalidateQueries({ queryKey: ['server-databases'] });
+    },
+  });
+}
+
+/** Connects again and checks; the Connection's new status is the answer. */
+export function useReconnect() {
+  const client = useQueryClient();
+  return useMutation({
+    mutationFn: (connectionId: string) =>
+      apiSend('POST', `/connections/${encodeURIComponent(connectionId)}/checks`, undefined, z.unknown()),
+    onSettled: () => void client.invalidateQueries({ queryKey: queryKeys.connections }),
   });
 }
 
@@ -193,5 +240,55 @@ export function useWorkloadAction(id: string) {
   return useMutation({
     mutationFn: (action: WorkloadAction) => apiSend('POST', `${at(id)}/workloads/actions`, action, z.unknown()),
     onSettled: () => void client.invalidateQueries({ queryKey: workloadsKey(id) }),
+  });
+}
+
+const updatesKey = (id: string) => ['server-updates', id];
+const updateRunKey = (id: string) => ['server-update-run', id];
+
+/**
+ * What waits to be installed. Listing it can take a minute on macOS, so only the tab that shows it does: when it opens,
+ * and when the Server is back.
+ */
+export function useServerUpdates(id: string, enabled: boolean) {
+  return useQuery({
+    queryKey: updatesKey(id),
+    queryFn: () => apiGet(`${at(id)}/updates`, updatesBody).then((body) => body.data),
+    staleTime: 0,
+    retry: false,
+    enabled,
+  });
+}
+
+/** The last refresh or install, read again and again while it runs; what waits is listed anew when it ends. */
+export function useServerUpdateRun(id: string, enabled: boolean) {
+  const client = useQueryClient();
+  const read = useQuery({
+    queryKey: updateRunKey(id),
+    queryFn: () => apiGet(`${at(id)}/updates/run`, updateRunBody).then((body) => body.data),
+    refetchInterval: ({ state }) => (state.data?.state === UpdateRunState.Running ? RUN_MS : RUN_IDLE_MS),
+    staleTime: 0,
+    retry: false,
+    enabled,
+  });
+  const running = read.data?.state === UpdateRunState.Running;
+  const ran = useRef(false);
+  useEffect(() => {
+    if (ran.current && !running) void client.invalidateQueries({ queryKey: updatesKey(id) });
+    ran.current = running;
+  }, [client, id, running]);
+  return read;
+}
+
+export function useStartUpdate(id: string) {
+  const client = useQueryClient();
+  return useMutation({
+    mutationFn: (action: UpdateAction) =>
+      apiSend('POST', `${at(id)}/updates`, { action }, updateRunBody).then((body) => body.data),
+    onSuccess: (run) => {
+      client.setQueryData(updateRunKey(id), run);
+      // A short one has ended already.
+      if (run?.state !== UpdateRunState.Running) void client.invalidateQueries({ queryKey: updatesKey(id) });
+    },
   });
 }

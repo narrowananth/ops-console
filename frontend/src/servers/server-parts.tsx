@@ -13,6 +13,9 @@ const SLOW_TICK_MS = 10_000;
 
 export const isOnline = (server: Server): boolean => server.status === HealthStatus.Ok;
 
+/** It answers, and is not about to go down for a restart. */
+export const isReady = (server: Server): boolean => isOnline(server) && server.restarting_since === null;
+
 /** `deploy@203.0.113.7:2222`, with the parts the operator gave. */
 export const addressOf = ({ user, address, port }: Server): string =>
   `${user === null ? '' : `${user}@`}${address}${port === null ? '' : `:${port}`}`;
@@ -25,8 +28,10 @@ const STATUS: Record<HealthStatus, { word: string; dot: string; text: string }> 
   [HealthStatus.Checking]: { word: 'Checking', dot: 'bg-warn animate-pulse', text: 'text-neutral-700' },
 };
 
+const RESTARTING = { word: 'Restarting', dot: 'bg-warn animate-pulse', text: 'text-warn' };
+
 export function ServerStatus({ server }: { server: Server }) {
-  const { word, dot, text } = STATUS[server.status];
+  const { word, dot, text } = server.restarting_since === null ? STATUS[server.status] : RESTARTING;
   return (
     <span className={`inline-flex flex-none items-center gap-1.5 text-xs font-semibold ${text}`}>
       <span aria-hidden className={`size-2 flex-none rounded-full ${dot}`} />

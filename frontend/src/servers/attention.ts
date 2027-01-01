@@ -15,7 +15,7 @@ export type Concern = {
   title: string;
   text: string;
   /** The tab that shows it, when one does. */
-  tab: Extract<ServerTab, 'specification' | 'workloads'> | null;
+  tab: Extract<ServerTab, 'specification' | 'workloads' | 'updates'> | null;
   /** What Ask the agent fills in. */
   prompt: string;
 };
@@ -155,7 +155,7 @@ function restart({ restart_needed: needed }: ServerOverview): Concern | null {
     tone: 'warn',
     title: 'A restart is needed',
     text: 'An installed update takes effect after the machine restarts.',
-    tab: 'specification',
+    tab: 'updates',
     prompt: 'an update waits for a restart. Tell me which one, and what stops for how long if I restart it now.',
   };
 }
@@ -166,8 +166,8 @@ function updates({ updates: waiting }: ServerOverview): Concern | null {
     id: 'updates',
     tone: 'info',
     title: `${plural(waiting, 'update')} waiting`,
-    text: 'Packages the system can install now.',
-    tab: 'specification',
+    text: 'The system can install them now.',
+    tab: 'updates',
     prompt:
       'list the updates that wait, the security ones first, and tell me which could break something. Install nothing yet.',
   };

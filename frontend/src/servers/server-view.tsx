@@ -10,11 +10,13 @@ import { DatabasesTab } from './databases-tab';
 import { uptime } from './figures';
 import { FingerprintBanner } from './fingerprint';
 import { OverviewTab } from './overview-tab';
+import { RestartServer } from './restart-server';
 import { Ago, AskAgent, addressOf, Failure, isOnline, ServerStatus } from './server-parts';
 import type { OpenTab, ServerTab } from './server-tabs';
 import { SettingsTab } from './settings-tab';
 import { SpecificationTab } from './specification-tab';
 import { TerminalTab } from './terminal-tab';
+import { UpdatesTab } from './updates-tab';
 import { WorkloadsTab } from './workloads-tab';
 
 const TABS: { id: ServerTab; label: string }[] = [
@@ -22,6 +24,7 @@ const TABS: { id: ServerTab; label: string }[] = [
   { id: 'specification', label: 'Specification' },
   { id: 'workloads', label: 'Workloads' },
   { id: 'databases', label: 'Databases' },
+  { id: 'updates', label: 'Updates' },
   { id: 'terminal', label: 'Terminal' },
   { id: 'settings', label: 'Settings' },
 ];
@@ -110,12 +113,19 @@ function OpenServer({ server }: { server: Server }) {
                   <ReconnectIcon />
                 </span>
               </IconButton>
+              <RestartServer server={server} />
               <AskAgent
                 prompt={`On the Server ${server.name}: why is it slow? Look at its load, memory, disks and containers, and tell me what you find.`}
               />
             </div>
-            {!isOnline(server) && server.seen_fingerprint === null && server.status_detail && (
-              <Failure>{server.status_detail}</Failure>
+            {server.restarting_since !== null ? (
+              <p role="status" className="m-0 text-xs text-neutral-700">
+                Restarting since <Ago at={server.restarting_since} />. This page follows it until it is back.
+              </p>
+            ) : (
+              !isOnline(server) &&
+              server.seen_fingerprint === null &&
+              server.status_detail && <Failure>{server.status_detail}</Failure>
             )}
             {checks.error && <Failure>The check could not run: {checks.error.message}</Failure>}
             <div
@@ -149,6 +159,7 @@ function OpenServer({ server }: { server: Server }) {
         {current === 'specification' && <SpecificationTab server={server} onTab={open} />}
         {current === 'workloads' && <WorkloadsTab server={server} onTab={open} />}
         {current === 'databases' && <DatabasesTab server={server} />}
+        {current === 'updates' && <UpdatesTab server={server} />}
         {current === 'terminal' && <TerminalTab server={server} wide={wide} onWide={setWide} />}
         {current === 'settings' && <SettingsTab server={server} />}
       </div>

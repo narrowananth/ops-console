@@ -1,25 +1,15 @@
-import {
-  AccessLevel,
-  CONNECTION_CATALOG,
-  type ConfigField,
-  type ConnectionType,
-  catalogEntry,
-  portField,
-  type Server,
-  type ServerDatabase,
-  throughServer,
-} from '@ops-console/shared';
+import { type Connection, catalogEntry, HealthStatus, type Server, type ServerDatabase } from '@ops-console/shared';
 import { useState } from 'react';
-import { Button } from '../components/ui/button';
-import { ConfirmDialog } from '../components/ui/confirm-dialog';
-import { Dropdown } from '../components/ui/dropdown';
+import { Button, Spinner } from '../components/ui/button';
 import { Empty } from '../components/ui/empty';
-import { PlusIcon } from '../components/ui/icons';
+import { IconButton } from '../components/ui/icon-button';
+import { PencilIcon, PlusIcon, ReconnectIcon } from '../components/ui/icons';
 import { useConnections } from '../lib/queries';
-import { useConnectDatabase, useServerDatabases } from '../lib/server-queries';
+import { useReconnect, useServerDatabases } from '../lib/server-queries';
 import { ascending } from '../lib/sort';
+import { ConnectDialog, EditDialog } from './database-dialogs';
 import { Mark } from './marks';
-import { AskIcon, Block, CARD, Column, Failure, FIELD, Field, Pill } from './server-parts';
+import { AskIcon, Block, CARD, Column, Failure, Pill, type Tone } from './server-parts';
 
 /** The databases on the Server, and the Connections that reach them through it. */
 export function DatabasesTab({ server }: { server: Server }) {
@@ -77,7 +67,10 @@ export function DatabasesTab({ server }: { server: Server }) {
                   </div>
                 </div>
                 {database.connection !== null ? (
-                  <Reached connection={database.connection} />
+                  <Reached
+                    name={database.connection}
+                    connection={through.find(({ name }) => name === database.connection)}
+                  />
                 ) : (
                   <Button
                     className="px-2.5 py-1 text-xs"
@@ -102,7 +95,7 @@ export function DatabasesTab({ server }: { server: Server }) {
                   {catalogEntry(one.type).name}
                   {one.container && ` · container ${one.container}`}
                 </span>
-                <Reached connection={one.name} />
+                <Reached name={one.name} connection={one} />
               </li>
             ))}
           </ul>
@@ -118,158 +111,62 @@ export function DatabasesTab({ server }: { server: Server }) {
 const LIST = `m-0 list-none divide-y divide-line overflow-hidden p-0 ${CARD}`;
 const ITEM = 'flex flex-wrap items-center gap-x-3 gap-y-2 px-4 py-3 text-[13px]';
 
-function Reached({ connection }: { connection: string }) {
-  return (
-    <span className="flex items-center gap-3 text-xs">
-      <Pill tone="ok">Connected</Pill>
-      <span className="font-mono">{connection}</span>
-      <AskIcon prompt={`Use the Connection ${connection}. `} about={connection} />
-    </span>
-  );
-}
-
-const ACCESS_LABEL: Record<AccessLevel, string> = {
-  [AccessLevel.None]: 'No access',
-  [AccessLevel.Read]: 'Read only',
-  [AccessLevel.Write]: 'Read and write',
+const STATUS: Record<HealthStatus, { label: string; tone: Tone }> = {
+  [HealthStatus.Ok]: { label: 'Connected', tone: 'ok' },
+  [HealthStatus.Auth]: { label: 'Sign-in failed', tone: 'bad' },
+  [HealthStatus.Fail]: { label: 'Not connected', tone: 'bad' },
+  [HealthStatus.Off]: { label: 'Not checked', tone: 'idle' },
+  [HealthStatus.Checking]: { label: 'Checking', tone: 'info' },
 };
 
-const TYPES = ascending(
-  CONNECTION_CATALOG.filter((entry) => throughServer(entry.id)),
-  (entry) => entry.name,
-).map((entry) => ({ value: entry.id, label: entry.name }));
-
-/** A Connection's name takes fewer characters than a Server's. */
-const plain = (text: string) =>
-  text
-    .replace(/[^A-Za-z0-9.-]+/g, '-')
-    .replace(/^[-.]+|[-.]+$/g, '')
-    .toLowerCase();
-
-/** What the form starts with: the container's own settings, or the usual port of a database outside one. */
-function initialConfig(type: ConnectionType, database: ServerDatabase | null): Record<string, string> {
-  if (database) return { user: database.user ?? '', database: database.database ?? '' };
-  const port = portField(type);
-  return { host: '127.0.0.1', ...(port ? { [port]: String(catalogEntry(type).local?.ports[0] ?? '') } : {}) };
-}
-
-/** The typed fields as the Connection's config; an empty one is left to its default. */
-function configOf(fields: ConfigField[], typed: Record<string, string>): Record<string, unknown> {
-  return Object.fromEntries(
-    fields.flatMap(({ key, kind }): [string, unknown][] => {
-      const value = (typed[key] ?? '').trim();
-      if (value === '') return [];
-      if (kind === 'number') return [[key, Number(value)]];
-      return [[key, kind === 'list' ? value.split(/[\s,]+/) : value]];
-    }),
+/** The Connection that reaches a database, with how its last check went; `connection` is missing until they are read. */
+function Reached({ name, connection }: { name: string; connection?: Connection }) {
+  const reconnect = useReconnect();
+  const failure =
+    reconnect.error?.message ??
+    (connection && STATUS[connection.status].tone === 'bad' ? connection.status_detail : null);
+  return (
+    <>
+      <span className="flex items-center gap-1 text-xs">
+        {connection && <Pill tone={STATUS[connection.status].tone}>{STATUS[connection.status].label}</Pill>}
+        <span className="mx-2 font-mono">{name}</span>
+        {connection && (
+          <Change
+            connection={connection}
+            reconnecting={reconnect.isPending}
+            onReconnect={() => reconnect.mutate(connection.id)}
+          />
+        )}
+        <AskIcon prompt={`Use the Connection ${name}. `} about={name} />
+      </span>
+      {failure && (
+        <div className="basis-full">
+          <Failure>{failure}</Failure>
+        </div>
+      )}
+    </>
   );
 }
 
-function ConnectDialog({
-  server,
-  database,
-  onClose,
+function Change({
+  connection,
+  reconnecting,
+  onReconnect,
 }: {
-  server: Server;
-  database: ServerDatabase | null;
-  onClose: () => void;
+  connection: Connection;
+  reconnecting: boolean;
+  onReconnect: () => void;
 }) {
-  const connect = useConnectDatabase(server.id);
-  const [type, setType] = useState<ConnectionType>(database?.type ?? 'postgres');
-  const entry = catalogEntry(type);
-  const [name, setName] = useState(plain(`${server.name}-${database?.container ?? type}`));
-  const [typed, setTyped] = useState(() => initialConfig(type, database));
-  const [secret, setSecret] = useState('');
-  const levels = entry.access.filter((level) => level !== AccessLevel.None);
-  const [access, setAccess] = useState<AccessLevel>(levels[0] ?? AccessLevel.None);
-  // A container is found by its name, so its address and port are not asked for.
-  const fields = database ? entry.fields.filter(({ key }) => key !== 'host' && key !== portField(type)) : entry.fields;
-  const pick = (next: ConnectionType) => {
-    setType(next);
-    setTyped(initialConfig(next, null));
-    setName(plain(`${server.name}-${next}`));
-    setAccess(catalogEntry(next).access.find((level) => level !== AccessLevel.None) ?? AccessLevel.None);
-  };
-  const save = () =>
-    connect.mutate(
-      {
-        type,
-        name: name.trim(),
-        config: configOf(fields, typed),
-        access,
-        ...(database ? { container: database.container } : {}),
-        ...(secret === '' ? {} : { secret }),
-      },
-      { onSuccess: onClose },
-    );
+  const [editing, setEditing] = useState(false);
   return (
-    <ConfirmDialog
-      title={database ? `Connect ${database.container}` : 'Connect a database'}
-      action="Connect"
-      pending={connect.isPending}
-      disabled={name.trim() === ''}
-      error={connect.error?.message}
-      onConfirm={save}
-      onCancel={onClose}
-    >
-      <form
-        className="flex flex-col gap-3"
-        onSubmit={(event) => {
-          event.preventDefault();
-          if (!connect.isPending && name.trim() !== '') save();
-        }}
-      >
-        <p className="m-0 text-xs">The console reads from it once and saves it only when that works.</p>
-        {!database && (
-          <div className="flex flex-col gap-1 text-xs">
-            <span className="font-semibold text-text">Type</span>
-            <Dropdown label="Type" value={type} options={TYPES} onChange={pick} searchable />
-          </div>
-        )}
-        <Field label="Connection name">
-          <input
-            autoComplete="off"
-            spellCheck={false}
-            value={name}
-            onChange={(event) => setName(event.target.value)}
-            className={FIELD}
-          />
-        </Field>
-        {fields.map((field) => (
-          <Field key={field.key} label={field.label}>
-            <input
-              autoComplete="off"
-              spellCheck={false}
-              value={typed[field.key] ?? ''}
-              placeholder={field.placeholder}
-              onChange={(event) => setTyped({ ...typed, [field.key]: event.target.value })}
-              className={FIELD}
-            />
-          </Field>
-        ))}
-        <Field
-          label={entry.secret.label}
-          hint={database?.password_found ? "Leave it empty to use the one in the container's settings." : undefined}
-        >
-          <input
-            type="password"
-            autoComplete="new-password"
-            value={secret}
-            onChange={(event) => setSecret(event.target.value)}
-            className={FIELD}
-          />
-        </Field>
-        <div className="flex flex-col gap-1 text-xs">
-          <span className="font-semibold text-text">Access Level</span>
-          <Dropdown
-            label="Access Level"
-            value={access}
-            options={levels.map((level) => ({ value: level, label: ACCESS_LABEL[level] }))}
-            onChange={setAccess}
-          />
-        </div>
-        <button type="submit" hidden />
-      </form>
-    </ConfirmDialog>
+    <>
+      <IconButton label={`Reconnect ${connection.name}`} disabled={reconnecting} onClick={onReconnect}>
+        {reconnecting ? <Spinner /> : <ReconnectIcon />}
+      </IconButton>
+      <IconButton label={`Edit ${connection.name}`} onClick={() => setEditing(true)}>
+        <PencilIcon />
+      </IconButton>
+      {editing && <EditDialog connection={connection} onClose={() => setEditing(false)} />}
+    </>
   );
 }

@@ -11,7 +11,7 @@ import {
   readProcListeners,
 } from '../src/common/listeners';
 import { familyOf, parseCimTable, processTable } from '../src/processes/process-tree';
-import { tempDir } from './helpers';
+import { tempDir, writeScannedScript } from './helpers';
 
 describe('listening sockets on Linux and Windows', () => {
   it("reads ss's lines, with each process `ss` can name and the address as lsof writes it", () => {
@@ -55,9 +55,7 @@ describe('listening sockets on Linux and Windows', () => {
 
   it.runIf(process.platform !== 'win32')('reads lsof where Linux has no ss on the PATH', async () => {
     const bin = await tempDir('no-ss-');
-    await writeFile(path.join(bin, 'lsof'), "#!/bin/sh\nprintf 'p812\\ncpostgres\\nn127.0.0.1:5432\\n'\n", {
-      mode: 0o755,
-    });
+    await writeScannedScript(path.join(bin, 'lsof'), "printf 'p812\\ncpostgres\\nn127.0.0.1:5432\\n'");
     const saved = process.env.PATH;
     process.env.PATH = bin;
     try {

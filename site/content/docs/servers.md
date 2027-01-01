@@ -1,6 +1,6 @@
 # Servers
 
-A Server is a machine you reach over SSH, such as a box at home or a cloud VM. See how it does and what runs on it, open terminals there, and let the agent work on it.
+A Server is a machine you reach over SSH, such as a box at home or a cloud VM. See how it does and what runs on it, open terminals there, restart it, install its updates, and let the agent work on it.
 
 The console runs your own `ssh` and reads `~/.ssh/config`, so a machine that opens in your terminal opens here too. Nothing is installed on the Server.
 
@@ -42,7 +42,7 @@ Click a Server to open it. The page checks the machine every 30 seconds while it
 
 The Specification tab lists the machine itself: system, processor, memory, storage and network, with temperatures and waiting updates where the machine tells.
 
-The numbers come from Linux and macOS. A Mac gives no temperatures. A Windows machine shows as online with no numbers or workloads, and its Terminal works.
+The numbers come from Linux, macOS and Windows. A Mac gives no temperatures. A Windows machine gives CPU, memory, disks, network, programs and updates, but no specification or workloads.
 
 ## Workloads, logs and Restart
 
@@ -59,7 +59,36 @@ The Workloads tab lists what runs on the machine. Pick a kind at the top to see 
 
 Logs opens the last 300 lines and follows new ones. Stop and Restart ask first.
 
-Starting or stopping a service needs root, or a user whose `sudo` asks for no password. Otherwise run the command in the Terminal tab, where you can type the password.
+Starting or stopping a service needs an administrator. See [Administrator password](#administrator-password).
+
+## Administrator password
+
+Restarts, updates, services and the agent's `sudo` commands need an administrator.
+
+- On Linux and macOS, sign in as root or as a user who may use `sudo`. When `sudo` asks for a password, the console answers with the one you save under Settings › Administrator. Leave it empty to use the password the Server signs in with.
+- On Windows, sign in as a user who is an administrator.
+
+Press Check next to Administrator rights to see whether it works. It changes nothing on the machine. The password is kept in the Keychain.
+
+## Restart the machine
+
+Press Restart at the top of the Server's page and confirm. The page shows Restarting and follows the machine until it answers again. Programs that do not start by themselves stay down.
+
+## Updates
+
+The Updates tab lists the package, system and kernel updates that wait, and says when a restart is needed.
+
+| System | Updates come from |
+| ------ | ----------------- |
+| Linux | apt, dnf, yum, zypper, pacman or apk |
+| macOS | Software Update and Homebrew |
+| Windows | Windows Update |
+
+1. Press Check for updates to have the machine look again.
+2. Press Install and confirm. Everything in the list is installed.
+3. Press Restart if the tab says one is needed. An install never restarts the machine.
+
+The install runs on the machine itself, so you can close the page. Last run shows its log and how it ended. Moving to a new release, such as the next Ubuntu or macOS, is not part of this.
 
 ## Terminals
 
@@ -75,7 +104,11 @@ The Databases tab lists the databases it finds in the Server's containers.
 2. Check the fields. Leave the password empty to use the one in the container's settings.
 3. Pick an Access Level and save.
 
-The console reads the database once and saves the [Connection](/docs/connections-and-integrations/#databases) only if that works. Every query then goes through SSH, so the database's port can stay closed to the network. MongoDB, cloud databases and database files cannot be reached this way.
+The console reads the database once and saves the [Connection](/docs/connections-and-integrations/#databases) only if that works. Every query then goes through SSH, so the database's port can stay closed to the network.
+
+Reconnect starts a saved Connection again and checks it. Edit changes its name, settings, password or Access Level, and saves only when the database answers. If it does not, you see why and can press Save anyway.
+
+MongoDB, cloud databases and database files cannot be reached this way.
 
 ## What the agent may do
 
@@ -83,8 +116,8 @@ Pick the Access Level when you add the Server, or later in its Settings tab. You
 
 | Access Level | The agent may |
 | ------------ | ------------- |
-| Full access | Run any command there, start and stop workloads, and save its databases as Connections, without asking |
-| Read only | Check the Server, list its workloads and read container logs |
+| Full access | Run any command there, with `sudo` too, start and stop workloads, restart the machine, install updates, and save its databases as Connections, without asking |
+| Read only | Check the Server, list its workloads and waiting updates, and read container logs |
 | No access | Not use it. Only you can |
 
 <div class="callout warn">
@@ -103,7 +136,7 @@ For a desktop alert when a Server fails or recovers, turn on Alert when a connec
 
 ## Change or delete a Server
 
-The Server's Settings tab changes its name, address, sign-in and Access Level. A new address or port asks you to trust the fingerprint again and clears the trends.
+The Server's Settings tab changes its name, address, sign-in, administrator password and Access Level. A new address or port asks you to trust the fingerprint again and clears the trends.
 
 Delete server makes the console forget the Server with its stored sign-in, history and terminals. The machine is not touched. If Connections go through the Server, delete those first.
 

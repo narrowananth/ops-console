@@ -8,6 +8,7 @@ import {
   createConnectionSchema,
   createServerSchema,
   ServerAuth,
+  UpdateAction,
   updateServerSchema,
 } from '@ops-console/shared';
 import { z } from 'zod';
@@ -56,6 +57,9 @@ const serverFields = {
   key_path: createServerSchema.shape.key_path.describe('For key_file: absolute, or from ~/'),
   secret: secret.describe('For password or key: a `{{secret:<n>}}` placeholder, or what the operator already wrote'),
   passphrase: secret.describe("The key's passphrase, as a `{{secret:<n>}}` placeholder"),
+  admin_password: secret.describe(
+    "What sudo asks the Server's user for, as a `{{secret:<n>}}` placeholder. Left out: the password it signs in with, where it has one",
+  ),
 };
 
 const check = z
@@ -148,6 +152,15 @@ const setupToolSchemas = {
     name: z.string().describe('The Server, as list_servers names it'),
     command: z.string().min(1).describe("Run by the login shell of the Server's user, with nothing on its input"),
     timeout_s: z.number().int().min(1).max(RUN_LIMIT_S).optional().describe('60 unless set'),
+  }),
+  server_restart: z.object({ name: z.string().describe('The Server, as list_servers names it') }),
+  server_updates: z.object({ name: z.string().describe('The Server, as list_servers names it') }),
+  server_install_updates: z.object({
+    name: z.string().describe('The Server, as list_servers names it'),
+    action: z
+      .enum(UpdateAction)
+      .optional()
+      .describe('install (the default): every waiting update. refresh: only ask the sources what is new'),
   }),
   server_container: z.object({
     name: z.string().describe('The Server, as list_servers names it'),
@@ -276,7 +289,9 @@ ${keychainImport(os)}
 - A database URL (${urlSchemes()}) gives the type, host, port, database and user. An MCP Server URL (https://.../mcp) is added with add_mcp_server, then signed in with authenticate_mcp_server. The operator finishes a sign-in in the browser.
 - A Server is a machine the console reaches over SSH. The operator adds one on the Servers page or by asking you: save_server takes the name, the address and how to sign in. Leave auth out when \`ssh <address>\` already works on this machine; ask for a password or passphrase with request_secret.
 - A new Server waits for its fingerprint. Show the operator the seen_fingerprint that save_server or check_server returns and ask whether it is the one of their Server. Call trust_server only after they say yes. When a check says the fingerprint changed, say so and do the same; never trust one on your own.
-- To answer a question about a Server ("why is the app slow?"), call check_server for its CPU, memory, disk, busiest programs and containers, server_workloads for its Kubernetes, Terraform, services, PM2 apps and open ports, then server_run and server_container for the rest. Act on a Server only with these tools, not with ssh in the shell. The Access Level says what you may do there: write is everything, read is check_server, server_workloads and container logs, none is nothing. sudo works only without a password.
+- To answer a question about a Server ("why is the app slow?"), call check_server for its CPU, memory, disk, busiest programs and containers, server_workloads for its Kubernetes, Terraform, services, PM2 apps and open ports, then server_run and server_container for the rest. Act on a Server only with these tools, not with ssh in the shell. The Access Level says what you may do there: write is everything, read is check_server, server_workloads, server_updates and container logs, none is nothing.
+- server_run runs as the Server's user. Put sudo, without -n, before what takes an administrator: the console answers its password prompt, so run the command yourself and do not hand it to the operator. When sudo says it has no password or the wrong one, ask for it with request_secret, pass it to update_server as admin_password, read admin in the answer, and run the command again. On Windows a command runs as an administrator when the user is one.
+- Restart a Server with server_restart, which waits until it is back, and not with a reboot command. Update its packages, system and kernel with server_updates and server_install_updates, whatever its system; the install goes on by itself when your call ends. Neither moves a Linux machine to the next release of its distribution. Tell the operator when a restart is needed, and restart only when they asked for it or say yes, and never while an install runs: everything on the machine stops meanwhile.
 - A database on a Server becomes a Connection with save_connection and server, the Server's name. For one in a container pass container too and an empty config: the console reads the port, user, database and password from the container itself, so never print them with server_run. Give only what the operator says is different. Without a container, host and port are the ones the Server itself reaches it at, usually 127.0.0.1.`;
 }
 
@@ -315,9 +330,9 @@ const DESCRIPTIONS: Record<SetupToolName, string> = {
   list_servers:
     'The Servers the console has: name, address, sign-in kind, Access Level, fingerprint, status and why the last check failed.',
   save_server:
-    'Adds a Server the console reaches over SSH, its password or key in the Keychain, and reads its fingerprint. It is stored even when it does not answer; the status says why. The operator must agree to the fingerprint before anything runs on it.',
+    'Adds a Server the console reaches over SSH, its passwords or key in the Keychain, and reads its fingerprint. It is stored even when it does not answer; the status says why. The operator must agree to the fingerprint before anything runs on it.',
   update_server:
-    'Changes a Server by name: rename, address, port, user, sign-in or Access Level. A new address or port has a new fingerprint to trust.',
+    'Changes a Server by name: rename, address, port, user, sign-in, administrator password or Access Level. A new address or port has a new fingerprint to trust.',
   delete_server: 'Deletes a Server by name, with its Keychain items. Refused while a Connection goes through it.',
   trust_server:
     'Trusts the fingerprint a Server showed, then signs in. Only after the operator said yes to that fingerprint in this Session.',
@@ -326,7 +341,13 @@ const DESCRIPTIONS: Record<SetupToolName, string> = {
   server_workloads:
     'Reads what else runs on a Server: Kubernetes nodes, workloads and pods, Terraform folders, services, PM2 apps, listening ports and installed tools.',
   server_run:
-    "Runs a shell command on a Server and returns its exit code and the end of its output. Needs the Server's Access Level to be write.",
+    "Runs a shell command on a Server and returns its exit code and the end of its output. sudo in it gets the administrator password the console has. Needs the Server's Access Level to be write.",
+  server_restart:
+    'Restarts a Server and waits up to 5 minutes until it answers again. Everything on it stops meanwhile. Needs write.',
+  server_updates:
+    'Lists the package, system and kernel updates that wait on a Server, whether it needs a restart, and the last install with the end of its log. Needs read.',
+  server_install_updates:
+    'Installs every waiting package, system and kernel update on a Server as an administrator, and waits up to 9 minutes. One that takes longer goes on there: server_updates says how it ended. Never restarts the Server. Needs write.',
   server_container:
     'Reads the last lines of a container log on a Server, or starts, stops or restarts the container. Logs need read; the rest needs write.',
 };

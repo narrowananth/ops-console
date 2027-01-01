@@ -5,9 +5,9 @@
 
 A Server is a machine the console reaches over SSH: a box at home, a cloud VM, one behind a proxy. The operator adds it
 in a form or through the agent, and the console shows whether it answers, how it did over time, what needs a look, what
-the machine is made of, what runs on it and its databases, and opens terminals on it. The agent can run commands there,
-up to the Server's Access Level. Why the console runs the machine's own `ssh` is in [ADR
-0035](../adr/0035-servers-through-the-machines-own-ssh.md).
+the machine is made of, what runs on it and its databases, opens terminals on it, restarts it and installs its updates.
+The agent can do the same and run commands there, as an administrator too, up to the Server's Access Level. Why the
+console runs the machine's own `ssh` is in [ADR 0035](../adr/0035-servers-through-the-machines-own-ssh.md).
 
 ## Behavior
 
@@ -20,8 +20,8 @@ up to the Server's Access Level. Why the console runs the machine's own `ssh` is
 2. A Server sign-in is one of four: `agent` (what `ssh` does by itself: the SSH config, the SSH agent, the default
    keys), `key_file` (a path to a private key), `key` (a private key pasted in) and `password`. The two key kinds take
    an optional passphrase.
-3. The password, pasted key and passphrase go to the Keychain. No API answer returns one; a Server says only
-   `secret_stored`. A Secret reference (`op://…`) works in their place.
+3. The password, pasted key, passphrase and administrator password (39) go to the Keychain. No API answer returns one; a
+   Server says only which are stored. A Secret reference (`op://…`) works in their place.
 4. The first contact reads the machine's host key and shows its fingerprint. The operator presses Trust, which stores
    the key. Until then nothing signs in to that Server, and its status is `auth` with `Trust its fingerprint first`.
    `ssh` itself reads the key, without signing in, so a machine behind a proxy or a jump host shows its own.
@@ -56,8 +56,8 @@ up to the Server's Access Level. Why the console runs the machine's own `ssh` is
 
 ### Overview and Specification
 
-12. A check signs in once and reads: system name and version, uptime, CPU count and use, load, memory, swap, network
-    traffic, each disk, the busiest programs, how many package updates wait and whether a restart is needed, the
+12. A check signs in once and reads: platform, system name and version, uptime, CPU count and use, load, memory, swap,
+    network traffic, each disk, the busiest programs, how many package updates wait and whether a restart is needed, the
     `systemd` services that failed, the containers with their Compose project, and the machine's Specification. It
     stores what it read and when. A Server that answers is `ok`, one refused or untrusted is `auth`, anything else is
     `fail`.
@@ -69,9 +69,12 @@ up to the Server's Access Level. Why the console runs the machine's own `ssh` is
     their time.
 14. An open Server checks itself every 30 seconds while the page is visible. Two checks of one Server at once share one
     call. A check that was under way when the Server was edited, trusted or deleted stores nothing. Updates are counted
-    at most once an hour, since the count makes the package manager work; `updates_at` says when.
-15. Linux and macOS give all of it, each value `null` where the machine does not say. A machine with no POSIX shell is
-    online with no numbers, and its terminal and commands still work.
+    at most once an hour, since the count makes the package manager work; `updates_at` says when. The Updates tab, which
+    lists them, stores its count too.
+15. Linux and macOS give all of it, each value `null` where the machine does not say. A machine whose shell is not a
+    POSIX one is asked through PowerShell, and the next check asks it that way at once. Windows gives no load,
+    temperatures, failed services, containers, Specification or Workloads. A machine with neither shell is online with
+    no numbers, and its terminal and commands still work.
 16. Overview is what the Server does: CPU, memory, the fullest disk and network traffic, then what needs attention, the
     trends, the busiest programs by CPU or memory, and the busiest containers with a way to the rest.
 17. Specification is what the machine is, and its state. It opens with its condition (`Good`, how many problems the
@@ -89,11 +92,11 @@ up to the Server's Access Level. Why the console runs the machine's own `ssh` is
     Serial numbers are not read. A Mac gives no temperatures, memory modules, graphics or firmware. Linux names its
     memory modules from `systemd` 248 on, and its graphics and network cards where `lspci` is installed.
 18. Needs attention lists what the last check says to look at, worst first, each with Ask the agent and, where a tab
-    shows it, Show: a disk 80% full (90% is worse), memory 90% used, a five-minute load over the number of threads, a
-    processor or drive at the temperature its maker calls high, containers that are unhealthy, restarting or stopped
-    with an error, failed services, a restart that is needed, waiting updates, and a container engine that is stopped or
-    refuses the user. Exit codes 137 and 143 are how Stop ends a container, so they are no error. When there is nothing
-    it says so.
+    shows it, Show, which for updates and a restart is Updates: a disk 80% full (90% is worse), memory 90% used, a
+    five-minute load over the number of threads, a processor or drive at the temperature its maker calls high,
+    containers that are unhealthy, restarting or stopped with an error, failed services, a restart that is needed,
+    waiting updates, and a container engine that is stopped or refuses the user. Exit codes 137 and 143 are how Stop
+    ends a container, so they are no error. When there is nothing it says so.
 19. Trends draw CPU, memory, load, the fullest disk and network in and out over the last hour, 24 hours, 7 days or 30
     days. Every check that read the machine keeps one reading a minute at most, for 30 days. A range is read as averages
     of 1 minute, 15 minutes, 1 hour or 6 hours. A measure the machine never gave has no chart, and a stretch with no
@@ -123,8 +126,7 @@ up to the Server's Access Level. Why the console runs the machine's own `ssh` is
 23. Each row has its actions as icons, with their names as tips. A running, paused or restarting container, a running
     service and an online PM2 app have Restart and Stop, any other has Start; a Kubernetes workload has Restart, which
     is a rolling one. Stop and Restart ask first on the page. After one the list is read again, and a refusal shows the
-    program's own words. A service takes root: the user is root, or `sudo` asks for no password. When `sudo` wants one,
-    the refusal says to run the command in the Terminal tab. Actions and logs are off while the Server is offline.
+    program's own words. A service takes an administrator (39). Actions and logs are off while the Server is offline.
 24. Logs of a container, a pod or a service opens its last 300 lines and follows it, with Find and Clear. It takes no
     input, and the read on the Server ends when its last viewer closes it. A viewer that loses the console opens the
     log anew by itself.
@@ -149,10 +151,11 @@ up to the Server's Access Level. Why the console runs the machine's own `ssh` is
     Connection through the Server. User, database and password are read from the container's own settings where it has
     them; the password goes straight to the Keychain, and the page says only that one was found. The operator can type
     them instead, and can add a database that is on the Server but in no container. The form starts at the type's first
-    Access Level above `none`. The tab also lists the other Connections that go through the Server. A container removed
-    since the last check is left out. The agent's `save_connection` and `test_connection` take a Server and a container
-    too: they read the same settings, and the agent is not shown the password. A container named without a Server is
-    refused.
+    Access Level above `none`. The tab also lists the other Connections that go through the Server. Each Connection in
+    it shows the status of its last check, with the reason when that failed, and has Reconnect and Edit (50, 51). A
+    container removed since the last check is left out. The agent's `save_connection` and `test_connection` take a
+    Server and a container too: they read the same settings, and the agent is not shown the password. A container named
+    without a Server is refused.
 29. A Connection through a Server opens a Server door when its MCP Server starts: a port the OS picks on `127.0.0.1`,
     whose traffic goes over SSH to the database. The door closes with that MCP Server. SSH connects only when the
     first program uses the door.
@@ -167,10 +170,11 @@ up to the Server's Access Level. Why the console runs the machine's own `ssh` is
 ### Agent
 
 33. The operator's chat gets Server tools: list, save, update, delete, trust and check a Server, read its workloads, run
-    a command on one, and read logs of (the last 200 lines, or up to 5,000 when asked), start, stop or restart a
-    container. They sit with the Setup tools and reach the same Sessions.
-34. A new Server's Access Level is write. At `write` the agent may run any command and every container action. At `read`
-    it may check the Server, trust its fingerprint, and read its workloads and container logs. Saving, testing or moving
+    a command on one, restart it, list and install its updates, and read logs of (the last 200 lines, or up to 5,000
+    when asked), start, stop or restart a container. They sit with the Setup tools and reach the same Sessions.
+34. A new Server's Access Level is write. At `write` the agent may run any command, with `sudo` too, every container
+    action, a restart and the updates. At `read` it may check the Server, trust its fingerprint, and read its workloads,
+    container logs and waiting updates. Saving, testing or moving
     a Connection through the Server needs `write`. At `none` it reaches nothing, and sees the Server without its
     overview. Each refusal names the level. Nothing asks first, and the agent can change the level itself when the
     operator asks.
@@ -185,6 +189,50 @@ up to the Server's Access Level. Why the console runs the machine's own `ssh` is
     that never answered raises no alert, and the sidebar's Servers badge counts those failing their check. Checks the
     open page makes do not add to the history unless the status changed.
 38. Settings that name no Servers interval read as every 30 minutes.
+
+### Administrator
+
+39. What takes an administrator runs as root where the user is root, else through `sudo`. When `sudo` asks for a
+    password the console answers with the Server's administrator password, or, when none is saved, with the password the
+    user signs in with. This holds for the console's own actions (a service, a restart, an update) and for each `sudo`
+    in a command the agent runs. A terminal asks as it always did.
+40. Administrator rights, in the Settings tab, tries it when asked and changes nothing on the machine. It says whether
+    the user is an administrator, `sudo` takes no password, `sudo` takes the one the console has, or why it does not
+    work. The agent gets the same answer when it saves an administrator password.
+41. When `sudo` has no password or refuses the one it got, the refusal says so and where to save it. On Windows the user
+    has to be an administrator, which OpenSSH then makes the whole session.
+
+### Restart
+
+42. Restart, in the Server's header and the Updates tab, asks first and then restarts the whole machine. A machine that
+    refuses says why in its own words.
+43. The Server then reads Restarting. The console checks it every 5 seconds until it answers after it was away, or has
+    been up for less than the time since; meanwhile no Desktop alert is raised about it. One that is not back after 10
+    minutes shows as what its last check found. A daemon that stops forgets that it waited.
+44. The agent's restart waits up to 5 minutes and says whether the machine is back.
+
+### Updates
+
+45. The Updates tab lists what waits, read when it opens: name, kind (Kernel, System or Package), installed and new
+    version, the kernel and system first. It says when a restart is needed. Linux is read through apt, dnf, yum, zypper,
+    pacman or apk, macOS through Software Update and Homebrew, Windows through Windows Update. A machine with none of
+    these says so.
+46. Check for updates has the package manager read its sources again. Install asks first and then installs everything
+    that waits, as an administrator. It keeps a config file the operator changed, and never restarts the machine.
+    Homebrew runs as the user who owns it.
+47. An install runs on the Server by itself, so closing the page, losing the line or stopping the console does not cut
+    it. One runs at a time; a second start shows the one under way. Its state and log stay on the Server, in
+    `/var/log/ops-console` or `%ProgramData%\ops-console`.
+48. Last run shows the action, its state (Running, Done, Failed with its exit code, or Interrupted when the machine went
+    down during it) and the end of its log, which follows while it runs.
+49. The agent's install waits up to 9 minutes. One that takes longer goes on, and `server_updates` says how it ended.
+
+### A connected database
+
+50. Reconnect starts the Connection's MCP Server afresh, and with it the Server door, then checks the Connection.
+51. Edit changes the Connection's name, config, secret and Access Level. An empty secret keeps the stored one, and for a
+    container the address is not asked. A change that could stop it answering is checked with one real read first; a
+    failed check stores nothing, shows why and offers Save anyway.
 
 ## Settled
 
@@ -205,9 +253,10 @@ up to the Server's Access Level. Why the console runs the machine's own `ssh` is
 
 - **Two operators' actions in order**: two container actions at once both go to the engine, which answers each.
 - **Terminals across a daemon restart**: they end with it.
-- **`sudo` with a password** for commands the agent runs: they work when the user needs none, and fail with `sudo`'s
-  own words otherwise. The Terminal can type one.
-- **Numbers from Windows Servers**.
+- **The next release of a distribution, or a new major macOS**: Updates stays within the one that is installed.
+- **`doas` and `su`**: an administrator is root or `sudo`.
+- **Picking single updates to install**: the agent or the Terminal can.
+- **Specification and Workloads of a Windows Server**.
 - File transfer, port forwards the operator opens by hand, snippets, tags and groups.
 - **Changing Terraform or Kubernetes settings from the page**: plan, apply, scale and edit are for the Terminal and the
   agent.
@@ -216,14 +265,16 @@ up to the Server's Access Level. Why the console runs the machine's own `ssh` is
 ## Safety
 
 The agent gains a shell on every Server at `write`, which is the default the operator chose, with no Approval ([ADR
-0006](../adr/0006-agent-runs-are-not-sandboxed.md)). A run steered by text it read in that Session could use it too.
-The Access Level is a setting the same agent can raise, as it is for a Connection ([connections](connections.md)).
-Jobs, PR Session Rounds and Reply in thread get none of these tools, and reach a Server's databases only as Connections
-at their own Access Level. A password or passphrase reaches `ssh` through an askpass helper's environment, never a
-command line. A password prompt that names another machine, such as a jump host's, gets no answer, so one Server's
-password is not sent to another. A pasted key is written to a private file while `ssh` runs and removed after. A Server
-door listens on `127.0.0.1` and carries no credential: a program on this machine that uses it still needs the database's
-own password.
+0006](../adr/0006-agent-runs-are-not-sandboxed.md)). A run steered by text it read in that Session could use it too. The
+Access Level is a setting the same agent can raise, as it is for a Connection ([connections](connections.md)). Jobs, PR
+Session Rounds and Reply in thread get none of these tools, and reach a Server's databases only as Connections at their
+own Access Level. A password or passphrase reaches `ssh` through an askpass helper's environment, never a command line.
+A password prompt that names another machine, such as a jump host's, gets no answer, so one Server's password is not
+sent to another. The administrator password goes to the Server on the script's input. `sudo` reads it from a file in a
+folder only that user may read, which is removed when the command ends, so it is never among a program's arguments. A
+command the agent runs could read that file while it runs; at `write` it is root there either way. A pasted key is
+written to a private file while `ssh` runs and removed after. A Server door listens on `127.0.0.1` and carries no
+credential: a program on this machine that uses it still needs the database's own password.
 
 ## Database
 
@@ -261,22 +312,24 @@ CREATE TABLE server_samples (
 ```
 
 A Connection with no `server_id` is reached from this machine. The Keychain holds `server:<id>` (the password or pasted
-key) and `server-passphrase:<id>`. `<data>/servers/<id>` holds the Server's `ssh` files, with no secret in them.
+key), `server-passphrase:<id>` and `server-sudo:<id>` (the administrator password). `<data>/servers/<id>` holds the
+Server's `ssh` files, with no secret in them.
 
 ## API
 
 ### Common
 
 `Server`: `{ id, name, address, port, user, auth, key_path, access, status, status_detail, latency_ms, last_checked_at,
-secret_stored, passphrase_stored, fingerprint, seen_fingerprint, overview, overview_at, created_at }`. `fingerprint` is
-the trusted one, `seen_fingerprint` one that waits for Trust.
+secret_stored, passphrase_stored, admin_password_stored, restarting_since, fingerprint, seen_fingerprint, overview,
+overview_at, created_at }`. `fingerprint` is the trusted one, `seen_fingerprint` one that waits for Trust.
+`restarting_since` is set from a restart until the machine is back.
 
-`ServerOverview`: `{ system, uptime_s, cpus, cpu_percent, load, memory: { total, used } | null, swap: { total, used } |
-null, network: { received, sent } | null, programs: [{ name, processes, cpu_percent, memory }], disks: [{ mount, total,
-used }], updates, updates_at, restart_needed, failed_services, engine: 'docker' | 'podman' | 'none' | 'denied' |
-'stopped', containers: [{ id, name, image, state, status, ports, cpu_percent, memory, database, project }],
-specification: ServerSpecification | null }`. `cpus` counts threads. `database` is a Connection type or null. Sizes are
-bytes, traffic is bytes a second.
+`ServerOverview`: `{ platform: 'linux' | 'mac' | 'windows' | 'other' | null, system, uptime_s, cpus, cpu_percent, load,
+memory: { total, used } | null, swap: { total, used } | null, network: { received, sent } | null, programs: [{ name,
+processes, cpu_percent, memory }], disks: [{ mount, total, used }], updates, updates_at, restart_needed,
+failed_services, engine: 'docker' | 'podman' | 'none' | 'denied' | 'stopped', containers: [{ id, name, image, state,
+status, ports, cpu_percent, memory, database, project }], specification: ServerSpecification | null }`. `cpus` counts
+threads. `database` is a Connection type or null. Sizes are bytes, traffic is bytes a second.
 
 `ServerSpecification`: `{ host, kernel, architecture, model, kind: 'desktop' | 'laptop' | 'server' | 'board' | 'virtual' |
 'container' | null, firmware, processor: { model, sockets, cores, max_mhz } | null, heat, memory_slots, memory_modules:
@@ -293,7 +346,7 @@ bytes, traffic is bytes a second.
 | 409 | `host_key_untrusted`, `host_key_changed` | the fingerprint waits for Trust |
 | 502 | `server_unreachable` | `unreachable`, `refused`, `timeout`, `proxy`, `dropped`, `no_ssh` |
 | 502 | `server_auth_failed` | `auth`, `key` |
-| 502 | `command_failed` | the engine, `systemctl`, `kubectl` or PM2 refused an action |
+| 502 | `command_failed` | the engine, `systemctl`, `kubectl`, PM2, `sudo` or the machine refused an action |
 
 ### `GET /servers`
 
@@ -301,12 +354,12 @@ bytes, traffic is bytes a second.
 
 ### `POST /servers`
 
-`{ name, address, port?, user?, auth, key_path?, secret?, passphrase?, access? }` → 201 `Server`, after reading the host
-key. A machine that does not answer is stored too, with its failure as the status.
+`{ name, address, port?, user?, auth, key_path?, secret?, passphrase?, admin_password?, access? }` → 201 `Server`, after
+reading the host key. A machine that does not answer is stored too, with its failure as the status.
 
 ### `PATCH /servers/:id`, `DELETE /servers/:id`
 
-Any field of the create; 204 for a delete.
+Any field of the create, where a null `admin_password` forgets the saved one; 204 for a delete.
 
 ### `POST /servers/:id/trust`
 
@@ -315,6 +368,21 @@ Any field of the create; 204 for a delete.
 ### `POST /servers/:id/checks`
 
 → `Server` with a fresh overview. A failure is in its status, not an HTTP error.
+
+### `GET /servers/:id/admin`
+
+`{ kind: 'root' | 'sudo' | 'password' | 'none', detail }`, tried now. `detail` says why it is `none`.
+
+### `POST /servers/:id/restart`
+
+→ `Server`, with `restarting_since`.
+
+### `GET /servers/:id/updates`, `GET /servers/:id/updates/run`, `POST /servers/:id/updates`
+
+`ServerUpdates`: `{ manager, packages: [{ name, current, version, kind: 'kernel' | 'system' | 'package' }] | null,
+restart_needed, run }`. `packages` is null when the package manager could not list them. `run`, which the second route
+reads alone, is `{ action, state: 'running' | 'done' | 'failed' | 'interrupted', exit_code, started_at, ended_at, log }`
+or null. The start takes `{ action: 'refresh' | 'install' }` and answers the run.
 
 ### `POST /servers/:id/containers/:name/actions`
 
@@ -362,18 +430,21 @@ name }` (logs only) or `{ kind: 'folder', path }` (a shell only); without one a 
   and "or ask the agent in a Session") and error states.
 - **Add server**: a dialog with the fields of 1 and 2; the secret fields follow the sign-in picked. After saving it
   shows the fingerprint with Trust and Not now.
-- **One Server**: name, address and status, Check now, Ask the agent; tabs Overview, Specification, Workloads,
-  Databases, Terminal and Settings. A banner with the fingerprint and Trust while one waits; a changed one is a warning
-  that names both.
-- **Settings tab**: the same fields as rows under Connection, Sign-in and Agent, with Save and Discard once something
-  changed; the trusted fingerprint; Delete.
+- **One Server**: name, address and status, Check now, Restart, Ask the agent; tabs Overview, Specification, Workloads,
+  Databases, Updates, Terminal and Settings. A banner with the fingerprint and Trust while one waits; a changed one is a
+  warning that names both.
+- **Settings tab**: the same fields as rows under Connection, Sign-in, Administrator and Agent, with Save and Discard
+  once something changed; the trusted fingerprint; Delete.
 
 ## Tests
 
-- `backend/test/servers.test.ts`: 3, 5, 7 to 12, 14, 15, 17, 19, 20, 22, 23, 25, 28, 30 to 32, with a fake `ssh`.
+- `backend/test/servers.test.ts`: 3, 5, 7 to 12, 14, 15, 17, 19, 20, 22, 23, 25, 28, 30 to 32, 39 to 43, 45 to 48, with
+  a fake `ssh`.
 - `backend/test/servers-over-ssh.test.ts`: 1 to 7, 12, 21, 23 to 25, 27 to 32, against an `sshd` on a loopback port;
   skipped where the machine has none.
-- `backend/test/setup-tools.test.ts`: 6, 11, 15, 28, 33 to 35. `backend/test/health-watch.test.ts`: 37, 38.
+- `backend/test/setup-tools.test.ts`: 6, 11, 15, 28, 33 to 35, 39, 40, 44, 49. `backend/test/health-watch.test.ts`: 37,
+  38.
 - `backend/test/mcp-exec.test.ts`: 29. `backend/test/connection-catalog.test.ts`: 32.
-- `frontend/e2e/servers.spec.ts`: 1, 4, 5, 13, 14, 16 to 21, 23 to 28, 36. `frontend/e2e/server-insights.spec.ts`: 17 to
+- `frontend/e2e/servers.spec.ts`: 1, 4, 5, 13, 14, 16 to 21, 23 to 28, 36, 40, 42, 43, 45, 46, 48, 50, 51.
+  `frontend/e2e/server-insights.spec.ts`: 17 to
   19. `frontend/e2e/dev-proxy.spec.ts`: the development server passes on every WebSocket path the daemon has.

@@ -32,6 +32,14 @@ export enum ContainerAction {
   Restart = 'restart',
 }
 
+export enum ServerPlatform {
+  Linux = 'linux',
+  Mac = 'mac',
+  Windows = 'windows',
+  /** Another system with a POSIX shell, such as FreeBSD. */
+  Other = 'other',
+}
+
 const amountSchema = z.object({ total: z.number(), used: z.number() });
 
 export const serverContainerSchema = z.object({
@@ -148,7 +156,8 @@ export type ServerSpecification = z.infer<typeof specificationSchema>;
 
 /** What one check read. A value the machine does not say is null. Sizes are bytes. */
 export const serverOverviewSchema = z.object({
-  /** Null on a machine with no POSIX shell. */
+  /** Null on a machine with neither a POSIX shell nor PowerShell, and until the first check by this version. */
+  platform: z.enum(ServerPlatform).nullable().default(null),
   system: z.string().nullable(),
   uptime_s: z.number().nullable(),
   /** Threads, as the system counts its processors. */
@@ -164,7 +173,7 @@ export const serverOverviewSchema = z.object({
   /** The programs that use the most CPU and the ones that use the most memory. */
   programs: z.array(programSchema),
   disks: z.array(amountSchema.extend({ mount: z.string() })),
-  /** Package updates waiting. */
+  /** Package and system updates waiting. */
   updates: z.number().nullable(),
   /** When `updates` was counted: at most once an hour. */
   updates_at: z.string().nullable(),
@@ -193,6 +202,9 @@ export const serverSchema = z.object({
   last_checked_at: z.string().nullable(),
   secret_stored: z.boolean(),
   passphrase_stored: z.boolean(),
+  admin_password_stored: z.boolean(),
+  /** When a restart was asked for, until the machine is back. */
+  restarting_since: z.string().nullable(),
   /** The one the operator trusts. */
   fingerprint: z.string().nullable(),
   /** One the machine showed that waits for Trust. */
@@ -377,6 +389,12 @@ const fields = {
   /** The password, or the pasted private key. */
   secret: z.string().min(1).max(32_768),
   passphrase: z.string().min(1).max(1024),
+  /** What `sudo` asks the Server's user for; one line, as `sudo` reads it. */
+  admin_password: z
+    .string()
+    .min(1)
+    .max(1024)
+    .regex(/^[^\r\n]+$/, 'one line'),
   access: z.enum(AccessLevel),
 };
 
@@ -389,16 +407,94 @@ export const createServerSchema = z.object({
   key_path: fields.key_path.optional(),
   secret: fields.secret.optional(),
   passphrase: fields.passphrase.optional(),
+  admin_password: fields.admin_password.optional(),
   access: fields.access.default(AccessLevel.Write),
 });
 
 export type CreateServer = z.input<typeof createServerSchema>;
 
-export const updateServerSchema = z.object(fields).partial();
+/** A null `admin_password` forgets the saved one. */
+export const updateServerSchema = z.object({ ...fields, admin_password: fields.admin_password.nullable() }).partial();
 
 export type UpdateServer = z.infer<typeof updateServerSchema>;
 
 export const trustServerSchema = z.object({ fingerprint: z.string().min(1) });
+
+/** How the Server's user does what takes an administrator. */
+export enum AdminKind {
+  /** The user is `root`, or an administrator of a Windows machine. */
+  Root = 'root',
+  /** `sudo` asks for no password. */
+  Sudo = 'sudo',
+  /** `sudo` takes the password the console has. */
+  Password = 'password',
+  /** Not at all; `detail` says why. */
+  None = 'none',
+}
+
+/** `GET /servers/:id/admin`. */
+export const serverAdminSchema = z.object({ kind: z.enum(AdminKind), detail: z.string().nullable() });
+
+export type ServerAdmin = z.infer<typeof serverAdminSchema>;
+
+export enum UpdateKind {
+  Kernel = 'kernel',
+  /** An update of macOS or Windows itself. */
+  System = 'system',
+  Package = 'package',
+}
+
+const serverUpdateSchema = z.object({
+  name: z.string(),
+  /** Null for one that is not installed yet, and where the package manager does not say. */
+  current: z.string().nullable(),
+  version: z.string().nullable(),
+  kind: z.enum(UpdateKind),
+});
+
+export type ServerUpdate = z.infer<typeof serverUpdateSchema>;
+
+export enum UpdateAction {
+  /** Has the package manager read its sources again. */
+  Refresh = 'refresh',
+  Install = 'install',
+}
+
+export enum UpdateRunState {
+  Running = 'running',
+  Done = 'done',
+  Failed = 'failed',
+  /** It ended with no exit code, as when the machine went down during it. */
+  Interrupted = 'interrupted',
+}
+
+/** The last refresh or install the console started on a Server. */
+export const serverUpdateRunSchema = z.object({
+  action: z.enum(UpdateAction),
+  state: z.enum(UpdateRunState),
+  exit_code: z.number().nullable(),
+  started_at: z.string(),
+  ended_at: z.string().nullable(),
+  /** The end of what the package manager printed. */
+  log: z.string(),
+});
+
+export type ServerUpdateRun = z.infer<typeof serverUpdateRunSchema>;
+
+/** `GET /servers/:id/updates`. */
+export const serverUpdatesSchema = z.object({
+  /** Such as `apt` or `Windows Update`; null when the machine has none the console knows. */
+  manager: z.string().nullable(),
+  /** Null when the package manager could not list them. */
+  packages: z.array(serverUpdateSchema).nullable(),
+  restart_needed: z.boolean().nullable(),
+  run: serverUpdateRunSchema.nullable(),
+});
+
+export type ServerUpdates = z.infer<typeof serverUpdatesSchema>;
+
+/** `POST /servers/:id/updates`. */
+export const startServerUpdateSchema = z.object({ action: z.enum(UpdateAction) });
 
 export const containerActionSchema = z.object({ action: z.enum(ContainerAction) });
 

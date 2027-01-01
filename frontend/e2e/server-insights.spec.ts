@@ -4,6 +4,7 @@ import {
   type Server,
   type ServerContainer,
   type ServerOverview,
+  ServerPlatform,
   type ServerSpecification,
 } from '@ops-console/shared';
 import { expect, test } from '@playwright/test';
@@ -40,6 +41,7 @@ const SPECIFICATION: ServerSpecification = {
 };
 
 const FINE: ServerOverview = {
+  platform: ServerPlatform.Linux,
   system: 'Ubuntu 24.04 LTS',
   uptime_s: 86_400,
   cpus: 4,

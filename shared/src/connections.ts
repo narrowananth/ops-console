@@ -88,6 +88,11 @@ export const updateConnectionSchema = z.object({
   ...throughSchema,
 });
 
+/** `PATCH /connections/:id`. `check` runs one read with the change first, and stores nothing when it fails. */
+export const editConnectionSchema = updateConnectionSchema.extend({ check: z.boolean().default(false) });
+
+export type EditConnection = z.input<typeof editConnectionSchema>;
+
 export type UpdateConnection = z.infer<typeof updateConnectionSchema>;
 
 export const testConnectionSchema = z.object({

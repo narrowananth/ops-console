@@ -1,5 +1,5 @@
 import { existsSync } from 'node:fs';
-import { chmod, mkdir, readFile, writeFile } from 'node:fs/promises';
+import { mkdir, readFile, writeFile } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
@@ -23,7 +23,7 @@ import { LoginEnv } from '../src/processes/login-env';
 import { commandLines } from '../src/processes/process-tree';
 import { shellArgs } from '../src/processes/processes.service';
 import { SystemFolderPicker } from '../src/repos/folder-picker';
-import { tempDir } from './helpers';
+import { tempDir, writeScannedScript } from './helpers';
 
 const savedPath = process.env.PATH;
 afterEach(() => {
@@ -38,12 +38,8 @@ afterEach(() => {
 const POSIX_HOST = process.platform !== 'win32';
 
 /** An executable script in `dir`; on a Windows name it still runs here, as a POSIX script. */
-async function program(dir: string, name: string, body: string): Promise<string> {
-  const file = path.join(dir, name);
-  await writeFile(file, `#!/bin/sh\n${body}\n`);
-  await chmod(file, 0o755);
-  return file;
-}
+const program = (dir: string, name: string, body: string): Promise<string> =>
+  writeScannedScript(path.join(dir, name), body);
 
 describe('finding a program on the PATH', () => {
   it.runIf(POSIX_HOST)('takes the first folder that holds it runnable, and skips a file that cannot run', async () => {

@@ -86,6 +86,13 @@ const openSession = async (page: Page, id: string) => {
   await browserButton(page).waitFor();
 };
 
+// A page opens by itself only for a process that started after the view first read the Session's processes.
+const openSessionWatching = async (page: Page, id: string) => {
+  const read = page.waitForResponse((response) => response.url().endsWith(`/sessions/${id}/processes`));
+  await openSession(page, id);
+  await (await read).finished();
+};
+
 test('a Session shows the page the operator opens, takes input on it, and lists what it called (2, 3, 4, 6, 10)', async ({
   page,
   request,
@@ -459,7 +466,7 @@ test("a server a process starts opens its page in the Browser panel, and the lis
 }) => {
   needsChrome();
   const id = await newSession(request);
-  await openSession(page, id);
+  await openSessionWatching(page, id);
   const script =
     "require('node:http').createServer((_q, r) => { r.setHeader('content-type', 'text/html'); r.end('<title>Auto app</title><p>up</p>'); }).listen(0, '127.0.0.1')";
   const started = await request.post(api(`/sessions/${id}/processes`), {
@@ -482,7 +489,7 @@ test('opening a server a tab already shows reloads that tab instead of adding on
 }) => {
   needsChrome();
   const id = await newSession(request);
-  await openSession(page, id);
+  await openSessionWatching(page, id);
   const script =
     "require('node:http').createServer((_q, r) => { r.setHeader('content-type', 'text/html'); r.end('<title>Reuse app</title><p>up</p>'); }).listen(0, '127.0.0.1')";
   const started = await request.post(api(`/sessions/${id}/processes`), {

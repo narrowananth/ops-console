@@ -107,7 +107,8 @@ const Tile = ({ label, value, sub }: { label: string; value: string; sub: string
   </div>
 );
 
-const isWrong = ({ status }: Server) => status === HealthStatus.Fail || status === HealthStatus.Auth;
+const isWrong = ({ status, restarting_since: restarting }: Server) =>
+  restarting === null && (status === HealthStatus.Fail || status === HealthStatus.Auth);
 /** Waiting updates are news, not trouble. */
 const troublesOf = (server: Server) => concernsOf(server).filter(({ tone }) => tone !== 'info');
 const needsLook = (server: Server) => isWrong(server) || troublesOf(server).length > 0;
@@ -140,7 +141,7 @@ function ServerCard({ server }: { server: Server }) {
           </div>
           <ServerStatus server={server} />
         </div>
-        {!online && detail && <p className="m-0 line-clamp-2 text-xs text-accent-700">{detail}</p>}
+        {isWrong(server) && detail && <p className="m-0 line-clamp-2 text-xs text-accent-700">{detail}</p>}
         {overview && (
           <div className={`flex flex-1 flex-col gap-4 ${online ? '' : 'opacity-55'}`}>
             <CardMeters overview={overview} />

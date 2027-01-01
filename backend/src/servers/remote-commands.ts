@@ -26,10 +26,10 @@ else kubectl=; fi`;
 export const FIND_PM2 = `PATH="$PATH:/usr/local/bin:/opt/homebrew/bin"
 for bin in "$HOME"/.nvm/versions/node/*/bin "$HOME"/.volta/bin "$HOME"/.local/share/pnpm; do if [ -x "$bin/pm2" ]; then PATH="$PATH:$bin"; fi; done`;
 
-/** Ends a program that takes over 20 seconds. macOS has no `timeout`, and has Perl. */
+/** Ends a program that takes over 20 seconds, or what `LIMIT` says. macOS has no `timeout`, and has Perl. */
 export const LIMITED = `limited() {
-  if command -v timeout >/dev/null 2>&1; then timeout 20 "$@"
-  elif command -v perl >/dev/null 2>&1; then perl -e 'alarm 20; exec @ARGV' "$@"
+  if command -v timeout >/dev/null 2>&1; then timeout "\${LIMIT:-20}" "$@"
+  elif command -v perl >/dev/null 2>&1; then perl -e 'alarm shift; exec @ARGV' "\${LIMIT:-20}" "$@"
   else "$@"; fi
 }`;
 

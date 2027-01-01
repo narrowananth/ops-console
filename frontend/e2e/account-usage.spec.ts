@@ -269,6 +269,9 @@ async function mock(page: Page, answer: (url: URL) => { status?: number; json: u
 const settingsTab = (page: Page, name: string) =>
   page.getByRole('navigation', { name: 'Settings' }).getByRole('button', { name: new RegExp(`^${name}\\b`) });
 
+// The page names the year of a date in another year, so a test that reads dates opens it on the report's day.
+const onReportDay = (page: Page) => page.clock.setFixedTime(new Date(2026, 10, 6, 10));
+
 const open = (page: Page, query = '') => page.goto(`${daemon.url}/agents?tab=usage${query}#token=${daemon.token}`);
 
 test('Usage shows all accounts: the figures, the daily cost and each account, and links to Insights', async ({
@@ -418,6 +421,7 @@ test('an unknown range in the address falls back to 7 days', async ({ page }) =>
 });
 
 test('All time shows the Usage history, says since when, and links to 90 days of Insights', async ({ page }) => {
+  await onReportDay(page);
   const ALL = { ...REPORT, range: 'all' };
   const asked = await mock(page, (url) => ({
     json: { data: url.searchParams.get('range') === 'all' ? ALL : REPORT },
@@ -780,6 +784,7 @@ test('Prices sets a price for a model and a Model alias, saves both, and reads u
 });
 
 test('Today charts cost per hour; the window names its days, and Refresh reads again', async ({ page }) => {
+  await onReportDay(page);
   const at = (hour: number) => new Date(2026, 10, 6, hour).toISOString();
   const today = {
     ...REPORT,

@@ -1,6 +1,6 @@
-import { execFileSync, spawn } from 'node:child_process';
+import { execFileSync, execSync, spawn } from 'node:child_process';
 import { existsSync } from 'node:fs';
-import { mkdir, readdir, writeFile } from 'node:fs/promises';
+import { mkdir, readdir, readFile, writeFile } from 'node:fs/promises';
 import { connect } from 'node:net';
 import path from 'node:path';
 import {
@@ -12,6 +12,7 @@ import {
   ServerAuth,
   type ServerSample,
   ServerTerminalKind,
+  type ServerUpdates,
   serverOverviewSchema,
   serverWorkloadsSchema,
   workloadActionSchema,
@@ -30,6 +31,8 @@ import { ServersModule } from '../src/servers/servers.module';
 import { ServersService } from '../src/servers/servers.service';
 import { type Ssh, sshConfig } from '../src/servers/ssh';
 import { FailureKind, readFailure, SshFailure, withRetries } from '../src/servers/ssh-failure';
+import { packagesIn, readUpdates } from '../src/servers/updates';
+import { POWERSHELL, WINDOWS_ADMIN, windowsOverview, windowsUpdates } from '../src/servers/windows';
 import { NO_WORKLOADS, readWorkloads, workloadsScript } from '../src/servers/workloads';
 import { type AgentDaemon, api, startAgentDaemon, until } from './agent-fixtures';
 import { FakeConnectionTester } from './fakes/connection-tester';
@@ -162,11 +165,11 @@ describe('the overview of a Server', () => {
         { name: 'postgres', processes: 9, cpu_percent: 0.4, memory: 900_000_000 },
       ],
       failed_services: ['shop-backup'],
-      updates: 7,
+      updates: 2,
       restart_needed: true,
       engine: 'docker',
     });
-    expect(overview.containers).toEqual([
+    expect(overview?.containers).toEqual([
       expect.objectContaining({
         name: 'shop-app',
         cpu_percent: 2.5,
@@ -181,6 +184,8 @@ describe('the overview of a Server', () => {
 
   it('reads a Mac', () => {
     const overview = readOverview(`@@begin
+@@platform
+mac
 @@system
 macOS 26.1
 @@boot
@@ -258,7 +263,7 @@ en0\tup\tyes\t\t192.0.2.20\t
   });
 
   it('reads what a Linux machine is made of, without what its makers left unfilled', () => {
-    expect(readOverview(LINUX_OVERVIEW).specification).toEqual({
+    expect(readOverview(LINUX_OVERVIEW)?.specification).toEqual({
       host: 'web-1',
       kernel: 'Linux 6.8.0-45-generic',
       architecture: 'x86_64',
@@ -296,7 +301,7 @@ en0\tup\tyes\t\t192.0.2.20\t
 
   it('knows a virtual machine, a container and a board', () => {
     const read = (...lines: string[]) =>
-      readOverview(['@@begin', '@@system', 'Linux', ...lines, '@@end', ''].join('\n')).specification;
+      readOverview(['@@begin', '@@system', 'Linux', ...lines, '@@end', ''].join('\n'))?.specification;
     expect(
       read(
         '@@machine',
@@ -336,7 +341,7 @@ en0\tup\tyes\t\t192.0.2.20\t
 
   it('names a processor in full and counts the cores of each kind, and the slots of every memory array', () => {
     const read = (...lines: string[]) =>
-      readOverview(['@@begin', '@@system', 'Linux', ...lines, '@@end', ''].join('\n')).specification;
+      readOverview(['@@begin', '@@system', 'Linux', ...lines, '@@end', ''].join('\n'))?.specification;
     const model = (name: string) => read('@@processor', `Model name: ${name}`)?.processor?.model;
     expect(model('Intel(R) Xeon(R) CPU           E5-0000 v4 @ 2.40GHz')).toBe('Intel Xeon E5-0000 v4');
     expect(model('AMD EPYC 0000 64-Core Processor')).toBe('AMD EPYC 0000');
@@ -361,12 +366,8 @@ en0\tup\tyes\t\t192.0.2.20\t
     expect(read.specification?.architecture).toBeTruthy();
   });
 
-  it('has no values for a machine whose shell did not run the script', () => {
-    expect(readOverview("'sh' is not recognized as an internal or external command")).toMatchObject({
-      system: null,
-      cpus: null,
-      containers: [],
-    });
+  it('reads nothing from a machine whose shell did not run the script', () => {
+    expect(readOverview("'sh' is not recognized as an internal or external command")).toBeNull();
   });
 
   it('knows a database by its image, and only one a Connection can reach through a Server', () => {
@@ -467,6 +468,109 @@ describe('what runs on a Server', () => {
       expect.objectContaining({ path: path.join(home, 'infra'), resources: 1, version: '1.9.0', backend: 'local' }),
     );
     expect(stdout).not.toContain('pw-in-state');
+  });
+});
+
+describe('the updates of a Server', () => {
+  it.each([
+    [
+      'apt-get',
+      [
+        'Inst libssl3 [3.0.13-0ubuntu3.4] (3.0.13-0ubuntu3.5 Ubuntu:24.04/noble-updates [amd64]) []',
+        'Inst linux-image-6.8.0-50-generic (6.8.0-50.51 Ubuntu:24.04/noble-updates [amd64])',
+        'Conf libssl3 (3.0.13-0ubuntu3.5 Ubuntu:24.04/noble-updates [amd64])',
+      ],
+      [
+        ['libssl3', '3.0.13-0ubuntu3.4', '3.0.13-0ubuntu3.5', 'package'],
+        ['linux-image-6.8.0-50-generic', null, '6.8.0-50.51', 'kernel'],
+      ],
+    ],
+    [
+      'dnf',
+      [
+        '',
+        'kernel-core.x86_64    6.14.5-100.fc41    updates',
+        'vim-data.noarch    2:9.1.1275-1.fc41    updates',
+        'glibc.i686    2.40-28.fc41    updates',
+        'glibc.x86_64    2.40-28.fc41    updates',
+        'python3-with-a-long-name.noarch',
+        '                 1.2-3.fc41    updates',
+        'Obsoleting packages',
+        'old.noarch    1.0-1    updates',
+      ],
+      [
+        ['kernel-core', '6.11.4-301.fc41', '6.14.5-100.fc41', 'kernel'],
+        ['vim-data', null, '9.1.1275-1.fc41', 'package'],
+        ['glibc', null, '2.40-28.fc41', 'package'],
+        ['python3-with-a-long-name', null, '1.2-3.fc41', 'package'],
+      ],
+    ],
+    [
+      'zypper',
+      ['S | Repository | Name | Current | Available | Arch', 'v | repo-oss | curl | 8.6.0-1.1 | 8.7.1-1.1 | x86_64'],
+      [['curl', '8.6.0-1.1', '8.7.1-1.1', 'package']],
+    ],
+    ['pacman', ['linux 6.12.1.arch1-1 -> 6.12.4.arch1-1'], [['linux', '6.12.1.arch1-1', '6.12.4.arch1-1', 'kernel']]],
+    [
+      'apk',
+      ['Installed:      Available:', 'busybox-extras-1.37.0-r12   < 1.37.0-r13'],
+      [['busybox-extras', '1.37.0-r12', '1.37.0-r13', 'package']],
+    ],
+    [
+      'softwareupdate',
+      ['Example 26.2-25C1\tmacOS Example 26.2\t26.2'],
+      [['macOS Example 26.2', null, '26.2', 'system']],
+    ],
+    ['brew', ['wget (1.24.5) < 1.25.0'], [['wget', '1.24.5', '1.25.0', 'package']]],
+  ])('reads the list of %s', (manager, lines, updates) => {
+    const installed = ['kernel-core.x86_64 6.10.0-1.fc41', 'kernel-core.x86_64 6.11.4-301.fc41'];
+    const read = packagesIn(manager, lines, installed);
+    expect(read.map(({ name, current, version, kind }) => [name, current, version, kind])).toEqual(updates);
+  });
+
+  it('tells a run that goes on, ended well, failed, or was cut off, and settles its log', () => {
+    const run = (...lines: string[]) =>
+      readUpdates(
+        ['@@begin', '@@run', 'action=install', 'started=1766000000', ...lines, '@@end', '10%\r100%', '@@end', ''].join(
+          '\n',
+        ),
+      ).run;
+    expect(run('pid=7', 'running=yes')).toMatchObject({ state: 'running', exit_code: null, log: '100%\n@@end' });
+    expect(run('code=0', 'ended=1766000060')).toMatchObject({ state: 'done', ended_at: '2025-12-17T19:34:20.000Z' });
+    expect(run('code=100', 'ended=1766000060')).toMatchObject({ state: 'failed', exit_code: 100 });
+    expect(run('pid=7')).toMatchObject({ state: 'interrupted', ended_at: null });
+  });
+
+  it('says nothing of a list that could not be read', () => {
+    expect(readUpdates('@@begin\n@@manager\ndnf\n@@end\n')).toEqual({
+      manager: 'dnf',
+      packages: null,
+      restart_needed: null,
+      run: null,
+    });
+  });
+});
+
+// What no other machine has: Windows Update, the registry and the scheduled tasks.
+describe.runIf(process.platform === 'win32')('a Windows Server', () => {
+  const powershell = (script: string) => execSync(POWERSHELL, { input: script, encoding: 'utf8' });
+
+  it('reads this machine', { timeout: 120_000 }, () => {
+    const overview = serverOverviewSchema.parse(readOverview(powershell(windowsOverview(false))));
+    expect(overview).toMatchObject({
+      platform: 'windows',
+      system: expect.stringContaining('Windows'),
+      cpus: expect.any(Number),
+      memory: { total: expect.any(Number) },
+      restart_needed: expect.any(Boolean),
+    });
+    expect(overview.disks.map((disk) => disk.mount)).toContain('C:');
+    expect(overview.programs).not.toEqual([]);
+  });
+
+  it('reads the last run, and whether the user is an administrator', { timeout: 120_000 }, () => {
+    expect(readUpdates(powershell(windowsUpdates(false))).run).toBeNull();
+    expect(powershell(WINDOWS_ADMIN).trim()).toMatch(/^(yes|no)$/);
   });
 });
 
@@ -707,17 +811,103 @@ describe.skipIf(process.platform === 'win32')('a Server behind a scripted ssh', 
       '#!/bin/sh\necho "sudo: a password is required" >&2; exit 1\n',
     );
     const asked = await http.post(`/servers/${id}/workloads/actions`, action);
-    expect(asked.body.error.message).toContain('Run it in the Terminal tab');
+    expect(asked.body.error.message).toContain('Save it as the administrator password');
     await ssh.next('denied');
     expect((await http.get(`/servers/${id}/workloads`)).status).toBeGreaterThanOrEqual(400);
+  });
+
+  it('answers sudo with the administrator password, wherever a command asks', async () => {
+    const { ssh, daemon, http, add } = await start();
+    const password = `pa'ss $HOME "x"`;
+    await writeFile(path.join(ssh.folder, 'engine/sudo-password'), password);
+    const { id } = await add({ auth: 'agent', admin_password: 'wrong' });
+    const admin = async () => (await http.get(`/servers/${id}/admin`)).body.data;
+    expect(await admin()).toEqual({ kind: 'none', detail: expect.stringContaining('did not take the password') });
+    const saved = await http.patch(`/servers/${id}`, { admin_password: password });
+    expect(saved.body.data).toMatchObject({ admin_password_stored: true, status: 'ok' });
+    expect(JSON.stringify(saved.body)).not.toContain('ss $HOME');
+    expect(await admin()).toEqual({ kind: 'password', detail: null });
+
+    const run = (command: string) => daemon.app.get(ServersService).run(id, { command, admin: true });
+    expect(await run('sudo -n echo one; sudo echo "$SUDO_ASKPASS"; exit 3')).toMatchObject({ exitCode: 3 });
+    const { stdout } = await run('echo "$SUDO_ASKPASS"; sudo echo done');
+    expect(stdout).toContain('done');
+    expect(existsSync(path.dirname(stdout.split('\n')[0] ?? ''))).toBe(false);
+    expect((await ssh.calls()).join()).not.toContain('ss $HOME');
+
+    const { values } = daemon.keychain as FakeKeychain;
+    expect(values.get(`server-sudo:${id}`)).toBe(password);
+    await http.patch(`/servers/${id}`, { admin_password: null });
+    expect(values.has(`server-sudo:${id}`)).toBe(false);
+    expect(await admin()).toEqual({ kind: 'none', detail: expect.stringContaining('sudo asks for a password') });
+    await http.patch(`/servers/${id}`, { admin_password: password });
+    await http.delete(`/servers/${id}`);
+    expect(values.has(`server-sudo:${id}`)).toBe(false);
+  });
+
+  it('restarts the machine, and says so until it is up again', { timeout: 30_000 }, async () => {
+    const { ssh, http, add } = await start();
+    const { id } = await add({ auth: 'agent' });
+    const answer = await http.post(`/servers/${id}/restart`);
+    expect(answer.body.data).toMatchObject({ restarting_since: expect.any(String) });
+    expect(await readFile(path.join(ssh.folder, 'engine/restarts'), 'utf8')).toMatch(/reboot|shutdown -r now/);
+    await writeFile(path.join(ssh.folder, 'overview'), LINUX_OVERVIEW.replace('@@uptime\n93784.21', '@@uptime\n1.50'));
+    const back = await until(
+      async () => (await http.get('/servers')).body.data as Server[],
+      ([one]) => one?.restarting_since === null,
+      'the machine to be up again',
+      15_000,
+    );
+    expect(back[0]).toMatchObject({ status: 'ok' });
+  });
+
+  it('does not say it restarts when sudo refused', async () => {
+    const { ssh, http, add } = await start();
+    await writeFile(path.join(ssh.folder, 'engine/sudo-password'), 'pw');
+    const { id } = await add({ auth: 'agent' });
+    const answer = await http.post(`/servers/${id}/restart`);
+    expect(answer.body.error).toMatchObject({ code: 'command_failed', message: expect.stringContaining('sudo asks') });
+    expect((await http.get('/servers')).body.data).toMatchObject([{ restarting_since: null }]);
+  });
+
+  it('lists the updates, installs them on the machine and keeps the log there', async () => {
+    const { http, add } = await start();
+    const { id } = await add({ auth: 'agent' });
+    const updates = async () => (await http.get(`/servers/${id}/updates`)).body.data as ServerUpdates;
+    expect(await updates()).toMatchObject({
+      manager: 'apt',
+      packages: [{ name: 'openssl', current: '3.0.13', version: '3.0.14', kind: 'package' }],
+      run: null,
+    });
+    expect((await http.post(`/servers/${id}/updates`, { action: 'install' })).status).toBeLessThan(300);
+    const run = await until(
+      async () => (await http.get(`/servers/${id}/updates/run`)).body.data as ServerUpdates['run'],
+      (one) => one?.state !== 'running',
+      'the install',
+    );
+    expect(run).toMatchObject({ action: 'install', state: 'done', exit_code: 0, log: 'Unpacking openssl' });
+    expect((await updates()).packages).toEqual([]);
+    expect((await http.get('/servers')).body.data).toMatchObject([{ overview: { updates: 0 } }]);
   });
 
   it('counts waiting updates once an hour, and keeps the number between', async () => {
     const { http, add } = await start();
     const { id, overview } = await add({ auth: 'agent' });
-    expect(overview).toMatchObject({ updates: 7, updates_at: expect.any(String) });
+    expect(overview).toMatchObject({ updates: 2, updates_at: expect.any(String) });
     const again = (await http.post(`/servers/${id}/checks`)).body.data as Server;
-    expect(again.overview).toMatchObject({ updates: 7, updates_at: overview?.updates_at });
+    expect(again.overview).toMatchObject({ updates: 2, updates_at: overview?.updates_at });
+  });
+
+  it('keeps the count of the Updates tab over a check that started before it', async () => {
+    const { ssh, http, add } = await start();
+    const { id } = await add({ auth: 'agent' });
+    const before = (await ssh.calls()).length;
+    await ssh.next('held');
+    const check = http.post(`/servers/${id}/checks`).then((answer) => answer.body.data as Server);
+    await until(ssh.calls, (calls) => calls.length > before, 'the check');
+    await http.get(`/servers/${id}/updates`);
+    await ssh.release();
+    expect((await check).overview).toMatchObject({ updates: 1 });
   });
 
   it('signs in with a Secret reference, and keeps only the reference', async () => {

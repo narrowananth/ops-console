@@ -21,7 +21,7 @@ import { type Installer, ScriptInstaller } from '../src/updates/installer';
 import type { ReleaseSource } from '../src/updates/releases';
 import { UpdatesModule } from '../src/updates/updates.module';
 import { compareVersions } from '../src/updates/updates.service';
-import { removeDir, startTestDaemon, type TestDaemon, tempDir } from './helpers';
+import { removeDir, startTestDaemon, type TestDaemon, tempDir, writeScannedScript } from './helpers';
 
 class FakeReleases implements ReleaseSource {
   release: Release = { version: '1.2.3', published_at: null, url: 'https://example.com/v1.2.3', notes: null };
@@ -322,7 +322,7 @@ describe('ScriptInstaller', () => {
     'on Linux with no systemd, starts the new version through its CLI once this daemon has exited',
     async () => {
       const install = await tempDir();
-      const { chmod, mkdir, writeFile } = await import('node:fs/promises');
+      const { mkdir, writeFile } = await import('node:fs/promises');
       const { spawn } = await import('node:child_process');
       const versionRoot = path.join(install, 'versions/1.2.3');
       const dataDir = path.join(install, 'data');
@@ -333,8 +333,7 @@ describe('ScriptInstaller', () => {
       ]);
       const record = path.join(install, 'started');
       const cli = path.join(install, 'current/bin/ops-console');
-      await writeFile(cli, `#!/bin/sh\necho "$@" > "${record}"\n`);
-      await chmod(cli, 0o755);
+      await writeScannedScript(cli, `echo "$@" > "${record}"`);
       // Stands in for the daemon `ops-console start` ran with no systemd: its pid is in daemon.pid.
       const daemon = spawn('sleep', ['30']);
       await writeFile(path.join(dataDir, 'daemon.pid'), `${daemon.pid}\n`);

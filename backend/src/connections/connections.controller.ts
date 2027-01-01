@@ -3,12 +3,13 @@ import {
   type Connection,
   type ConnectionTestResult,
   createConnectionSchema,
+  editConnectionSchema,
+  HealthStatus,
   testConnectionSchema,
-  updateConnectionSchema,
 } from '@ops-console/shared';
 import { z } from 'zod';
 import { parseInput } from '../common/errors';
-import { ConnectionsService } from './connections.service';
+import { ConnectionsService, checkFailed } from './connections.service';
 
 const idParams = z.object({ id: z.string().min(1) });
 
@@ -36,7 +37,12 @@ export class ConnectionsController {
   @Patch(':id')
   async update(@Param() params: unknown, @Body() body: unknown): Promise<{ data: Connection }> {
     const { id } = parseInput(idParams, params, 'params');
-    return { data: await this.connections.update(id, parseInput(updateConnectionSchema, body, 'body')) };
+    const { check, ...change } = parseInput(editConnectionSchema, body, 'body');
+    if (check && this.connections.couldStop(id, change)) {
+      const result = await this.connections.testChange(id, change);
+      if (result.status !== HealthStatus.Ok) throw checkFailed(result);
+    }
+    return { data: await this.connections.update(id, change) };
   }
 
   @Delete(':id')
@@ -48,6 +54,6 @@ export class ConnectionsController {
   @Post(':id/checks')
   @HttpCode(200)
   async check(@Param() params: unknown) {
-    return { data: await this.connections.check(parseInput(idParams, params, 'params').id) };
+    return { data: await this.connections.reconnect(parseInput(idParams, params, 'params').id) };
   }
 }

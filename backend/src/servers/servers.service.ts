@@ -1,14 +1,17 @@
 import { createHash } from 'node:crypto';
 import { Inject, Injectable, Logger, type OnModuleDestroy, type OnModuleInit } from '@nestjs/common';
 import {
+  AdminKind,
   CheckTarget,
   type ContainerAction,
   type createServerSchema,
   ErrorCode,
   HealthStatus,
   type Server,
+  type ServerAdmin,
   ServerAuth,
   type ServerOverview,
+  ServerPlatform,
   ServerRange,
   type ServerSample,
   type ServerWorkloads,
@@ -24,11 +27,13 @@ import { connections, healthChecks, serverSamples, servers } from '../db/schema'
 import { STORE, type Store } from '../db/store';
 import { KEYCHAIN, type Keychain } from '../keychain/keychain';
 import { storedText } from '../secrets/secret-references';
+import { asRoot, withSudo } from './administrator';
 import { CONTAINER_NAME, type Door, type DoorTarget, doorProblem, openCheckedDoor } from './door';
-import { overviewScript, readOverview } from './overview';
+import { NOTHING, overviewScript, readOverview } from './overview';
 import { actionCommand, engineCommand } from './remote-commands';
-import { passphraseKey, SSH, type Ssh, type SshSettings, serverSecretKey } from './ssh';
+import { passphraseKey, SSH, type Ssh, type SshSettings, serverAdminKey, serverSecretKey } from './ssh';
 import { FailureKind, type Output, SshFailure, withRetries } from './ssh-failure';
+import { POWERSHELL, WINDOWS_ADMIN, WINDOWS_RESTART, windowsOverview } from './windows';
 import { NO_WORKLOADS, readWorkloads, workloadsScript } from './workloads';
 
 type Row = typeof servers.$inferSelect;
@@ -37,12 +42,17 @@ type Row = typeof servers.$inferSelect;
 type Check = { scheduled: boolean; done: Promise<void> };
 
 const OVERVIEW_MS = 45_000;
-/** What `sudo -n` says where a person would have been asked. */
-const SUDO_ASKS = /^sudo: .*(password|terminal) is required/m;
+/** What `sudo` says where a person would have been asked. */
+const SUDO_ASKS = /^sudo: .*(password|terminal|authentication) is required/im;
+/** What it says to a wrong password, after the last try. */
+const SUDO_REFUSES = /^sudo: .*incorrect (password|authentication) attempts?/im;
 const COMMAND_MS = 60_000;
 const WORKLOADS_MS = 90_000;
 /** Counting updates makes the package manager work, so a check does it this often. */
 const COUNT_UPDATES_MS = 60 * 60_000;
+/** A machine that is not back this long after its restart is reported as any other that does not answer. */
+const RESTART_MS = 10 * 60_000;
+const RESTART_CHECK_MS = 5_000;
 
 const HOUR_MS = 60 * 60_000;
 const DAY_MS = 24 * HOUR_MS;
@@ -79,6 +89,29 @@ const settingsOf = (row: Row): SshSettings => ({
   host_key: row.hostKey,
 });
 
+/** Ends with what the machine said when it will not go down; the line that drops with it says that it did. */
+const RESTART = `if [ -d /run/systemd/system ]; then exec systemctl reboot; fi
+if command -v shutdown >/dev/null 2>&1; then exec shutdown -r now; fi
+exec reboot`;
+
+const ROOT_BY = `if [ "$(id -u)" = 0 ]; then echo root
+elif ! command -v sudo >/dev/null 2>&1; then echo missing
+elif sudo -n true 2>/dev/null; then echo sudo
+else echo asks; fi`;
+
+/** A script of the console's own for each kind of machine. */
+type Scripts = { posix: string; windows: string };
+/** `root` runs it as an administrator; a `read` may run twice. */
+type ScriptOptions = { root?: boolean; read?: boolean; timeoutMs?: number };
+
+/** Why `sudo` did not run a command, in the operator's words; null when that is not what went wrong. */
+export function sudoProblem({ stderr }: Output): string | null {
+  if (SUDO_REFUSES.test(stderr))
+    return 'sudo did not take the password the console has. Enter the administrator password again in the Settings tab';
+  if (!SUDO_ASKS.test(stderr)) return null;
+  return 'sudo asks for a password there. Save it as the administrator password in the Settings tab, or run the command in the Terminal tab, which can answer it';
+}
+
 /** A failed call as the API answers it. */
 export function serverError(name: string, failure: SshFailure): ApiError {
   const say = (status: number, code: ErrorCode) => new ApiError(status, code, `${name}: ${failure.message}`);
@@ -101,6 +134,8 @@ export class ServersService implements OnModuleInit, OnModuleDestroy {
   /** The Keychain keys that hold something, read once; every write goes through this service. */
   private stored: Promise<Set<string>> | null = null;
   private readonly moved: ((id: string) => void)[] = [];
+  /** The Servers that were told to restart and are not back yet, and when each was. */
+  private readonly restarting = new Map<string, string>();
 
   constructor(
     @Inject(STORE) private readonly store: Store,
@@ -115,6 +150,7 @@ export class ServersService implements OnModuleInit, OnModuleDestroy {
   async onModuleDestroy(): Promise<void> {
     // A check cut off by the stop says nothing about its Server.
     this.checks.clear();
+    this.restarting.clear();
     await this.ssh.close();
   }
 
@@ -149,6 +185,7 @@ export class ServersService implements OnModuleInit, OnModuleDestroy {
     this.checkName(body.name);
     const id = crypto.randomUUID();
     await this.saveSecrets(id, body.auth, body);
+    await this.saveAdminPassword(id, body.admin_password);
     this.store.write((tx, emit) => {
       tx.insert(servers)
         .values({
@@ -189,8 +226,10 @@ export class ServersService implements OnModuleInit, OnModuleDestroy {
       keyPath !== row.keyPath ||
       body.secret !== undefined ||
       body.passphrase !== undefined;
+    if (elsewhere) this.restarting.delete(id);
     if (signInChanged) await this.dropSecrets(id);
     await this.saveSecrets(id, auth, body);
+    await this.saveAdminPassword(id, body.admin_password);
     this.store.write((tx, emit) => {
       tx.update(servers)
         .set({
@@ -226,7 +265,9 @@ export class ServersService implements OnModuleInit, OnModuleDestroy {
     }
     for (const ended of this.moved) ended(id);
     this.checks.delete(id);
+    this.restarting.delete(id);
     await this.dropSecrets(id);
+    await this.saveAdminPassword(id, null);
     this.store.write((tx, emit) => {
       tx.delete(healthChecks)
         .where(and(eq(healthChecks.target, CheckTarget.Server), eq(healthChecks.targetId, id)))
@@ -296,16 +337,16 @@ export class ServersService implements OnModuleInit, OnModuleDestroy {
       }
       const before = overviewOf(row);
       const count = !before?.updates_at || started - Date.parse(before.updates_at) >= COUNT_UPDATES_MS;
-      const read = () =>
-        this.ssh.run(row.id, { command: 'sh -s', stdin: overviewScript(count), timeoutMs: OVERVIEW_MS });
-      // One that was offline already is not waited for: the next check comes soon enough.
-      const output = await (row.status === HealthStatus.Ok ? withRetries(read, { read: true }) : read());
+      const { found, ms } = await this.look(row, { count, windows: before?.platform === ServerPlatform.Windows });
+      if (this.checks.get(row.id) !== check) return;
       const at = new Date().toISOString();
+      // Read again: the Updates tab may have stored its count meanwhile.
+      const kept = overviewOf(this.row(row.id)) ?? NOTHING;
       const overview = {
-        ...readOverview(output.stdout),
-        ...(count ? { updates_at: at } : { updates: before.updates, updates_at: before.updates_at }),
+        ...found,
+        ...(count ? { updates_at: at } : { updates: kept.updates, updates_at: kept.updates_at }),
       };
-      const result = { status: HealthStatus.Ok, statusDetail: null, latencyMs: output.ms, seenHostKey: null };
+      const result = { status: HealthStatus.Ok, statusDetail: null, latencyMs: ms, seenHostKey: null };
       this.record(row, check, { ...result, overview: JSON.stringify(overview), overviewAt: at }, overview);
     } catch (error) {
       if (!(error instanceof SshFailure)) throw error;
@@ -317,6 +358,25 @@ export class ServersService implements OnModuleInit, OnModuleDestroy {
         statusDetail: error.message,
       });
     }
+  }
+
+  /** Reads the overview. A machine whose shell is not a POSIX one is asked through PowerShell. */
+  private async look(
+    row: Row,
+    { count, windows }: { count: boolean; windows: boolean },
+  ): Promise<{ found: ServerOverview; ms: number }> {
+    const read = () =>
+      this.ssh.run(row.id, {
+        ...(windows
+          ? { command: POWERSHELL, stdin: windowsOverview(count), raw: true }
+          : { command: 'sh -s', stdin: overviewScript(count) }),
+        timeoutMs: OVERVIEW_MS,
+      });
+    // One that was offline already is not waited for: the next check comes soon enough.
+    const { stdout, ms } = await (row.status === HealthStatus.Ok ? withRetries(read, { read: true }) : read());
+    const found = readOverview(stdout);
+    if (found === null && !windows) return this.look(row, { count, windows: true });
+    return { found: found ?? NOTHING, ms };
   }
 
   /** Reads the key the machine shows now and keeps it for the operator to trust. */
@@ -353,7 +413,8 @@ export class ServersService implements OnModuleInit, OnModuleDestroy {
       if (overview) this.keepSample(tx, row.id, overview);
       const checked = { id: row.id, status, detail, latency_ms: latencyMs };
       emit('server.checked', checked);
-      if (check.scheduled || status !== row.status)
+      // One that restarts is expected to be away.
+      if ((check.scheduled || status !== row.status) && !this.restarting.has(row.id))
         emit('connection.checked', { target: CheckTarget.Server, ...checked });
     });
   }
@@ -408,8 +469,7 @@ export class ServersService implements OnModuleInit, OnModuleDestroy {
   /** What runs on the Server beside its containers, read now. */
   async workloads(id: string): Promise<ServerWorkloads> {
     const row = this.usable(id);
-    // A machine with no POSIX shell cannot run the script.
-    if (overviewOf(row)?.system === null) return NO_WORKLOADS;
+    if (!hasPosixShell(row)) return NO_WORKLOADS;
     const read = () => this.ssh.run(id, { command: 'sh -s', stdin: workloadsScript(), timeoutMs: WORKLOADS_MS });
     const { stdout } = await this.watched(id, withRetries(read, { read: true })).catch((error: unknown) => {
       throw error instanceof SshFailure ? serverError(row.name, error) : error;
@@ -419,19 +479,144 @@ export class ServersService implements OnModuleInit, OnModuleDestroy {
 
   /** Starts, stops or restarts a service, a PM2 app or a Kubernetes workload; a refusal is in the program's own words. */
   async workloadAction(id: string, action: WorkloadAction): Promise<void> {
-    await this.command(id, actionCommand(action), { read: false });
+    await this.command(id, actionCommand(action), { read: false, admin: true });
+  }
+
+  /** How the Server's user does what takes an administrator, tried now. */
+  async admin(id: string): Promise<ServerAdmin> {
+    const said = (await this.script(id, { posix: ROOT_BY, windows: WINDOWS_ADMIN }, { read: true })).trim();
+    const none = (detail: string) => ({ kind: AdminKind.None, detail });
+    if (said === 'root' || said === 'yes') return { kind: AdminKind.Root, detail: null };
+    if (said === 'sudo') return { kind: AdminKind.Sudo, detail: null };
+    if (said === 'no') return none('The user is not an administrator of this machine');
+    if (said === 'missing') return none('This machine has no sudo. Sign in as root for what takes an administrator');
+    if ((await this.adminPassword(this.row(id))) === null)
+      return none('sudo asks for a password. Save it here as the administrator password');
+    const tried = await this.answered(id, { posix: 'true', windows: '' }, { root: true });
+    if (tried.exitCode === 0) return { kind: AdminKind.Password, detail: null };
+    return none(sudoProblem(tried) ?? (tried.stderr.trim().slice(0, 1_000) || 'sudo did not run a command'));
+  }
+
+  /** Restarts the machine. Its checks tell when it is back; until then no alert is raised about it. */
+  async restart(id: string): Promise<Server> {
+    const { name } = this.usable(id);
+    await this.scriptOutput(id, { posix: RESTART, windows: WINDOWS_RESTART }, { root: true }).then(
+      (output) => {
+        // Above 128 a signal ended it, or `ssh` itself: the machine was going down.
+        if (output.exitCode !== 0 && output.exitCode <= 128) throw commandFailed(name, output);
+      },
+      (error: unknown) => {
+        if (!(error instanceof SshFailure)) throw error;
+        if (error.kind !== FailureKind.Dropped) throw serverError(name, error);
+      },
+    );
+    const since = new Date().toISOString();
+    this.restarting.set(id, since);
+    this.store.emit('server.changed', { id });
+    await this.ssh.disconnect(id);
+    void this.awaitRestart(id, since).catch((error: unknown) => {
+      this.logger.warn(`waiting for ${name} to restart failed: ${String(error)}`);
+    });
+    return this.get(id);
+  }
+
+  /** Restarts the machine and waits until it is back, for at most `waitMs`. */
+  async restartAndWait(id: string, waitMs: number): Promise<Server> {
+    const until = Date.now() + waitMs;
+    let server = await this.restart(id);
+    while (server.restarting_since !== null && Date.now() < until) {
+      await new Promise((resolve) => setTimeout(resolve, RESTART_CHECK_MS));
+      server = await this.get(id);
+    }
+    return server;
+  }
+
+  /** Checks until the machine is up again: it was away meanwhile, or has been up for less than the time since. */
+  private async awaitRestart(id: string, since: string): Promise<void> {
+    const asked = Date.parse(since);
+    const waiting = () => this.restarting.get(id) === since;
+    const over = (options: { scheduled: boolean }) => {
+      this.restarting.delete(id);
+      this.store.emit('server.changed', { id });
+      return options.scheduled ? this.check(id, options) : undefined;
+    };
+    for (let away = false; Date.now() - asked < RESTART_MS; ) {
+      await new Promise<void>((resolve) => setTimeout(resolve, RESTART_CHECK_MS).unref());
+      if (!waiting()) return;
+      const { status, overview } = await this.check(id);
+      if (!waiting()) return;
+      const up = overview?.uptime_s ?? null;
+      if (status !== HealthStatus.Ok) away = true;
+      else if (away || (up !== null && up * 1000 < Date.now() - asked)) {
+        over({ scheduled: false });
+        return;
+      }
+    }
+    await over({ scheduled: true });
+  }
+
+  /** What the updates of a Server just said, over what its last check counted. */
+  noteUpdates(id: string, found: { updates: number | null; restart_needed: boolean | null }): void {
+    const overview = overviewOf(this.row(id));
+    if (overview === null) return;
+    const noted: ServerOverview = {
+      ...overview,
+      restart_needed: found.restart_needed ?? overview.restart_needed,
+      ...(found.updates === null ? {} : { updates: found.updates, updates_at: new Date().toISOString() }),
+    };
+    this.store.write((tx, emit) => {
+      tx.update(servers)
+        .set({ overview: JSON.stringify(noted) })
+        .where(eq(servers.id, id))
+        .run();
+      emit('server.changed', { id });
+    });
+  }
+
+  /** Runs one of the console's own scripts and answers what it printed; one that exits with an error is thrown. */
+  async script(id: string, scripts: Scripts, options: ScriptOptions = {}): Promise<string> {
+    const output = await this.answered(id, scripts, options);
+    if (output.exitCode !== 0) throw commandFailed(this.row(id).name, output);
+    return output.stdout;
+  }
+
+  private answered(id: string, scripts: Scripts, options: ScriptOptions): Promise<Output> {
+    const { name } = this.row(id);
+    return this.scriptOutput(id, scripts, options).catch((error: unknown) => {
+      throw error instanceof SshFailure ? serverError(name, error) : error;
+    });
+  }
+
+  private async scriptOutput(id: string, scripts: Scripts, options: ScriptOptions): Promise<Output> {
+    const row = this.usable(id);
+    const { root = false, read = false, timeoutMs = COMMAND_MS } = options;
+    const posix = async () => (root ? asRoot(scripts.posix, await this.adminPassword(row)) : scripts.posix);
+    const input = hasPosixShell(row)
+      ? { command: 'sh -s', stdin: await posix(), timeoutMs }
+      : { command: POWERSHELL, stdin: scripts.windows, timeoutMs, raw: true };
+    return this.watched(
+      id,
+      withRetries(() => this.ssh.run(id, input), { read }),
+    );
   }
 
   /**
    * Runs a command, after the fingerprint is trusted. Its own exit code is an answer. One that was cut off is not run
-   * again, since it may have done its work; a `read` does nothing twice.
+   * again, since it may have done its work; a `read` does nothing twice. With `admin`, each `sudo` in it gets the
+   * administrator password, when the console has one.
    */
   async run(
     id: string,
-    input: { command: string; timeoutMs?: number; read?: boolean },
+    input: { command: string; timeoutMs?: number; read?: boolean; admin?: boolean },
   ): Promise<Output & { ms: number }> {
-    const raw = overviewOf(this.usable(id))?.system === null;
-    const run = () => this.ssh.run(id, { command: input.command, timeoutMs: input.timeoutMs ?? COMMAND_MS, raw });
+    const row = this.usable(id);
+    const { command, timeoutMs = COMMAND_MS } = input;
+    const raw = !hasPosixShell(row);
+    const password = input.admin && !raw ? await this.adminPassword(row) : null;
+    const run = () =>
+      password === null
+        ? this.ssh.run(id, { command, timeoutMs, raw })
+        : this.ssh.run(id, { command: 'sh -s', stdin: withSudo(command, password), timeoutMs });
     return this.watched(id, withRetries(run, { read: input.read ?? false }));
   }
 
@@ -449,16 +634,13 @@ export class ServersService implements OnModuleInit, OnModuleDestroy {
   }
 
   /** Runs one of the console's own commands; one that exits with an error is thrown in the program's own words. */
-  private async command(id: string, command: string, options: { read: boolean }): Promise<string> {
+  private async command(id: string, command: string, options: { read: boolean; admin?: boolean }): Promise<string> {
     const { name } = this.row(id);
-    const output = await this.run(id, { command, read: options.read }).catch((error: unknown) => {
+    const output = await this.run(id, { command, ...options }).catch((error: unknown) => {
       throw error instanceof SshFailure ? serverError(name, error) : error;
     });
-    if (output.exitCode === 0) return output.stdout;
-    const said = SUDO_ASKS.test(output.stderr)
-      ? 'sudo asks for a password there. Run it in the Terminal tab, which can answer it'
-      : (output.stderr.trim() || output.stdout.trim()).slice(0, 1_000);
-    throw new ApiError(502, ErrorCode.CommandFailed, `${name}: ${said || `exit code ${output.exitCode}`}`);
+    if (output.exitCode !== 0) throw commandFailed(name, output);
+    return output.stdout;
   }
 
   /** Runs the container engine on one container. */
@@ -549,16 +731,34 @@ export class ServersService implements OnModuleInit, OnModuleDestroy {
   }
 
   private async dropSecrets(id: string): Promise<void> {
-    for (const key of [serverSecretKey(id), passphraseKey(id)]) {
-      await this.keychain.delete(key);
-      (await this.storedKeys()).delete(key);
-    }
+    await this.dropKey(serverSecretKey(id));
+    await this.dropKey(passphraseKey(id));
+  }
+
+  private async dropKey(key: string): Promise<void> {
+    await this.keychain.delete(key);
+    (await this.storedKeys()).delete(key);
+  }
+
+  /** Null forgets the saved one. */
+  private async saveAdminPassword(id: string, password: string | null | undefined): Promise<void> {
+    if (password === undefined) return;
+    const key = serverAdminKey(id);
+    if (password === null) return this.dropKey(key);
+    await this.keychain.set(key, password);
+    (await this.storedKeys()).add(key);
+  }
+
+  /** What `sudo` is answered with: the administrator password, else the one the user signs in with. */
+  private async adminPassword(row: Row): Promise<string | null> {
+    const saved = await this.keychain.get(serverAdminKey(row.id));
+    return saved ?? (row.auth === ServerAuth.Password ? this.keychain.get(serverSecretKey(row.id)) : null);
   }
 
   private storedKeys(): Promise<Set<string>> {
     this.stored ??= Promise.all(
       this.rows()
-        .flatMap((row) => [serverSecretKey(row.id), passphraseKey(row.id)])
+        .flatMap((row) => [serverSecretKey(row.id), passphraseKey(row.id), serverAdminKey(row.id)])
         .map(async (key) => ((await storedText(this.keychain, key)) === null ? [] : [key])),
     ).then(
       (keys) => new Set(keys.flat()),
@@ -586,6 +786,8 @@ export class ServersService implements OnModuleInit, OnModuleDestroy {
       last_checked_at: row.lastCheckedAt,
       secret_stored: stored.has(serverSecretKey(row.id)),
       passphrase_stored: stored.has(passphraseKey(row.id)),
+      admin_password_stored: stored.has(serverAdminKey(row.id)),
+      restarting_since: this.restarting.get(row.id) ?? null,
       fingerprint: fingerprint(row.hostKey),
       seen_fingerprint: fingerprint(row.seenHostKey),
       overview: overviewOf(row),
@@ -608,4 +810,16 @@ export class ServersService implements OnModuleInit, OnModuleDestroy {
 /** The stored overview; one an earlier version wrote in another shape reads as none. */
 function overviewOf(row: Row): ServerOverview | null {
   return row.overview === null ? null : (serverOverviewSchema.safeParse(JSON.parse(row.overview)).data ?? null);
+}
+
+/** Whether the machine runs a script for `sh`; one that was never read is taken to. */
+function hasPosixShell(row: Row): boolean {
+  const overview = overviewOf(row);
+  return overview === null || (overview.system !== null && overview.platform !== ServerPlatform.Windows);
+}
+
+/** A command that exited with an error, in the program's own words. */
+function commandFailed(name: string, output: Output): ApiError {
+  const said = sudoProblem(output) ?? (output.stderr.trim() || output.stdout.trim()).slice(0, 1_000);
+  return new ApiError(502, ErrorCode.CommandFailed, `${name}: ${said || `exit code ${output.exitCode}`}`);
 }

@@ -20,6 +20,7 @@ export type ServerDraft = {
   keyPath: string;
   secret: string;
   passphrase: string;
+  adminPassword: string;
   access: AccessLevel;
 };
 
@@ -32,6 +33,7 @@ export const EMPTY_DRAFT: ServerDraft = {
   keyPath: '',
   secret: '',
   passphrase: '',
+  adminPassword: '',
   access: AccessLevel.Write,
 };
 
@@ -44,6 +46,7 @@ export const draftOf = (server: Server): ServerDraft => ({
   keyPath: server.key_path ?? '',
   secret: '',
   passphrase: '',
+  adminPassword: '',
   access: server.access,
 });
 
@@ -52,7 +55,7 @@ const holdsKey = (auth: ServerAuth) => auth === ServerAuth.Key || auth === Serve
 
 /** What the draft says; the secret fields only when one was typed. */
 function bodyOf(draft: ServerDraft) {
-  const { auth, secret, passphrase } = draft;
+  const { auth, secret, passphrase, adminPassword } = draft;
   return {
     name: draft.name.trim(),
     address: draft.address.trim(),
@@ -63,6 +66,7 @@ function bodyOf(draft: ServerDraft) {
     access: draft.access,
     ...(holdsSecret(auth) && secret !== '' ? { secret } : {}),
     ...(holdsKey(auth) && passphrase !== '' ? { passphrase } : {}),
+    ...(adminPassword === '' ? {} : { admin_password: adminPassword }),
   } satisfies CreateServer & UpdateServer;
 }
 
@@ -72,6 +76,7 @@ const WHERE: Record<string, string> = {
   port: 'Port',
   user: 'User',
   key_path: 'Key file',
+  admin_password: 'Administrator password',
 };
 
 /** The body to send, or the first thing wrong with the form in words. */
@@ -100,12 +105,22 @@ const ACCESS = [
   { value: AccessLevel.None, label: 'No access', description: 'Only you use this Server' },
 ];
 
-const STORED = 'Stored. Type a new one to replace it';
+export const STORED = 'Stored. Type a new one to replace it';
 
 export const ADDRESS_HINT =
   'A host name, an IP address, or a Host from your ~/.ssh/config, which keeps its jump host and proxy.';
 
-type Control = 'name' | 'address' | 'port' | 'user' | 'keyPath' | 'secret' | 'passphrase' | 'auth' | 'access';
+type Control =
+  | 'name'
+  | 'address'
+  | 'port'
+  | 'user'
+  | 'keyPath'
+  | 'secret'
+  | 'passphrase'
+  | 'adminPassword'
+  | 'auth'
+  | 'access';
 
 /** Which controls a sign-in needs beside the ones every Server has. */
 export const signInControls = (auth: ServerAuth): { key: Control; label: string; text: string }[] => [
@@ -156,7 +171,7 @@ export function serverControls({
       className={FIELD}
     />
   );
-  const hidden = (key: 'secret' | 'passphrase', label: string, placeholder?: string) => (
+  const hidden = (key: 'secret' | 'passphrase' | 'adminPassword', label: string, placeholder?: string) => (
     <input
       type="password"
       aria-label={label}
@@ -189,6 +204,11 @@ export function serverControls({
         hidden('secret', 'Password', secretHint)
       ),
     passphrase: hidden('passphrase', 'Passphrase (optional)', same && server.passphrase_stored ? STORED : undefined),
+    adminPassword: hidden(
+      'adminPassword',
+      'Administrator password',
+      server?.admin_password_stored ? STORED : undefined,
+    ),
     auth: (
       <Dropdown
         label="Sign-in"
