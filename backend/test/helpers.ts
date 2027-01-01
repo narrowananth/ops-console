@@ -1,7 +1,9 @@
+import { execFile } from 'node:child_process';
 import { mkdtempSync, writeFileSync } from 'node:fs';
 import { chmod, mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
+import { promisify } from 'node:util';
 import type { DynamicModule } from '@nestjs/common';
 import { parsePolicyDocument } from '@ops-console/shared';
 import Database from 'better-sqlite3';
@@ -53,6 +55,17 @@ export async function writeProgram(file: string, script: string): Promise<string
   if (!WINDOWS) return file;
   await writeFile(`${file}.cmd`, windowsLauncher(file, script.split('\n', 1)[0] ?? ''));
   return `${file}.cmd`;
+}
+
+/**
+ * Writes `file` as a `#!/bin/sh` program of `body` that starts at once. macOS scans a new program at its first start,
+ * which takes seconds on a busy Mac, so that start happens here and not inside the limit the console gives a program.
+ */
+export async function writeScannedScript(file: string, body: string): Promise<string> {
+  await writeFile(file, `#!/bin/sh\n[ "$1" = --scan ] && exit 0\n${body}\n`);
+  await chmod(file, 0o755);
+  if (process.platform === 'darwin') await promisify(execFile)(file, ['--scan']);
+  return file;
 }
 
 /** The CPU time `run` takes on this thread in milliseconds, which other work on the machine does not stretch. */

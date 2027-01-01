@@ -14,6 +14,7 @@ import {
 } from '../src/keychain/handover';
 import { HandoverGate } from '../src/keychain/handover-gate';
 import { FakeKeychain } from './fakes/keychain';
+import { writeScannedScript } from './helpers';
 
 // The handover between versions, with its `codesign` check of the old app bundle, runs only on macOS
 // (linux-and-windows item 11).
@@ -454,7 +455,7 @@ describe.runIf(MAC)('the system `codesign`', () => {
   /** A `codesign` program of `script` in a fresh folder; the path names nothing when it is null. */
   async function standIn(script: string | null): Promise<string> {
     const program = path.join(await mkdtemp(path.join(tmpdir(), 'bin-')), 'codesign');
-    if (script !== null) await writeFile(program, `#!/bin/sh\n${script}\n`, { mode: 0o755 });
+    if (script !== null) await writeScannedScript(program, script);
     return program;
   }
 
