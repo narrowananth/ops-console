@@ -12,6 +12,8 @@ import { FailureKind, type Output, readFailure, SshFailure, sshFailure } from '.
 /** The password or pasted private key of a Server, and its key's passphrase. */
 export const serverSecretKey = (id: string) => `server:${id}`;
 export const passphraseKey = (id: string) => `server-passphrase:${id}`;
+/** The password its user gives `sudo`. */
+export const serverAdminKey = (id: string) => `server-sudo:${id}`;
 
 /** How long `ssh` may take to connect, and how long until the command must have started, proxies and sign-in included. */
 const CONNECT_S = 20;

@@ -11,7 +11,11 @@ import {
   hasServer,
   type SecretRequest,
   type Server,
+  type ServerAdmin,
+  UpdateAction,
   type UpdateConnection,
+  UpdateRunState,
+  updateServerSchema,
 } from '@ops-console/shared';
 import { AgentRuntime } from '../agent/runtime';
 import { SessionsService } from '../agent/sessions.service';
@@ -24,6 +28,7 @@ import { STORE, type Store } from '../db/store';
 import { LocalDatabasesService } from '../machine/local-databases';
 import { McpServersService } from '../mcp/mcp-servers.service';
 import { ServerDatabasesService } from '../servers/server-databases.service';
+import { ServerUpdatesService } from '../servers/server-updates.service';
 import { ServersService, serverError } from '../servers/servers.service';
 import { type Output, SshFailure } from '../servers/ssh-failure';
 import { fetchUrl, LOCAL_KEYCHAIN, type LocalKeychain, listLocalDir, readLocalFile } from './local-sources';
@@ -87,6 +92,10 @@ const PROMPT_WAIT_MS = 10_000;
 const OUTPUT_CHARS = 64 * 1024;
 const LOG_LINES = 200;
 
+/** How long one call waits: a tool answers within the Session's own limits. */
+const RESTART_WAIT_MS = 5 * 60_000;
+const UPDATE_WAIT_MS = 9 * 60_000;
+
 const tail = (text: string) =>
   text.length > OUTPUT_CHARS
     ? `[the first ${text.length - OUTPUT_CHARS} characters are left out]\n${text.slice(-OUTPUT_CHARS)}`
@@ -140,6 +149,7 @@ export class SetupToolsService implements SetupTools {
     @Optional() @Inject(LocalDatabasesService) private readonly localDatabases: LocalDatabasesService | null = null,
     @Optional() @Inject(ServersService) private readonly servers: ServersService | null = null,
     @Optional() @Inject(ServerDatabasesService) private readonly databases: ServerDatabasesService | null = null,
+    @Optional() @Inject(ServerUpdatesService) private readonly updates: ServerUpdatesService | null = null,
   ) {
     runtime.setSetupTools(this);
     this.sessions.onRemoved((id) => this.forget(id));
@@ -229,14 +239,14 @@ export class SetupToolsService implements SetupTools {
         return { target: 'masked field', command: `request_secret ${call.input.label}` };
       case 'save_server':
       case 'update_server': {
-        const { name, secret, passphrase, ...fields } = call.input;
-        this.resolve(sessionId, secret);
-        this.resolve(sessionId, passphrase);
+        const { name, secret, passphrase, admin_password, ...fields } = call.input;
+        for (const value of [secret, passphrase, admin_password]) this.resolve(sessionId, value);
         const given = Object.entries(fields).filter(([, value]) => value !== undefined);
         const says = [
           ...given.map(([key, value]) => `${key} ${String(value)}`),
           ...(secret === undefined ? [] : ['secret']),
           ...(passphrase === undefined ? [] : ['passphrase']),
+          ...(admin_password === undefined ? [] : ['admin_password']),
         ];
         return { target: `server ${name}`, command: `${call.tool} ${name} (${says.join('; ')})` };
       }
@@ -248,9 +258,15 @@ export class SetupToolsService implements SetupTools {
       case 'delete_server':
       case 'check_server':
       case 'server_workloads':
+      case 'server_restart':
+      case 'server_updates':
         return { target: `server ${call.input.name}`, command: `${call.tool} ${call.input.name}` };
       case 'server_run':
         return { target: `server ${call.input.name}`, command: call.input.command };
+      case 'server_install_updates': {
+        const { name, action = UpdateAction.Install } = call.input;
+        return { target: `server ${name}`, command: `server_install_updates ${name} ${action}` };
+      }
       case 'server_container': {
         const { name, container, action } = call.input;
         return { target: `server ${name}`, command: `server_container ${action} ${container}` };
@@ -368,7 +384,7 @@ export class SetupToolsService implements SetupTools {
       }
       case 'check_connection': {
         const { id } = this.connections.named(call.input.name);
-        return { name: call.input.name, ...(await this.connections.check(id)) };
+        return { name: call.input.name, ...(await this.connections.reconnect(id)) };
       }
       case 'find_local_databases': {
         if (!this.localDatabases) throw new ApiError(503, ErrorCode.UpstreamFailed, 'finding local databases is off');
@@ -407,27 +423,31 @@ export class SetupToolsService implements SetupTools {
       case 'list_servers':
         return (await this.machines().list()).map(briefServer);
       case 'save_server': {
-        const { secret, passphrase, ...input } = call.input;
+        const { secret, passphrase, admin_password, ...input } = call.input;
         const body = {
           ...input,
           secret: this.resolve(sessionId, secret) ?? undefined,
           passphrase: this.resolve(sessionId, passphrase) ?? undefined,
+          admin_password: this.resolve(sessionId, admin_password) ?? undefined,
         };
         const server = await this.machines().create(parseInput(createServerSchema, body, 'body'));
         return { saved: true, server: wholeServer(server) };
       }
       case 'update_server': {
-        const { name, rename, secret, passphrase, ...input } = call.input;
+        const { name, rename, secret, passphrase, admin_password, ...input } = call.input;
         const { id } = await this.machines().named(name);
-        const server = await this.machines().update(id, {
+        const body = {
           ...input,
           name: rename,
           secret: this.resolve(sessionId, secret) ?? undefined,
           passphrase: this.resolve(sessionId, passphrase) ?? undefined,
-        });
+          admin_password: this.resolve(sessionId, admin_password) ?? undefined,
+        };
+        const server = await this.machines().update(id, parseInput(updateServerSchema, body, 'body'));
         return {
           updated: true,
           server: server.access === AccessLevel.None ? briefServer(server) : wholeServer(server),
+          ...(admin_password === undefined ? {} : await this.adminOf(server)),
         };
       }
       case 'delete_server': {
@@ -437,7 +457,8 @@ export class SetupToolsService implements SetupTools {
       }
       case 'trust_server': {
         const { id } = await this.reachable(call.input.name, AccessLevel.Read);
-        return wholeServer(await this.machines().trust(id, call.input.fingerprint));
+        const server = await this.machines().trust(id, call.input.fingerprint);
+        return { ...wholeServer(server), ...(server.admin_password_stored ? await this.adminOf(server) : {}) };
       }
       case 'check_server': {
         const { id } = await this.reachable(call.input.name, AccessLevel.Read);
@@ -453,6 +474,7 @@ export class SetupToolsService implements SetupTools {
         try {
           const output = await this.machines().run(id, {
             command,
+            admin: true,
             ...(timeout_s === undefined ? {} : { timeoutMs: timeout_s * 1000 }),
           });
           return { ...answerOf(output), ms: output.ms };
@@ -462,6 +484,22 @@ export class SetupToolsService implements SetupTools {
           if (error.output === null) throw serverError(name, error);
           return { stopped: error.message, stdout: tail(error.output.stdout), stderr: tail(error.output.stderr) };
         }
+      }
+      case 'server_restart': {
+        const { id } = await this.reachable(call.input.name, AccessLevel.Write);
+        const server = await this.machines().restartAndWait(id, RESTART_WAIT_MS);
+        return { back: server.restarting_since === null && server.status === HealthStatus.Ok, ...wholeServer(server) };
+      }
+      case 'server_updates': {
+        const { id } = await this.reachable(call.input.name, AccessLevel.Read);
+        return this.machineUpdates().list(id);
+      }
+      case 'server_install_updates': {
+        const { name, action = UpdateAction.Install } = call.input;
+        const { id } = await this.reachable(name, AccessLevel.Write);
+        const run = await this.machineUpdates().finish(id, action, UPDATE_WAIT_MS);
+        // The package manager is busy until it ends, and would answer for a state half way.
+        return run?.state === UpdateRunState.Running ? { run } : this.machineUpdates().list(id);
       }
       case 'server_container': {
         const { name, container, action, lines = LOG_LINES } = call.input;
@@ -492,6 +530,17 @@ export class SetupToolsService implements SetupTools {
   private machines(): ServersService {
     if (!this.servers) throw new ApiError(503, ErrorCode.UpstreamFailed, 'Servers are off');
     return this.servers;
+  }
+
+  private machineUpdates(): ServerUpdatesService {
+    if (!this.updates) throw new ApiError(503, ErrorCode.UpstreamFailed, 'Servers are off');
+    return this.updates;
+  }
+
+  /** Whether the administrator password works, tried now; nothing on a Server that cannot be asked yet. */
+  private async adminOf(server: Server): Promise<{ admin?: ServerAdmin }> {
+    const usable = server.status === HealthStatus.Ok && server.access === AccessLevel.Write;
+    return usable ? { admin: await this.machines().admin(server.id) } : {};
   }
 
   /** The Server by name, when its Access Level lets the agent do this much there. */
@@ -548,10 +597,8 @@ export class SetupToolsService implements SetupTools {
 
   /** Changes a Connection, checking first when `check` is on and the change could stop it answering. */
   private change(connection: Connection, patch: UpdateConnection, check: boolean) {
-    // Only a new config, secret or Server can stop it answering: a rename or an Access Level is stored at once.
-    const reaches = [patch.config, patch.secret, patch.server_id, patch.container].some((value) => value !== undefined);
     return checked(
-      check && reaches && hasServer(connection.type),
+      check && this.connections.couldStop(connection.id, patch),
       () => this.connections.testChange(connection.id, patch),
       () => this.connections.update(connection.id, patch),
     );

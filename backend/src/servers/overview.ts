@@ -4,11 +4,13 @@ import {
   ContainerEngine,
   type ServerContainer,
   type ServerOverview,
+  ServerPlatform,
   throughServer,
 } from '@ops-console/shared';
 import { FIND_ENGINE, LIMITED } from './remote-commands';
 import { numberIn, sections } from './script-output';
 import { readSpecification, SPECIFICATION } from './specification';
+import { restartIn, updatesIn, WAITING } from './updates';
 
 /**
  * Reads the machine in one go: each part starts with a line `@@name`. It is one function, read whole before it runs,
@@ -16,17 +18,12 @@ import { readSpecification, SPECIFICATION } from './specification';
  */
 const SCRIPT = String.raw`at() { echo "@@$1"; }
 updates() {
-  if command -v apt-get >/dev/null 2>&1; then
-    list=$(limited apt-get -s -o Debug::NoLocking=true upgrade 2>/dev/null) && printf '%s\n' "$list" | grep -c '^Inst '
-  elif command -v dnf >/dev/null 2>&1; then
-    list=$(limited dnf -q check-update 2>/dev/null)
-    case $? in 0 | 100) printf '%s\n' "$list" | sed '/^Obsoleting/,$d' | grep -cE '^[^ ]+\.[^ ]+ +[^ ]+ +[^ ]+' ;; esac
-  elif command -v apk >/dev/null 2>&1; then
-    list=$(limited apk version -l '<' 2>/dev/null) && printf '%s\n' "$list" | grep -c ' < '
-  elif command -v checkupdates >/dev/null 2>&1; then
-    list=$(limited checkupdates 2>/dev/null)
-    case $? in 0 | 2) printf '%s\n' "$list" | grep -c . ;; esac
-  fi
+  manager=$(manager)
+  at manager; echo "$manager"
+  if [ "$manager" = softwareupdate ]; then
+    at recommended; defaults read /Library/Preferences/com.apple.SoftwareUpdate RecommendedUpdates
+    if command -v brew >/dev/null 2>&1; then at brew; HOMEBREW_NO_AUTO_UPDATE=1 limited brew outdated --verbose; fi
+  else list=$(waiting "$manager") && { at waiting; printf '%s\n' "$list"; }; fi
 }
 counters() { head -n 1 /proc/stat; cat /proc/[0-9]*/stat; }
 # Every process twice, a second apart, then its pages. The name of one stands in brackets and may hold any character.
@@ -66,9 +63,7 @@ linux() {
   if command -v systemctl >/dev/null 2>&1; then
     at failed; limited systemctl list-units --state=failed --type=service --no-legend --no-pager
   fi
-  at restart
-  if [ -d /var/lib/dpkg ]; then if [ -e /var/run/reboot-required ]; then echo yes; else echo no; fi; fi
-  if [ "$UPDATES" = 1 ]; then at updates; updates; fi
+  at restart; restart_needed
   linux_specification
 }
 mac_cards() { echo "$(date +%s) 0"; netstat -ibn | awk '$3 ~ /^<Link/ && NF > 10 { print $1 ": " $7, 0, 0, 0, 0, 0, 0, 0, $10 }'; }
@@ -101,8 +96,16 @@ containers() {
   at stats; limited "$engine" stats --no-stream --format '{{.Name}}\t{{.CPUPerc}}\t{{.MemUsage}}'
 }
 main() {
+  # A POSIX shell on Windows, as Git's, sees little of the machine: PowerShell is asked instead.
+  case "$(uname -s)" in MINGW* | MSYS* | CYGWIN*) return ;; esac
   at begin
-  case "$(uname -s)" in Linux) linux ;; Darwin) macos ;; *) at system; uname -sr ;; esac
+  at platform
+  case "$(uname -s)" in
+    Linux) echo linux; linux ;;
+    Darwin) echo mac; macos ;;
+    *) echo other; at system; uname -sr ;;
+  esac
+  if [ "$UPDATES" = 1 ]; then updates; fi
   at disks; limited df -Pk
   containers
   at end
@@ -111,10 +114,11 @@ main </dev/null 2>/dev/null
 `;
 
 export const overviewScript = (countUpdates: boolean): string =>
-  `LC_ALL=C; export LC_ALL PATH\nUPDATES=${countUpdates ? 1 : 0}\n${FIND_ENGINE}\n${LIMITED}\n${SPECIFICATION}\n${SCRIPT}`;
+  `LC_ALL=C; export LC_ALL PATH\nUPDATES=${countUpdates ? 1 : 0}\n${FIND_ENGINE}\n${LIMITED}\n${WAITING}\n${SPECIFICATION}\n${SCRIPT}`;
 
-/** What a machine with no POSIX shell answers with. */
-const NOTHING: ServerOverview = {
+/** What a machine with neither a POSIX shell nor PowerShell answers with. */
+export const NOTHING: ServerOverview = {
+  platform: null,
   system: null,
   uptime_s: null,
   cpus: null,
@@ -222,7 +226,8 @@ function macMemory([size, ...lines]: string[]): ServerOverview['memory'] {
 }
 
 /** `df -Pk`: real devices once each. macOS splits one disk into volumes that share its free space. */
-function disksOf(lines: string[], mac: boolean): ServerOverview['disks'] {
+function disksOf(lines: string[], platform: ServerPlatform): ServerOverview['disks'] {
+  const mac = platform === ServerPlatform.Mac;
   const seen = new Set<string>();
   const disks: ServerOverview['disks'] = [];
   for (const line of lines.slice(1)) {
@@ -231,7 +236,7 @@ function disksOf(lines: string[], mac: boolean): ServerOverview['disks'] {
     const wanted = mac
       ? mount === '/' || (mount.startsWith('/Volumes/') && device.startsWith('/dev/'))
       : mount === '/' || (device.startsWith('/dev/') && !device.startsWith('/dev/loop'));
-    if (!wanted || Number(size) === 0 || seen.has(device)) continue;
+    if (!(wanted || platform === ServerPlatform.Windows) || Number(size) === 0 || seen.has(device)) continue;
     seen.add(device);
     const total = Number(size) * 1024;
     disks.push({ mount, total, used: mac ? total - Number(available) * 1024 : Number(used) * 1024 });
@@ -297,33 +302,35 @@ function containersOf(lines: string[], stats: string[]): ServerContainer[] {
 }
 
 /**
- * What the script printed, as an overview. Its count of updates is null when it was not asked for; a machine whose
- * shell did not run the script has no values at all.
+ * What the script printed, as an overview. Its count of updates is null when it was not asked for; the answer is null
+ * when the machine's shell did not run the script.
  */
-export function readOverview(stdout: string): ServerOverview {
+export function readOverview(stdout: string): ServerOverview | null {
   const parts = sections(stdout);
-  if (!parts.has('begin')) return NOTHING;
+  if (!parts.has('begin')) return null;
   const lines = (name: string): string[] => parts.get(name) ?? [];
   const first = (name: string): string | undefined => lines(name)[0]?.trim();
-  const mac = parts.has('pages');
+  const platform = Object.values(ServerPlatform).find((one) => one === first('platform')) ?? ServerPlatform.Other;
+  const mac = platform === ServerPlatform.Mac;
   const booted = Number(/\bsec = (\d+)/.exec(first('boot') ?? '')?.[1]);
   const load = (first('load') ?? '').match(/[\d.]+/g)?.map(Number) ?? [];
   const idle = numberIn(/([\d.]+)% idle/.exec(first('idle') ?? '')?.[1]);
   const engine = Object.values(ContainerEngine).find((one) => one === first('engine')) ?? ContainerEngine.None;
   return {
+    platform,
     system: first('system') ?? 'Unix',
     uptime_s: Math.round(booted ? Number(lines('boot')[1]) - booted : (numberIn(first('uptime')) ?? 0)) || null,
     cpus: numberIn(first('cpus')),
-    cpu_percent: mac ? (idle === null ? null : percent(100 - idle)) : cpuBetween(lines('cpu')),
+    cpu_percent: idle === null ? cpuBetween(lines('cpu')) : percent(100 - idle),
     load: load.length === 3 ? load : null,
     memory: mac ? macMemory(lines('pages')) : linuxMemory(lines('memory')),
     swap: mac ? macSwap(first('swap')) : linuxSwap(lines('memory')),
     network: networkOf(lines('network')),
     programs: programsOf(lines('programs')),
-    disks: disksOf(lines('disks'), mac),
-    updates: numberIn(first('updates')),
+    disks: disksOf(lines('disks'), platform),
+    updates: updatesIn(parts)?.length ?? null,
     updates_at: null,
-    restart_needed: first('restart') === undefined ? null : first('restart') === 'yes',
+    restart_needed: restartIn(first('restart')),
     // Without --plain, which an old `systemctl` does not know, a failed one has a dot before it.
     failed_services: lines('failed').flatMap((line) => /([^\s●*]+)\.service\b/.exec(line)?.[1] ?? []),
     engine,

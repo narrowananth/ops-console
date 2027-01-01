@@ -11,6 +11,7 @@ import {
   defaultAccess,
   ErrorCode,
   HealthStatus,
+  hasServer,
   portField,
   throughServer,
   type UpdateConnection,
@@ -61,6 +62,14 @@ export function serverRefusal(type: ConnectionType): string | null {
 
 /** The Connection's own secret. The launch env vars the server reads sit under the MCP server's Keychain key. */
 const secretKey = (id: string) => `connection:${id}`;
+
+/** A failed check before a save, as the API answers it. */
+export const checkFailed = ({ detail }: ConnectionTestResult): ApiError =>
+  new ApiError(502, ErrorCode.UpstreamFailed, `the check failed: ${detail ?? 'no answer'}`);
+
+/** A blank field keeps what is stored, and a null one forgets it. */
+const changedConfig = (stored: Record<string, unknown>, changes: Record<string, unknown>) =>
+  Object.fromEntries(Object.entries(mergeConfig(stored, changes)).filter(([, value]) => value !== null));
 
 /** A registration still queued this long after a stop is left for the next save. */
 const STOP_WAIT_MS = 5_000;
@@ -215,7 +224,7 @@ export class ConnectionsService implements OnModuleInit, OnModuleDestroy {
     const config =
       body.config === undefined && !moved
         ? stored
-        : this.validConfig(row.type, mergeConfig(stored, body.config ?? {}), through);
+        : this.validConfig(row.type, changedConfig(stored, body.config ?? {}), through);
     const access = body.access ?? row.access;
     if (body.access !== undefined) this.accessFor(row.type, access);
     const name = body.name ?? row.name;
@@ -342,18 +351,34 @@ export class ConnectionsService implements OnModuleInit, OnModuleDestroy {
     return this.tester.run(type, { ...launch, env, door }, pool);
   }
 
+  /** Whether a change could stop a Connection answering. A rename or an Access Level cannot, nor can a type with no check. */
+  couldStop(id: string, body: UpdateConnection): boolean {
+    const reaches = [body.config, body.secret, body.server_id, body.container].some((value) => value !== undefined);
+    return reaches && hasServer(this.row(id).type);
+  }
+
   /**
    * Tests an edit before it is saved: the merged config, and the new secret or else the stored one. Nothing is stored.
    */
   async testChange(id: string, body: UpdateConnection): Promise<ConnectionTestResult> {
     const row = this.row(id);
     const stored = JSON.parse(row.config) as Record<string, unknown>;
-    const config = body.config === undefined ? stored : mergeConfig(stored, body.config);
+    const config = body.config === undefined ? stored : changedConfig(stored, body.config);
     const secret = body.secret ?? (await storedText(this.keychain, secretKey(id)));
     return this.test(row.type, config, secret, throughOf(body, throughOfRow(row)));
   }
 
-  /** The same test with the stored secret; records the result. `scheduled` is the health watch, which waits for the operator's own work. */
+  /** The same check by a server that is started afresh, so it connects again. */
+  async reconnect(id: string) {
+    this.row(id);
+    await this.tester.forget?.(id);
+    return this.check(id);
+  }
+
+  /**
+   * The same test with the stored secret; records the result. `scheduled` is the health watch, which waits for the
+   * operator's own work.
+   */
   async check(id: string, options: { scheduled?: boolean } = {}) {
     if (options.scheduled) return this.checked(id);
     this.operatorWork += 1;

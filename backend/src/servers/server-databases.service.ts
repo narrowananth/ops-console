@@ -4,14 +4,13 @@ import {
   type ConnectionType,
   catalogEntry,
   type connectServerDatabaseSchema,
-  ErrorCode,
   HealthStatus,
   portField,
   type ServerDatabase,
 } from '@ops-console/shared';
 import { z } from 'zod';
 import { ApiError, validationFailed } from '../common/errors';
-import { ConnectionsService, serverRefusal } from '../connections/connections.service';
+import { ConnectionsService, checkFailed, serverRefusal } from '../connections/connections.service';
 import { ServersService } from './servers.service';
 
 /** The part of `docker inspect` a database's settings are in. */
@@ -111,9 +110,7 @@ export class ServerDatabasesService {
     const through = { server_id: id, container: body.container ?? null };
     const { config, secret } = await this.settings(id, body);
     const result = await this.connections.test(body.type, config, secret ?? null, through);
-    if (result.status !== HealthStatus.Ok) {
-      throw new ApiError(502, ErrorCode.UpstreamFailed, `the check failed: ${result.detail ?? 'no answer'}`);
-    }
+    if (result.status !== HealthStatus.Ok) throw checkFailed(result);
     return this.connections.create({
       name: body.name,
       type: body.type,

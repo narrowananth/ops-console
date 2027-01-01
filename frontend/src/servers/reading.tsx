@@ -20,8 +20,8 @@ export function Reading({
   if (overview.system === null) {
     return (
       <Empty>
-        The Server answers, but it has no POSIX shell, so there is nothing to show. Its terminal and the agent's
-        commands still work.
+        The Server answers, but it has neither a POSIX shell nor PowerShell, so there is nothing to show. Its terminal
+        and the agent's commands still work.
       </Empty>
     );
   }

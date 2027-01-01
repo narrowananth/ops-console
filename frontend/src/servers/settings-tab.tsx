@@ -1,4 +1,4 @@
-import type { Server } from '@ops-console/shared';
+import { AdminKind, type Server, ServerAuth, ServerPlatform } from '@ops-console/shared';
 import { type ReactNode, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { Section } from '../app/page';
@@ -7,10 +7,10 @@ import { ConfirmDialog } from '../components/ui/confirm-dialog';
 import { IconButton } from '../components/ui/icon-button';
 import { CopyIcon } from '../components/ui/icons';
 import { copyText } from '../lib/clipboard';
-import { useDeleteServer, useUpdateServer } from '../lib/server-queries';
+import { useDeleteServer, useServerAdmin, useUpdateServer } from '../lib/server-queries';
 import { SettingRow } from '../settings/setting-row';
 import { ADDRESS_HINT, draftOf, readDraft, serverControls, signInControls } from './server-form';
-import { Column, Failure } from './server-parts';
+import { Column, Failure, isReady } from './server-parts';
 
 const Control = ({ narrow = false, children }: { narrow?: boolean; children: ReactNode }) => (
   <div className={`max-w-full flex-none ${narrow ? 'w-28' : 'w-96'}`}>{children}</div>
@@ -21,6 +21,7 @@ export function SettingsTab({ server }: { server: Server }) {
   const navigate = useNavigate();
   const update = useUpdateServer(server.id);
   const remove = useDeleteServer(server.id);
+  const admin = useServerAdmin(server.id);
   const [draft, setDraft] = useState(() => draftOf(server));
   const [problem, setProblem] = useState<string | null>(null);
   const [asking, setAsking] = useState(false);
@@ -30,8 +31,14 @@ export function SettingsTab({ server }: { server: Server }) {
     const read = readDraft(draft);
     if ('problem' in read) return setProblem(read.problem);
     setProblem(null);
-    // The secret leaves the page once it is stored.
-    update.mutate(read.body, { onSuccess: (saved) => setDraft(draftOf(saved)) });
+    admin.reset();
+    update.mutate(read.body, {
+      onSuccess: (saved) => {
+        // The secret leaves the page once it is stored.
+        setDraft(draftOf(saved));
+        if (read.body.admin_password !== undefined && isReady(saved)) admin.mutate();
+      },
+    });
   };
   const discard = () => {
     setProblem(null);
@@ -79,6 +86,7 @@ export function SettingsTab({ server }: { server: Server }) {
             ))}
           </div>
         </Section>
+        <Administrator server={server} control={controls.adminPassword} admin={admin} />
         <Section title="Agent" sub="What an agent in a Session may do on this Server">
           <SettingRow wrap title="Access Level" text="Full access runs any command there without asking you first.">
             <Control>{controls.access}</Control>
@@ -154,5 +162,86 @@ export function SettingsTab({ server }: { server: Server }) {
         </ConfirmDialog>
       )}
     </Column>
+  );
+}
+
+const ADMIN_KINDS: Record<Exclude<AdminKind, AdminKind.None>, string> = {
+  [AdminKind.Root]: 'Yes. The user it signs in with is an administrator.',
+  [AdminKind.Sudo]: 'Yes. sudo asks this user for no password.',
+  [AdminKind.Password]: 'Yes. sudo takes the password the console has.',
+};
+
+/** How a restart, an update and an agent's administrator command get their rights on the machine. */
+function Administrator({
+  server,
+  control,
+  admin,
+}: {
+  server: Server;
+  control: ReactNode;
+  admin: ReturnType<typeof useServerAdmin>;
+}) {
+  const forget = useUpdateServer(server.id);
+  const windows = server.overview?.platform === ServerPlatform.Windows;
+  const answer = admin.data;
+  return (
+    <Section title="Administrator" sub="For restarts, updates and the agent's administrator commands">
+      <div className="divide-y divide-line">
+        {!windows && (
+          <SettingRow
+            wrap
+            title="Administrator password"
+            text={
+              server.auth === ServerAuth.Password
+                ? 'What sudo asks for. Empty uses the password it signs in with.'
+                : 'What sudo asks for. Not needed for root, or when sudo asks for none. Kept in the Keychain.'
+            }
+            note={forget.error && <Failure>{forget.error.message}</Failure>}
+          >
+            {server.admin_password_stored && (
+              <Button
+                className="px-3 py-1.5 text-xs"
+                disabled={forget.isPending}
+                onClick={() => forget.mutate({ admin_password: null }, { onSuccess: () => admin.reset() })}
+              >
+                {forget.isPending && <Spinner />}
+                Forget
+              </Button>
+            )}
+            <Control>{control}</Control>
+          </SettingRow>
+        )}
+        <SettingRow
+          wrap
+          title="Administrator rights"
+          text={
+            <span role="status">
+              {admin.error ? (
+                <Failure>{admin.error.message}</Failure>
+              ) : !answer ? (
+                windows ? (
+                  'On Windows the user it signs in with has to be an administrator.'
+                ) : (
+                  'Tries sudo on the machine, and changes nothing.'
+                )
+              ) : answer.kind === AdminKind.None ? (
+                <Failure>No. {answer.detail}</Failure>
+              ) : (
+                ADMIN_KINDS[answer.kind]
+              )}
+            </span>
+          }
+        >
+          <Button
+            className="px-3 py-1.5 text-xs"
+            disabled={admin.isPending || !isReady(server)}
+            onClick={() => admin.mutate()}
+          >
+            {admin.isPending && <Spinner />}
+            Check
+          </Button>
+        </SettingRow>
+      </div>
+    </Section>
   );
 }

@@ -1,5 +1,15 @@
 import { readFileSync } from 'node:fs';
-import type { Server, ServerDatabase, ServerSample, ServerTerminal, ServerWorkloads } from '@ops-console/shared';
+import type {
+  Connection,
+  Server,
+  ServerAdmin,
+  ServerDatabase,
+  ServerSample,
+  ServerTerminal,
+  ServerUpdateRun,
+  ServerUpdates,
+  ServerWorkloads,
+} from '@ops-console/shared';
 import { expect, type Page, test, type WebSocketRoute } from '@playwright/test';
 import type { Wire } from './fixtures';
 import { DAEMON_FILE } from './global-setup';
@@ -51,6 +61,7 @@ const SPECIFICATION: NonNullable<Overview['specification']> = {
 };
 
 const overview = (change: Partial<Overview> = {}): Overview => ({
+  platform: 'linux',
   system: 'Ubuntu 24.04 LTS',
   uptime_s: 12 * 86_400,
   cpus: 4,
@@ -96,6 +107,8 @@ const fakeServer = (id: string, change: Partial<FakeServer> = {}): FakeServer =>
   last_checked_at: ago(1),
   secret_stored: false,
   passphrase_stored: false,
+  admin_password_stored: false,
+  restarting_since: null,
   fingerprint: 'SHA256:trusted',
   seen_fingerprint: null,
   overview: overview(),
@@ -191,12 +204,35 @@ const sample = (minutes: number, cpu: number): Wire<ServerSample> => ({
   sent: 1024,
 });
 
+const UPDATES: Wire<ServerUpdates> = {
+  manager: 'apt',
+  packages: [
+    { name: 'curl', current: '8.5.0-1', version: '8.5.0-2', kind: 'package' },
+    { name: 'linux-image-generic', current: '6.8.0-45', version: '6.8.0-50', kind: 'kernel' },
+  ],
+  restart_needed: false,
+  run: null,
+};
+
+const updateRun = (change: Partial<Wire<ServerUpdateRun>> = {}): Wire<ServerUpdateRun> => ({
+  action: 'install',
+  state: 'running',
+  exit_code: null,
+  started_at: ago(1),
+  ended_at: null,
+  log: 'Unpacking curl',
+  ...change,
+});
+
 /** Answers the Servers API from a list in memory; every call that changes something is kept with its body. */
 async function mock(page: Page, first: FakeServer[]) {
   const state = {
     servers: first,
     databases: [DATABASE],
     workloads: WORKLOADS,
+    updates: UPDATES,
+    run: null as Wire<ServerUpdateRun> | null,
+    admin: { kind: 'none', detail: 'sudo: a password is required' } as Wire<ServerAdmin>,
     history: [sample(45, 10), sample(30, 40), sample(15, 20)],
     ranges: [] as (string | null)[],
     terminals: [] as Wire<ServerTerminal>[],
@@ -231,6 +267,8 @@ async function mock(page: Page, first: FakeServer[]) {
     if (method === 'GET' && part === 'databases') return answer(state.databases);
     if (method === 'GET' && part === 'terminals') return answer(state.terminals.filter((one) => one.server_id === id));
     if (method === 'GET' && part === 'workloads') return answer(state.workloads);
+    if (method === 'GET' && part === 'admin') return answer(state.admin);
+    if (method === 'GET' && part === 'updates') return answer(name === 'run' ? state.run : state.updates);
     if (method === 'GET' && part === 'history') {
       state.ranges.push(new URL(request.url()).searchParams.get('range'));
       return answer(state.history);
@@ -258,6 +296,14 @@ async function mock(page: Page, first: FakeServer[]) {
     if (part === 'trust') {
       const { fingerprint } = body as { fingerprint: string };
       return change({ fingerprint, seen_fingerprint: null, status: 'ok', status_detail: null, overview: overview() });
+    }
+    if (part === 'restart') return change({ restarting_since: ago(0) });
+    if (part === 'updates') {
+      const { action } = body as { action: 'refresh' | 'install' };
+      // A refresh can have ended before the console first reads it.
+      const ended = { state: 'done', exit_code: 0, ended_at: ago(0) } as const;
+      state.run = updateRun({ action, ...(action === 'refresh' ? ended : {}) });
+      return answer(state.run);
     }
     if (part === 'workloads') return answer({});
     if (part === 'containers') {
@@ -450,8 +496,10 @@ test('Specification says what the machine is and what state it is in', async ({ 
   await expect(condition).toContainText('12 days 0 h');
   await expect(condition).toContainText('no restart needed');
   // The failed service is no matter of the machine, and the disk's Show would lead here.
-  await expect(page.getByRole('listitem')).toHaveCount(2);
-  await expect(page.getByRole('button', { name: 'Show', exact: true })).toHaveCount(0);
+  const items = page.getByRole('listitem');
+  await expect(items).toHaveCount(2);
+  await expect(page.getByRole('button', { name: 'Show', exact: true })).toHaveCount(1);
+  await expect(items.filter({ hasText: '7 updates waiting' }).getByRole('button', { name: 'Show' })).toBeVisible();
   const part = (name: string) => page.getByRole('region', { name, exact: true });
   await expect(part('Machine')).toContainText('Example Tower 100');
   await expect(part('System')).toContainText('Ubuntu 24.04 LTS');
@@ -681,6 +729,147 @@ test('a database in a container connects with what the container says, and only 
   ]);
 });
 
+/** Answers the Connections API for one Connection; `refuse` is what a check says, null when it works. */
+async function mockConnection(page: Page, change: Partial<Wire<Connection>> = {}) {
+  const state = {
+    connection: {
+      id: 'c1',
+      name: 'web-1-orders-db',
+      type: 'postgres',
+      access: 'read',
+      config: { user: 'orders', database: 'orders', tls: 'disable' },
+      status: 'ok',
+      status_detail: null,
+      latency_ms: 20,
+      last_checked_at: ago(1),
+      created_at: ago(60),
+      secret_stored: true,
+      server_id: 'web-1',
+      container: 'orders-db',
+      ...change,
+    } as Wire<Connection>,
+    refuse: null as string | null,
+    bodies: [] as unknown[],
+  };
+  await page.route(/\/api\/connections(\/|$|\?)/, (route) => {
+    const request = route.request();
+    if (request.method() === 'GET') {
+      return route.fulfill({ json: { data: [state.connection], meta: { next_cursor: null } } });
+    }
+    if (request.method() === 'POST') {
+      state.connection = { ...state.connection, status: 'ok', status_detail: null };
+      return route.fulfill({ json: { data: { status: 'ok' } } });
+    }
+    const body = request.postDataJSON() as { check: boolean; name?: string };
+    state.bodies.push(body);
+    if (body.check && state.refuse !== null) {
+      return route.fulfill({
+        status: 502,
+        json: { error: { code: 'upstream_failed', message: `the check failed: ${state.refuse}` } },
+      });
+    }
+    state.connection = { ...state.connection, name: body.name ?? state.connection.name };
+    return route.fulfill({ json: { data: state.connection } });
+  });
+  return state;
+}
+
+test('a connected database says when it is down, and Reconnect brings it back', async ({ page }) => {
+  const state = await mock(page, [fakeServer('web-1')]);
+  state.databases = [{ ...DATABASE, connection: 'web-1-orders-db' }];
+  await mockConnection(page, { status: 'fail', status_detail: 'the container is gone' });
+  await open(page, '/servers/web-1?tab=databases');
+  const row = page.getByRole('listitem', { name: 'orders-db' });
+  await expect(row).toContainText('Not connected');
+  await expect(row.getByRole('alert')).toContainText('the container is gone');
+  await row.getByRole('button', { name: 'Reconnect web-1-orders-db' }).click();
+  await expect(row).toContainText('Connected');
+  await expect(row.getByRole('alert')).toHaveCount(0);
+});
+
+test('Edit sends only what changed, and a failed check can be saved all the same', async ({ page }) => {
+  const state = await mock(page, [fakeServer('web-1')]);
+  state.databases = [{ ...DATABASE, connection: 'web-1-orders-db' }];
+  const connections = await mockConnection(page);
+  connections.refuse = 'password refused';
+  await open(page, '/servers/web-1?tab=databases');
+  await page.getByRole('button', { name: 'Edit web-1-orders-db' }).click();
+  const form = page.getByRole('alertdialog', { name: 'Edit web-1-orders-db' });
+  await expect(form.getByLabel('User')).toHaveValue('orders');
+  await expect(form.getByLabel('Host')).toHaveCount(0);
+  await expect(form.getByLabel('Password')).toHaveAttribute('placeholder', /^Stored/);
+  await expect(form.getByRole('button', { name: 'Save' })).toBeDisabled();
+  await form.getByLabel('User').fill('reader');
+  await form.getByLabel('TLS (optional)').fill('');
+  await form.getByLabel('Password').fill('example-password');
+  await form.getByRole('button', { name: 'Save' }).click();
+  await expect(form.getByRole('alert')).toContainText('password refused');
+  await form.getByRole('button', { name: 'Save anyway' }).click();
+  await expect(form).toHaveCount(0);
+  const change = { config: { user: 'reader', tls: null }, secret: 'example-password' };
+  expect(connections.bodies).toEqual([
+    { ...change, check: true },
+    { ...change, check: false },
+  ]);
+});
+
+test('Restart asks first, and the Server says so until it is back', async ({ page }) => {
+  const state = await mock(page, [fakeServer('web-1')]);
+  await open(page, '/servers/web-1');
+  const restart = page.getByRole('button', { name: 'Restart', exact: true });
+  await restart.click();
+  const asked = page.getByRole('alertdialog', { name: 'Restart web-1?' });
+  expect(state.calls).toEqual([]);
+  await asked.getByRole('button', { name: 'Restart' }).click();
+  await expect(asked).toHaveCount(0);
+  await expect(page.getByText('Restarting', { exact: true })).toBeVisible();
+  await expect(restart).toBeDisabled();
+  expect(state.calls.map(({ call }) => call)).toEqual(['POST servers web-1 restart']);
+  // A Server on its way down is not one that failed.
+  state.servers = state.servers.map((one) => ({ ...one, status: 'fail', status_detail: 'Connection refused' }));
+  await page.reload();
+  await expect(page.getByText('Restarting', { exact: true })).toBeVisible();
+  await expect(page.getByText('Connection refused')).toHaveCount(0);
+});
+
+test('Updates lists the kernel first, installs after a yes, and follows the log to its end', async ({ page }) => {
+  await page.clock.install();
+  const state = await mock(page, [fakeServer('web-1')]);
+  await open(page, '/servers/web-1');
+  await page
+    .getByRole('listitem')
+    .filter({ hasText: '7 updates waiting' })
+    .getByRole('button', { name: 'Show' })
+    .click();
+  await expect(page).toHaveURL(/tab=updates/);
+  const rows = page.getByRole('row');
+  await expect(rows).toContainText(['Name', 'linux-image-generic', 'curl']);
+  await expect(rows.nth(1)).toContainText('Kernel');
+  await expect(rows.nth(1)).toContainText('6.8.0-50');
+  await page.getByRole('button', { name: 'Install 2 updates' }).click();
+  const asked = page.getByRole('alertdialog', { name: 'Install 2 updates on web-1?' });
+  expect(state.calls).toEqual([]);
+  await asked.getByRole('button', { name: 'Install' }).click();
+  await expect(asked).toHaveCount(0);
+  const last = page.getByRole('region', { name: 'Last run' });
+  await expect(last).toContainText('Running');
+  await expect(last.getByRole('log')).toContainText('Unpacking curl');
+  await expect(page.getByRole('button', { name: 'Check for updates' })).toBeDisabled();
+  expect(state.calls).toEqual([{ call: 'POST servers web-1 updates', body: { action: 'install' } }]);
+
+  state.run = updateRun({ state: 'done', exit_code: 0, ended_at: ago(0), log: 'Setting up curl' });
+  state.updates = { ...UPDATES, packages: [], restart_needed: true };
+  await page.clock.runFor(4_000);
+  await expect(last).toContainText('Done');
+  await expect(last.getByRole('log')).toContainText('Setting up curl');
+  await expect(page.getByText(/^Nothing waits\./)).toBeVisible();
+  await expect(page.getByText('A restart is needed.')).toBeVisible();
+
+  state.updates = UPDATES;
+  await page.getByRole('button', { name: 'Check for updates' }).click();
+  await expect(page.getByRole('button', { name: 'Install 2 updates' })).toBeEnabled();
+});
+
 test('a terminal takes what is typed, says when the connection was lost, and Open again replaces it', async ({
   page,
 }) => {
@@ -790,6 +979,28 @@ test('Settings sends no secret that was not typed, and Delete goes back to the l
   await page.getByRole('button', { name: 'Delete server' }).click();
   await page.getByRole('alertdialog', { name: 'Delete web-1?' }).getByRole('button', { name: 'Delete' }).click();
   await expect(page.getByRole('heading', { name: 'No servers yet' })).toBeVisible();
+});
+
+test('an administrator password is stored, tried and forgotten, and never shown', async ({ page }) => {
+  const state = await mock(page, [fakeServer('web-1')]);
+  await open(page, '/servers/web-1?tab=settings');
+  const part = page.getByRole('region', { name: 'Administrator' });
+  await part.getByRole('button', { name: 'Check' }).click();
+  await expect(part.getByRole('alert')).toContainText('sudo: a password is required');
+
+  state.admin = { kind: 'password', detail: null };
+  const field = part.getByLabel('Administrator password');
+  await field.fill('example-password');
+  await page.getByRole('button', { name: 'Save' }).click();
+  await expect(part).toContainText('sudo takes the password the console has');
+  await expect(field).toHaveValue('');
+  expect(state.calls[0]?.body).toMatchObject({ admin_password: 'example-password' });
+
+  state.servers = [fakeServer('web-1', { admin_password_stored: true })];
+  await page.reload();
+  await expect(field).toHaveAttribute('placeholder', /^Stored/);
+  await part.getByRole('button', { name: 'Forget' }).click();
+  await expect.poll(() => state.calls.at(-1)?.body).toEqual({ admin_password: null });
 });
 
 test('an unknown Server says so and links to the list', async ({ page }) => {

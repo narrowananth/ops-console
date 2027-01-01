@@ -23,7 +23,7 @@ daemon with and the address of the daemon's runtime file, never a token ([ADR 00
 `connection:new_relic_logs` ([ADR 0005](0005-claude-code-is-the-integration-layer.md)); the CLIProxy API key is `cliproxy:api-key`; an Agent account's
 tokens or API key are `agent:<agent>:<id>`, an OAuth client secret its sign-in takes is `oauth-client:<agent>`, its Custom endpoint's key is
 `account-endpoint:<id>` and a secret variable of it is `account-variable:<id>:<name>`; a Server's password or pasted key is
-`server:<id>` and its key's passphrase `server-passphrase:<id>` ([ADR 0035](0035-servers-through-the-machines-own-ssh.md)); and while Administrator access is on, on Linux and macOS, the operator's
+`server:<id>`, its key's passphrase `server-passphrase:<id>` and its administrator password `server-sudo:<id>` ([ADR 0035](0035-servers-through-the-machines-own-ssh.md)); and while Administrator access is on, on Linux and macOS, the operator's
 sudo password is `admin:sudo-password`, which the daemon checks with `sudo` before it stores it, and which only the askpass
 helper of the console's `sudo` reads, to hand to `sudo` ([ADR 0015](0015-administrator-access-by-default.md)). It is a
 stored secret like the rest. `state.db` holds only the Connection's non-secret fields. Secrets are read at the moment of

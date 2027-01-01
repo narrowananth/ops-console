@@ -1,5 +1,5 @@
 import { execFileSync } from 'node:child_process';
-import { mkdtemp, writeFile } from 'node:fs/promises';
+import { mkdtemp, readFile, writeFile } from 'node:fs/promises';
 import { createServer } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { tmpdir } from 'node:os';
@@ -31,7 +31,7 @@ import { FakeKeychain } from './fakes/keychain';
 import { mac } from './fakes/mac-host';
 import { FakeMicrosoft365 } from './fakes/microsoft-365';
 import { FakeProbe } from './fakes/probe';
-import { fakeSsh } from './fakes/ssh';
+import { fakeSsh, LINUX_OVERVIEW } from './fakes/ssh';
 import { fakeProgram } from './helpers';
 
 /** Other apps' Keychain items; tests never touch the login Keychain. */
@@ -1032,7 +1032,10 @@ describe.skipIf(process.platform === 'win32')('Servers from a Session', () => {
     const before = (await ssh.calls()).length;
     await refused('server_run', { command: 'reboot' }, 'the Access Level of shop is read');
     await refused('server_container', { container: 'shop-app', action: 'stop' }, 'the Access Level of shop is read');
+    await refused('server_restart', {}, 'the Access Level of shop is read');
+    await refused('server_install_updates', {}, 'the Access Level of shop is read');
     expect((await ssh.calls()).length).toBe(before);
+    expect(await use('server_updates', { name: 'shop' })).toMatchObject({ packages: [{ name: 'openssl' }] });
     expect(await use('check_server', { name: 'shop' })).toMatchObject({ status: 'ok' });
     expect(await use('server_workloads', { name: 'shop' })).toMatchObject({ pm2: [{ name: 'api' }] });
 
@@ -1050,6 +1053,36 @@ describe.skipIf(process.platform === 'win32')('Servers from a Session', () => {
     expect([...keychain.values.values()]).toContain('pw-of-the-shop');
     const seen = [server, await use('list_servers'), (await http.get('/action-log')).body, daemon.log];
     expect(JSON.stringify(seen)).not.toContain('pw-of-the-shop');
+  });
+
+  it('works as an administrator with the password it was given, and never answers with it', async () => {
+    const { raw, use, trusted, id, http, daemon, ssh } = await withServers();
+    const password = 'pw-of-the-administrator';
+    await writeFile(path.join(ssh.folder, 'engine/sudo-password'), password);
+    await trusted();
+    const asked = await use('server_run', { name: 'shop', command: 'sudo echo done' });
+    expect(asked).toMatchObject({ exit_code: 1, stderr: expect.stringContaining('a password is required') });
+    const refused = await raw('server_install_updates', { name: 'shop' });
+    expect(refused.isError).toBe(true);
+
+    const { placeholder } = (await http.post(`/sessions/${id}/pasted-secrets`, { value: password })).body.data;
+    const updated = await use('update_server', { name: 'shop', admin_password: placeholder });
+    expect(updated).toMatchObject({ admin: { kind: 'password' }, server: { admin_password_stored: true } });
+    const ran = await use('server_run', { name: 'shop', command: 'sudo echo done' });
+    expect(ran).toMatchObject({ exit_code: 0, stdout: 'done\n' });
+    const installed = await use('server_install_updates', { name: 'shop' });
+    expect(installed).toMatchObject({ packages: [], run: { action: 'install', state: 'done', exit_code: 0 } });
+
+    const seen = [asked, refused, updated, ran, installed, (await http.get('/action-log')).body, daemon.log];
+    expect(JSON.stringify([...seen, await ssh.calls()])).not.toContain(password);
+  });
+
+  it('restarts a Server and answers once it is back', { timeout: 30_000 }, async () => {
+    const { use, trusted, ssh } = await withServers();
+    await trusted();
+    await writeFile(path.join(ssh.folder, 'overview'), LINUX_OVERVIEW.replace('@@uptime\n93784.21', '@@uptime\n1.50'));
+    expect(await use('server_restart', { name: 'shop' })).toMatchObject({ back: true, status: 'ok' });
+    expect(await readFile(path.join(ssh.folder, 'engine/restarts'), 'utf8')).toMatch(/reboot|shutdown -r now/);
   });
 
   it('saves a database on a Server as a Connection, names both, and keeps the Server while it is used', async () => {

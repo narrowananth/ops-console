@@ -8,23 +8,27 @@ import { fakeNpm } from './fakes/npm';
 import { tempDir, writeProgram } from './helpers';
 
 describe('McpConnectionTester', () => {
-  it('says why a server that exits at start failed', async () => {
-    const script = path.join(await tempDir(), 'server.js');
-    await writeFile(
-      script,
+  it.each([
+    [
+      'Fatal error: password authentication failed for user "reader"',
+      ['starting', 'Fatal error: password authentication failed for user "reader"', '  routine: auth_failed'],
+    ],
+    [
+      `Source 'default' failed to connect: password authentication failed for user "reader"`,
       [
-        "console.error('starting');",
-        `console.error('Fatal error: password authentication failed for user "reader"');`,
-        "console.error('  routine: auth_failed');",
-        'process.exit(1);',
-      ].join('\n'),
-    );
+        `Source 'default' failed to connect: password authentication failed for user "reader"`,
+        "Startup: source 'default' could not connect, so DBHub will not start.",
+      ],
+    ],
+  ])('says why a server that exits at start failed: %s', async (reason, lines) => {
+    const script = path.join(await tempDir(), 'server.js');
+    await writeFile(script, `console.error(${JSON.stringify(lines.join('\n'))}); process.exit(1);`);
     const result = await new McpConnectionTester('test').run('postgres', {
       target: `${process.execPath} ${script}`,
       env: {},
     });
     expect(result.status).toBe(HealthStatus.Fail);
-    expect(result.detail).toBe('Fatal error: password authentication failed for user "reader"');
+    expect(result.detail).toBe(reason);
   });
 
   it('cuts a long error at 300 characters', async () => {

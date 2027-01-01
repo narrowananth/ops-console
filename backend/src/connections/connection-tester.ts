@@ -172,7 +172,9 @@ export class McpConnectionTester implements ConnectionTester {
       return { result: outcome };
     } catch (error) {
       // A server that exits at start only tells the client the connection closed; its stderr says why.
-      const reason = stderr.split('\n').findLast((line) => /\berror\b/i.test(line) && !/^\s/.test(line));
+      const lines = stderr.split('\n').filter((line) => !/^\s/.test(line));
+      const reason =
+        lines.findLast((line) => /\berror\b/i.test(line)) ?? lines.findLast((line) => /\bfailed\b/i.test(line));
       const detail = shown(reason ?? String((error as Error).message ?? error));
       const result = behindDoor({ status: HealthStatus.Fail, latency_ms: null, detail }, door);
       const quick = Date.now() - began < QUICK_FAIL_MS && isModuleMissing(stderr);

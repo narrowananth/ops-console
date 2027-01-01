@@ -93,7 +93,7 @@ How a Connection is saved and checked, how Results and Comparisons show in a Ses
 27. Otherwise a save under a name another Connection has is refused with 409 `duplicate`, saying it is a Connection to another database. A name an MCP Server already uses is refused with 409 too. Names are letters, digits, dot, dash and underscore. A new name or a rename has no two underscores in a row, which is what parts a server from its tool in a tool's name.
 28. `update_connection` names a Connection and changes any of its name (`rename`), config fields (merged into the stored ones), Access Level and secret; the stored secret stays when no new one is given. With `check` on, a new config or secret is tested first against the merged settings, and a failed test keeps the old ones. A rename or an Access Level change alone stores at once.
 29. `delete_connection` removes the MCP Server and its env vars from every account, then the Keychain item and the row, and `connection.removed` goes out. It answers once that is done. When an account cannot remove the server it answers why and the Connection stays, without the env vars its server needs; a second delete finishes it. An edit still waiting registers nothing for a deleted Connection. A wrong name answers 404 with the names there are.
-30. `check_connection` checks a saved Connection again and records it as any check does: the row's status, detail, latency and time, and `connection.checked`.
+30. `check_connection` starts a saved Connection's server afresh, checks it and records it as any check does: the row's status, detail, latency and time, and `connection.checked`.
 31. `list_connections` returns each Connection's name, type, Access Level, non-secret config, Server and container, status, status detail and last check time, never the stored secret field.
 32. `test_connection` starts the server with the given settings at read and runs the check read. It stores nothing. It, `save_connection` and `update_connection` take `server` (a Server's name) and `container`.
 33. A Connection saved or changed during a run reaches the Session's next message, not the current one.
@@ -126,7 +126,7 @@ How a Connection is saved and checked, how Results and Comparisons show in a Ses
 48. A Session whose messages called a Connection that now reads `fail` or `auth` shows a notice above the composer: `<name>: <reason>. Ask the agent to fix it, or tell it what changed.` It goes once the Connection checks ok. Nothing blocks the next message.
 49. A check of a Connection whose required secret is gone from the Keychain reads `auth` without starting the server: the saved password or key is missing, edit it and enter it again.
 50. A registration Claude Code refuses shows on the Connection as `fail`, `not added to Claude Code: <reason>`.
-51. A check starts the server through the same launcher a run uses and keeps it up for the next check of that Connection for 5 minutes; an edit or delete stops it. A check gives up after 30 seconds. Scheduled checks and their history are in [diagnostics and health](diagnostics-and-health.md); a Desktop alert about a Connection opens Sessions.
+51. A check starts the server through the same launcher a run uses and keeps it up for the next check of that Connection for 5 minutes; an edit or delete stops it. A check gives up after 30 seconds. When the server exits at start, the reason is the last error line it printed. Scheduled checks and their history are in [diagnostics and health](diagnostics-and-health.md); a Desktop alert about a Connection opens Sessions.
 
 ### Found databases
 
@@ -176,7 +176,7 @@ An install runs the catalog entry's fixed package with `npm` or `uvx` as the ope
 GET    /connections                      { data: Connection[], meta: { next_cursor: null } }
 POST   /connections                      { name, type, access?, config, secret?, server_id?, container? } -> 201 { data: Connection }
 POST   /connections/tests                { type, config, secret?, server_id?, container? } -> 200 { data: { status, latency_ms, detail } }
-PATCH  /connections/:id                  { name?, access?, config?, secret?, server_id?, container? } -> { data: Connection }
+PATCH  /connections/:id                  { name?, access?, config?, secret?, server_id?, container?, check? } -> { data: Connection }
 DELETE /connections/:id                  204
 POST   /connections/:id/checks           200 { data: { status, status_detail, latency_ms, last_checked_at } }
 GET    /connection-types                 { data: ConnectionTypeState[] }
@@ -189,9 +189,9 @@ DELETE /machine/local-databases/ignore/:key  204
 
 `Connection` carries `secret_stored` and never a secret. `ConnectionTypeState` is `{ id, server: { runner, package } | null, install, detail, output }` with `install` one of `installed`, `missing`, `installing`, `failed`, `none`. `FoundDatabase` is in `shared/src/local-databases.ts`.
 
-`POST` and `PATCH /connections` store at once with no check, register the server in the background and then check it. A create or edit answers before Claude Code registers the server. `DELETE` answers after every account has removed it.
+`POST` and `PATCH /connections` store at once with no check, register the server in the background and then check it. A `PATCH` with `check: true` runs one read first when it changes the config, secret or Server, and stores nothing when that fails. A null config field is forgotten. `POST /connections/:id/checks` starts the server afresh, so it connects again. A create or edit answers before Claude Code registers the server. `DELETE` answers after every account has removed it.
 
-Errors: 400 `validation_failed` (config, missing required secret, wrong key, Access Level the type refuses, type with no server to install); 404 `not_found` (no such Connection or type); 409 `duplicate` (name taken by a Connection or an MCP Server); 502 `upstream_failed` (a delete whose server an account could not remove).
+Errors: 400 `validation_failed` (config, missing required secret, wrong key, Access Level the type refuses, type with no server to install); 404 `not_found` (no such Connection or type); 409 `duplicate` (name taken by a Connection or an MCP Server); 502 `upstream_failed` (a delete whose server an account could not remove, or a `PATCH` whose check failed).
 
 WebSocket, server to client: `connection.checked` `{ target, id, status, detail, latency_ms }` after every check, a failed registration included; `connection.removed` `{ id }`; `connection_type.install` `ConnectionTypeState` on each installer line and at the end.
 
@@ -209,7 +209,7 @@ Setup tools (the console's `ops-console` MCP server) for Connections: `test_conn
 ## Tests
 
 - `backend/test/connection-catalog.test.ts`: 1 to 13, 21, and install 14 to 17.
-- `backend/test/connections.test.ts`: 3 to 5, 11's Secret reference, 25's storage, 27, 29, 40's `env`, 49 to 50.
+- `backend/test/connections.test.ts`: 3 to 5, 11's Secret reference, 25's storage, 27, 29, 40's `env`, 49 to 50, a `PATCH` with `check`.
 - `backend/test/servers-over-ssh.test.ts`: 13, a database through a real `sshd`.
 - `backend/test/connection-tester.test.ts`: 51, a check starting the installed npm package or one `npx` fetches.
 - `backend/test/setup-tools.test.ts`: 23 to 38, 47.

@@ -91,7 +91,8 @@ Try `ssh` to the same address in a terminal on this machine first. If that works
 | `This machine has no ssh program` | Install OpenSSH, then check again |
 | `This user may not use Docker` | On the Server, run `sudo usermod -aG docker <user>`, then check again |
 | `Docker is installed on this Server and is not running` | Start Docker there, then check again |
-| `sudo asks for a password there` | Run the command in the Server's Terminal tab, where you can type the password |
+| `sudo asks for a password there` | Save it under Administrator in the Server's Settings tab, or run the command in the Terminal tab |
+| `sudo did not take the password the console has` | Enter the administrator password again in the Server's Settings tab |
 
 ## Report a problem
 

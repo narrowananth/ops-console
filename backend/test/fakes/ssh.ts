@@ -6,6 +6,8 @@ import { tempDir, writeProgram } from '../helpers';
 
 /** What `readOverview` reads, as the overview script prints it on a small Linux machine. */
 export const LINUX_OVERVIEW = `@@begin
+@@platform
+linux
 @@system
 Ubuntu 24.04.1 LTS
 @@uptime
@@ -41,8 +43,12 @@ node\t3\t21.5\t700000000
 ● shop-backup.service loaded failed failed Nightly backup
 @@restart
 yes
-@@updates
-7
+@@manager
+apt-get
+@@waiting
+Inst openssl [3.0.13-0ubuntu3.4] (3.0.13-0ubuntu3.5 Ubuntu:24.04/noble-updates [amd64])
+Inst linux-image-6.8.0-50-generic (6.8.0-50.51 Ubuntu:24.04/noble-updates [amd64])
+Conf openssl (3.0.13-0ubuntu3.5 Ubuntu:24.04/noble-updates [amd64])
 @@disks
 Filesystem     1024-blocks     Used Available Capacity Mounted on
 overlay             900000   100000    800000      12% /var/lib/docker/overlay2/x/merged
@@ -174,7 +180,12 @@ fi
 case "$last" in
   *"sh -s")
     printf '%s\\n' "$last" | head -n 1 | sh
-    case "$(cat)" in *pm2_apps*) cat "$here/workloads" ;; *) cat "$here/overview" ;; esac ;;
+    script=$(cat)
+    case "$script" in
+      *pm2_apps*) cat "$here/workloads" ;;
+      *linux_specification*) cat "$here/overview" ;;
+      *) printf '%s\\n' "$script" | sed "s|/var/log/ops-console|$here/log|g" | sh -s ;;
+    esac ;;
   shop.example.com) exec sh ;;
   *) exec sh -c "$last" ;;
 esac
@@ -185,6 +196,25 @@ const DOCKER = `#!/bin/sh
 here=$(dirname "$0")
 [ "$1" = inspect ] && cat "$here/config"
 exit 0
+`;
+
+/** Takes the password in `engine/sudo-password`, as an account that has to give one. */
+const SUDO = `#!/bin/sh
+here=$(dirname "$0")
+case "$1" in
+  -A) [ "$("$SUDO_ASKPASS")" = "$(cat "$here/sudo-password")" ] || { echo "sudo: 1 incorrect password attempt" >&2; exit 1; } ;;
+  *) if [ -e "$here/sudo-password" ]; then echo "sudo: a password is required" >&2; exit 1; fi ;;
+esac
+shift
+exec "$@"
+`;
+
+const APT = `#!/bin/sh
+here=$(dirname "$0")
+case "$*" in
+  *-s*upgrade) cat "$here/apt-list" ;;
+  *upgrade) echo "Unpacking openssl"; : > "$here/apt-list" ;;
+esac
 `;
 
 const FORWARD = `import { connect } from 'node:net';
@@ -201,7 +231,8 @@ type Mode = 'refused' | 'denied' | 'dropped' | 'changed' | 'held' | 'held-denied
 /**
  * An `ssh` that runs each command on this machine, for what a real `sshd` cannot be made to do. `folder` holds it
  * under the name `ssh`. It is a shell script: not for Windows. Its container engine knows every container, and answers
- * `inspect` with what is in `engine/config`.
+ * `inspect` with what is in `engine/config`. Its `sudo` asks for what is in `engine/sudo-password`, when that is there,
+ * one package waits, and a restart is a line in `engine/restarts`.
  */
 export async function fakeSsh(password?: string) {
   const folder = await tempDir('ops-console-ssh-');
@@ -210,6 +241,13 @@ export async function fakeSsh(password?: string) {
   await mkdir(file('engine'));
   const docker = await writeProgram(file('engine/docker'), DOCKER);
   await writeFile(file('engine/config'), '{}');
+  // None of these may reach the machine the tests run on.
+  await writeProgram(file('engine/sudo'), SUDO);
+  await writeProgram(file('engine/uname'), '#!/bin/sh\necho Linux\n');
+  await writeProgram(file('engine/apt-get'), APT);
+  await writeFile(file('engine/apt-list'), 'Inst openssl [3.0.13] (3.0.14 Ubuntu:24.04/noble-updates [amd64])\n');
+  for (const name of ['systemctl', 'shutdown', 'reboot'])
+    await writeProgram(file(`engine/${name}`), `#!/bin/sh\necho "$0 $*" >> "$(dirname "$0")/restarts"\n`);
   await writeFile(file('forward.mjs'), FORWARD);
   await writeFile(file('overview'), LINUX_OVERVIEW);
   await writeFile(file('workloads'), WORKLOADS);

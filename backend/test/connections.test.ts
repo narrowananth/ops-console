@@ -1,6 +1,6 @@
 import { readFile, rm, writeFile } from 'node:fs/promises';
 import path from 'node:path';
-import { AccessLevel, FirebaseService, type WsEvent } from '@ops-console/shared';
+import { AccessLevel, FirebaseService, HealthStatus, type WsEvent } from '@ops-console/shared';
 import { afterEach, describe, expect, it } from 'vitest';
 import { ConnectionsModule } from '../src/connections/connections.module';
 import { ConnectionsService } from '../src/connections/connections.service';
@@ -440,6 +440,8 @@ describe('testing and checking', () => {
     const { events, close } = await listen(ctx.daemon);
     const checked = await api(ctx.daemon).post(`/connections/${body.data.id}/checks`);
     expect(checked.body.data).toMatchObject({ status: 'fail', status_detail: 'connect ETIMEDOUT', latency_ms: null });
+    // The kept server holds the connection that broke: the check starts a new one.
+    expect(ctx.tester.forgotten).toEqual([body.data.id]);
     await until(
       () => checks(events),
       (found) => found.length > 0,
@@ -467,6 +469,24 @@ describe('editing and deleting', () => {
     expect(env.DSN).toContain('new-secret-value');
     // The kept server was started with the old launch; it is stopped.
     expect(ctx.tester.forgotten).toEqual([body.data.id]);
+  });
+
+  it('with a check, stores an edit only when the database answers, and a null field is forgotten', async () => {
+    const ctx = await start();
+    const { body } = await api(ctx.daemon).post('/connections', { ...PG, config: { ...PG.config, tls: 'require' } });
+    const edit = { config: { host: 'db2.example.com', tls: null }, secret: 'new-secret-value', check: true };
+    await settled(ctx);
+    ctx.tester.next = { status: HealthStatus.Auth, latency_ms: null, detail: 'password authentication failed' };
+    const refused = await api(ctx.daemon).patch(`/connections/${body.data.id}`, edit);
+    expect(refused.status).toBe(502);
+    expect(refused.body.error.message).toBe('the check failed: password authentication failed');
+    expect((await list(ctx))[0]).toMatchObject({ config: { host: 'db.example.com', tls: 'require' } });
+    expect(ctx.keychain.values.get(`connection:${body.data.id}`)).toBe(PG.secret);
+
+    ctx.tester.next = { status: HealthStatus.Ok, latency_ms: 4, detail: null };
+    const edited = await api(ctx.daemon).patch(`/connections/${body.data.id}`, edit);
+    expect(edited.body.data.config).toEqual({ ...PG.config, host: 'db2.example.com' });
+    expect(ctx.keychain.values.get(`connection:${body.data.id}`)).toBe('new-secret-value');
   });
 
   it('removes the server from every account, the Keychain entries and the row', async () => {

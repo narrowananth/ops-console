@@ -976,7 +976,7 @@ the Service's Git URL.
 
 **Setup tools**:
 The console tools a Session message gets in any Session but a PR Session to set things up: save, edit, check, list and delete
-Connections (a save of a database that is a Connection already changes that one), add, trust, check and change Servers and run commands on them, find the Found databases, add and sign in remote MCP Servers and Connectors, read files, folders, pages
+Connections (a save of a database that is a Connection already changes that one), add, trust, check and change Servers, run commands on them, restart them and install their updates, find the Found databases, add and sign in remote MCP Servers and Connectors, read files, folders, pages
 and other apps' Keychain items with secrets swapped for Secret placeholders, and ask for a secret in a Masked field.
 Each runs at once, with no Approval outside plan mode. A save, or an edit of the config or secret, checks the
 credentials with one real read first and changes nothing when it fails, unless the agent turns `check` off or the type
@@ -1072,13 +1072,13 @@ the type offers it, else none). The Connection's server launches with it. A type
 enforces read-only at launch, by refusing statements that write, by the database's own read-only mode, by loading only its read tools, or by more than one of these; the
 catalog says why a level is missing. None keeps the Connection out of every run; nothing asks before a write it allows. A Connection has no
 Environment or PROD label: what it reaches is up to its Access Level alone. A new Server is at write, where the agent may
-run any command on it; at read it may check the Server and read its workloads and container logs. The console refuses the rest itself.
+run any command on it, as an administrator too, restart it and install its updates; at read it may check the Server and read its workloads, container logs and waiting updates. The console refuses the rest itself.
 
 **Server**:
 A machine the console reaches over SSH: a box at home, a cloud VM, one behind a proxy. It has a name, an address, a Server
 sign-in, a Fingerprint (Server) and an Access Level. The operator adds one on the Servers page or through the agent in a Session.
 The page shows whether it answers, its CPU, memory and disks now and over time, what needs a look, its Specification and
-its Workloads, opens terminals on it and connects its databases.
+its Workloads, opens terminals on it, connects its databases, restarts it and installs its updates.
 _Avoid_: host, node, remote, Local server (a process listening on this machine), MCP Server
 
 **Specification**:
@@ -1092,6 +1092,13 @@ PM2 app or a Terraform folder. The Server's Workloads tab lists the kinds it fin
 **Server sign-in**:
 How the console signs in to a Server: what `ssh` does by itself (the SSH config, the SSH agent and the default keys), a key
 file by path, a pasted key, or a password. A pasted key, a password and a key's passphrase live in the Keychain.
+
+**Administrator password**:
+What `sudo` on a Server asks the Server's user for. The console answers with it when it restarts the Server, installs
+updates or acts on a service, and when a command the agent runs calls `sudo`. With none saved it uses the password the
+user signs in with, if that is the Server sign-in. It lives in the Keychain. The operator's own sudo password, for
+Administrator access on this machine, is another one.
+_Avoid_: sudo password, root password
 
 **Fingerprint (Server)**:
 The short form of the host key a Server shows, `SHA256:…`. The operator trusts it once, before anything signs in. When the

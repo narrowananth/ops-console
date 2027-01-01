@@ -6,11 +6,15 @@ import {
   createServerSchema,
   createServerTerminalSchema,
   type Server,
+  type ServerAdmin,
   type ServerDatabase,
   type ServerSample,
   type ServerTerminal,
+  type ServerUpdateRun,
+  type ServerUpdates,
   type ServerWorkloads,
   serverHistoryQuerySchema,
+  startServerUpdateSchema,
   trustServerSchema,
   updateServerSchema,
   workloadActionSchema,
@@ -19,6 +23,7 @@ import { z } from 'zod';
 import { parseInput } from '../common/errors';
 import { ServerDatabasesService } from './server-databases.service';
 import { ServerTerminalsService } from './server-terminals.service';
+import { ServerUpdatesService } from './server-updates.service';
 import { ServersService } from './servers.service';
 
 const idParams = z.object({ id: z.string().min(1) });
@@ -31,6 +36,7 @@ export class ServersController {
     @Inject(ServersService) private readonly servers: ServersService,
     @Inject(ServerDatabasesService) private readonly databases: ServerDatabasesService,
     @Inject(ServerTerminalsService) private readonly terminals: ServerTerminalsService,
+    @Inject(ServerUpdatesService) private readonly updates: ServerUpdatesService,
   ) {}
 
   @Get()
@@ -65,6 +71,34 @@ export class ServersController {
   @HttpCode(200)
   async check(@Param() params: unknown): Promise<{ data: Server }> {
     return { data: await this.servers.check(idOf(params)) };
+  }
+
+  @Get(':id/admin')
+  async admin(@Param() params: unknown): Promise<{ data: ServerAdmin }> {
+    return { data: await this.servers.admin(idOf(params)) };
+  }
+
+  @Post(':id/restart')
+  @HttpCode(200)
+  async restart(@Param() params: unknown): Promise<{ data: Server }> {
+    return { data: await this.servers.restart(idOf(params)) };
+  }
+
+  @Get(':id/updates')
+  async listUpdates(@Param() params: unknown): Promise<{ data: ServerUpdates }> {
+    return { data: await this.updates.list(idOf(params)) };
+  }
+
+  @Get(':id/updates/run')
+  async updateRun(@Param() params: unknown): Promise<{ data: ServerUpdateRun | null }> {
+    return { data: await this.updates.run(idOf(params)) };
+  }
+
+  @Post(':id/updates')
+  @HttpCode(200)
+  async startUpdate(@Param() params: unknown, @Body() body: unknown): Promise<{ data: ServerUpdateRun | null }> {
+    const { action } = parseInput(startServerUpdateSchema, body, 'body');
+    return { data: await this.updates.start(idOf(params), action) };
   }
 
   @Post(':id/containers/:name/actions')
