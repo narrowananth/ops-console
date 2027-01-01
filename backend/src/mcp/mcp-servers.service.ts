@@ -32,7 +32,7 @@ import {
 import { and, eq } from 'drizzle-orm';
 import { AccountsService } from '../accounts/accounts.service';
 import { ConsoleRelay, HOME_ID, type HubMode } from '../accounts/console-relay';
-import { CLAUDE_CLI, type ClaudeCli, type McpServerToAdd, type McpTarget } from '../claude-cli/claude-cli';
+import { bareUrl, CLAUDE_CLI, type ClaudeCli, type McpServerToAdd, type McpTarget } from '../claude-cli/claude-cli';
 import { bounded } from '../common/bounded';
 import { DATA_DIR } from '../common/data-dir';
 import { ApiError } from '../common/errors';
@@ -56,7 +56,7 @@ import {
   readRegistered,
   writeEntries,
   writeEntry,
-  writeHeaders,
+  writeUrlAndHeaders,
 } from './claude-config';
 import { joinCommand, splitCommand } from './command-line';
 import { BRIDGE_ENV, bridgedServer, bridgeTarget } from './hosted-bridge';
@@ -1395,7 +1395,7 @@ export class McpServersService implements OnApplicationBootstrap, OnModuleDestro
         if (old) await this.claude.mcpRemove(name, old.entry.scope, where);
         await this.claude.mcpAdd(spec, where);
         touched.push(first);
-        await this.addHeaders(first, spec, repo);
+        await this.addSecrets(first, spec, repo);
       }
       const written = first && !repo ? await readEntry(first.configDir, local, spec.scope, name) : null;
       const results = await Promise.allSettled(
@@ -1405,7 +1405,7 @@ export class McpServersService implements OnApplicationBootstrap, OnModuleDestro
             const where = await this.target(account);
             if (old) await this.claude.mcpRemove(name, old.entry.scope, where);
             await this.claude.mcpAdd(spec, where);
-            await this.addHeaders(account, spec, null);
+            await this.addSecrets(account, spec, null);
           } else {
             try {
               if (old && old.entry.scope !== spec.scope)
@@ -1438,13 +1438,14 @@ export class McpServersService implements OnApplicationBootstrap, OnModuleDestro
     }
   }
 
-  /** Writes a new registration's headers into its config, as `claude mcp add` gets none on its command line. */
-  private async addHeaders(account: Account, spec: McpServerToAdd, repo: { path: string } | null): Promise<void> {
-    if (spec.transport === 'stdio' || Object.keys(spec.headers).length === 0) return;
+  /** Writes what `claude mcp add` does not get on its command line into its config: the headers and a URL's key. */
+  private async addSecrets(account: Account, spec: McpServerToAdd, repo: { path: string } | null): Promise<void> {
+    if (spec.transport === 'stdio') return;
+    if (Object.keys(spec.headers).length === 0 && bareUrl(spec.url) === spec.url) return;
     const at = repo
       ? { repoPath: repo.path }
       : { configDir: account.configDir, localDir: await this.localDir(), scope: spec.scope };
-    await writeHeaders(at, spec.name, spec.headers);
+    await writeUrlAndHeaders(at, spec.name, spec.url, spec.headers);
   }
 
   /** The folders read for a server's state: every Claude account's, and with the Console relay on the shared home first. */

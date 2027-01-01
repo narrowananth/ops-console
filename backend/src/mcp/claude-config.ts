@@ -191,22 +191,24 @@ export async function writeEntry(
   await writeEntries(configDir, localDir, [{ scope, name, entry }]);
 }
 
-/** Gives a server `claude mcp add` just registered its headers, in the file that holds it. */
-export async function writeHeaders(
+/** Gives a server `claude mcp add` just registered its whole URL and its headers, in the file that holds it. */
+export async function writeUrlAndHeaders(
   at: { repoPath: string } | { configDir: string; localDir: string; scope: ConfigScope },
   name: string,
+  url: string,
   headers: Record<string, string>,
 ): Promise<void> {
+  const own = { url, ...(Object.keys(headers).length > 0 ? { headers } : {}) };
   if ('repoPath' in at) {
     const file = path.join(at.repoPath, '.mcp.json');
     const config = JSON.parse(await readFile(file, 'utf8')) as RawConfig;
     const entry = config.mcpServers?.[name] as object;
-    config.mcpServers = { ...config.mcpServers, [name]: { ...entry, headers } };
+    config.mcpServers = { ...config.mcpServers, [name]: { ...entry, ...own } };
     await writeFile(file, JSON.stringify(config, null, 2));
     return;
   }
   const entry = (await readEntry(at.configDir, at.localDir, at.scope, name)) as object;
-  await writeEntry(at.configDir, at.localDir, at.scope, name, { ...entry, headers });
+  await writeEntry(at.configDir, at.localDir, at.scope, name, { ...entry, ...own });
 }
 
 /**

@@ -137,9 +137,10 @@ and Viewed ticks on hosts that keep none.
 32. Address comments takes at least one unresolved thread root in `comment_ids`. Check replies takes every unresolved
     thread with a reply whose last comment is not the agent's, or only those named; with none it is `invalid_state`.
     Review PR takes an optional `note` and is `invalid_state` when the head already has an Agent Review.
-33. The opening prompt holds the brief, the line to follow the Round's Trigger skill (`pr-comments-address`,
-    `pr-reply-check`, `pr-review`) and the one tool call that ends it. A Round's opening turn that ends with no call that
-    passed is reminded of it, at most twice.
+33. The opening prompt holds the line to follow the Round's Trigger skill (`pr-comments-address`, `pr-reply-check`,
+    `pr-review`), the one tool call that ends it, then the brief. The brief ends with what others wrote: in Check replies
+    and Review PR it is marked as data. A Round's opening turn that ends with no call that passed is reminded of it, at
+    most twice.
 34. A PR Session loads no `.claude` settings, hooks, `.mcp.json` servers or CLAUDE.md from the code, and has no browser,
     process, Setup, `spawn_sessions` or `open_pull_request` tool. All three submit tools are offered: `submit_thread_results`,
     `submit_reply_verdicts`, `submit_review`. The console takes the pull request, head and threads from its own record of

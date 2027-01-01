@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 import path from 'node:path';
 import { Inject, Injectable } from '@nestjs/common';
 import {
@@ -34,10 +35,11 @@ import { HandoffSettings } from '../handoff-settings';
 import { LocalToolsNote } from '../local-tools-note';
 import { OutputFiles } from '../output-files';
 import { commandSummary } from '../parts';
+import { SAFETY_LINES, systemAppend } from '../prompts';
 import { ReachableConnections } from '../reachable-connections';
 import { runMcpServers } from '../run-mcp-servers';
 import { RunStepsLog } from '../run-steps';
-import type { Run } from '../runs';
+import { isOperatorChat, type Run } from '../runs';
 import { SessionKinds } from '../session-kinds';
 import { START_PROCESS_TOOL } from '../session-tools';
 import { type SessionRow, SessionsService } from '../sessions.service';
@@ -164,6 +166,13 @@ type Attempt = {
 const isHttp = (server: unknown): boolean =>
   typeof server === 'object' && server !== null && (server as { type?: unknown }).type === 'http';
 
+/** Cursor runs a command only from a prompt that is the command alone, so nothing may go before or after it. */
+const isCommand = (prompt: string): boolean => /^\/[\w:-]+(\s|$)/.test(prompt);
+
+/** ACP has no field for a system prompt, so the console's rules open the prompt. */
+const withInstructions = (instructions: string, prompt: string): string =>
+  `<instructions>\n${instructions}\n</instructions>\n\n${prompt}`;
+
 /**
  * The Cursor driver: runs each attempt on `cursor-agent acp`, Cursor's Agent Client Protocol server, in the account's
  * own folder, one Cursor session per Session (docs/specs/agents-and-accounts.md). The console records each turn as it ends,
@@ -173,6 +182,8 @@ const isHttp = (server: unknown): boolean =>
 export class CursorDriver implements AgentDriver {
   readonly agent = Agent.Cursor;
   readonly supports = SUPPORTS[Agent.Cursor];
+  /** By Cursor session, a hash of the instructions it last took: a later prompt repeats them only when they changed. */
+  private readonly instructed = new Map<string, string>();
 
   constructor(
     @Inject(STORE) private readonly store: Store,
@@ -191,7 +202,7 @@ export class CursorDriver implements AgentDriver {
     @Inject(ConsoleToolsBridges) private readonly bridges: ConsoleToolsBridges,
     @Inject(HandoffSettings) private readonly handoff: HandoffSettings,
     @Inject(AGENT_CONFIG) private readonly config: AgentConfig,
-    @Inject(LocalToolsNote) private readonly machineNote: LocalToolsNote,
+    @Inject(LocalToolsNote) private readonly localTools: LocalToolsNote,
   ) {}
 
   models(): AgentModel[] {
@@ -322,13 +333,24 @@ export class CursorDriver implements AgentDriver {
       sessionId = opened.id;
       if (!(await this.useModel(run, server, sessionId, session.model))) return 'upstream_failed';
       if (run.stopped) return 'stopped';
-      const text = opened.fresh ? await this.opening(run, session, consoleTools.setup, prompt) : prompt;
+      const instructions = this.instructions(run, session, outputFolder, consoleTools.setup);
+      const hash = createHash('sha256').update(instructions).digest('hex');
+      const told = this.instructed.get(sessionId) === hash;
+      // A session the console opened has the rules already; the next prompt that is no command brings any that changed.
+      const bare = !opened.fresh && isCommand(prompt);
+      const text = bare
+        ? prompt
+        : withInstructions(
+            told ? [run.lines, SAFETY_LINES].filter(Boolean).join('\n\n') : instructions,
+            opened.fresh ? await this.withEarlier(session, prompt) : prompt,
+          );
       const ended = await Promise.race([
         server.request('session/prompt', { sessionId, prompt: [{ type: 'text', text }] }),
         server.exited.then((stderr) => {
           throw new Error(`Cursor's ACP server exited before its turn ended${stderr ? `: ${stderr.trim()}` : ''}`);
         }),
       ]);
+      if (!bare) this.instructed.set(sessionId, hash);
       const stopReason = promptEndSchema.safeParse(ended).data?.stopReason ?? 'end_turn';
       if (run.stopped || stopReason === 'cancelled') return 'stopped';
       if (stopReason === 'refusal') {
@@ -421,31 +443,22 @@ export class CursorDriver implements AgentDriver {
     return true;
   }
 
-  /**
-   * The first prompt of a new Cursor session: what a Claude run gets as its system prompt, then the Session's earlier
-   * Cursor turns when this session is not the first, then `prompt`.
-   */
-  private async opening(run: Run, session: SessionRow, setup: boolean, prompt: string): Promise<string> {
+  /** A new Cursor session's first prompt, after the Session's earlier Cursor turns when this one is not its first. */
+  private async withEarlier(session: SessionRow, prompt: string): Promise<string> {
     const earlier = await this.messages(session);
     const handoff = earlier.length === 0 ? null : handoffText(Agent.Cursor, Agent.Cursor, earlier, this.handoff.cap());
-    return this.withInstructions(run, session, setup, handoff === null ? prompt : `${handoff}\n\n${prompt}`);
+    return handoff === null ? prompt : `${handoff}\n\n${prompt}`;
   }
 
-  /** The first prompt of a new Cursor session opens with what a Claude run gets as its system prompt. */
-  private withInstructions(run: Run, session: SessionRow, setup: boolean, prompt: string): string {
+  /** What a Claude run gets as its system prompt. */
+  private instructions(run: Run, session: SessionRow, outputFolder: string | null, setup: boolean): string {
     const kind = this.kinds.get(session.kind);
     const connectionsNote = run.purpose === RunPurpose.Chat ? (kind?.connectionsNote?.() ?? undefined) : undefined;
     const sessionNotes = run.purpose === RunPurpose.Chat ? this.kinds.notesFor(session) : undefined;
-    const instructions = [
-      kind?.instructions,
-      connectionsNote,
-      sessionNotes,
-      setup ? SETUP_INSTRUCTIONS : undefined,
-      this.machineNote.adminText(),
-    ]
-      .filter((part) => part !== undefined && part !== '')
+    const own = [kind?.instructions, connectionsNote, sessionNotes, setup ? SETUP_INSTRUCTIONS : undefined]
+      .filter((part) => part !== undefined)
       .join('\n\n');
-    return instructions === '' ? prompt : `<instructions>\n${instructions}\n</instructions>\n\n${prompt}`;
+    return systemAppend(own || undefined, run.lines, outputFolder, [], this.localTools.text(isOperatorChat(run)));
   }
 
   /**

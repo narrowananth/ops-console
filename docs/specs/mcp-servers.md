@@ -59,7 +59,9 @@ Connectors and the servers they register are in [connectors](connectors.md); ser
     under `mcp-argv:<name>`.
 16. The active account registers through `claude mcp add`; every other folder gets the entry it wrote copied into its
     `.claude.json`. Project scope runs `claude mcp add` once in the Repo. All config writes (registrations, copies,
-    removals) run one after another, since each rewrites a whole `.claude.json`.
+    removals) run one after another, since each rewrites a whole `.claude.json`. Headers, and a URL's sign-in and query,
+    stay off the `claude mcp add` command line, where `ps` shows them: the console writes them into the entry after.
+    A Hosted bridge's URL is an argument of the bridge, so it stays on the command line whole.
 17. A new server that fails to register in any folder is taken out of the folders already done and its Keychain item
     is deleted; the answer is `upstream_failed`. An edit that fails part way is not rolled back.
 18. Add and edit answer at once with the server as it reads now (`checking` if unread) and read that one server in the
