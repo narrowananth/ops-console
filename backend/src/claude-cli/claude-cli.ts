@@ -28,7 +28,7 @@ export type McpServerConfig = z.infer<typeof serverConfigSchema>;
 
 /**
  * What `claude mcp add` takes. No secret goes on its command line, where `ps` shows it to every user of the machine:
- * `mcpAdd` leaves the headers out, and the caller writes them with `writeHeaders`.
+ * `mcpAdd` leaves out the headers and a URL's sign-in and query, and the caller writes them with `writeUrlAndHeaders`.
  */
 export type McpServerToAdd = (
   | { name: string; transport: 'stdio'; command: string; args: string[] }
@@ -98,6 +98,16 @@ export function accountEnv(configDir: ConfigDir, own: Record<string, string>): N
     : { ...env, ...own, ...(configDir === null ? {} : { CLAUDE_CONFIG_DIR: configDir }) };
 }
 
+/** A server's URL without its sign-in and query, which may carry a key: `ps` shows a command line to every user. */
+export function bareUrl(given: string): string {
+  const url = new URL(given);
+  if (!url.username && !url.password && !url.search) return given;
+  url.username = '';
+  url.password = '';
+  url.search = '';
+  return url.href;
+}
+
 /** `claude mcp get` joins args with spaces, so an arg holding a space comes back split. */
 export class ClaudeCli {
   /** Ends the `claude` calls under way when the daemon stops. */
@@ -145,7 +155,7 @@ export class ClaudeCli {
               ? ['--client-id', server.oauth.client_id, '--callback-port', String(server.oauth.callback_port)]
               : []),
             server.name,
-            server.url,
+            bareUrl(server.url),
           ];
     await this.exec(['mcp', 'add', '--scope', server.scope, ...args], 'mcp add', target);
   }

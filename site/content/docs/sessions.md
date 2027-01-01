@@ -69,7 +69,7 @@ These are refused while a run is going. A Session that has run on Codex cannot f
 
 ## Subagents and spawned Sessions
 
-The agent can split work into subagents. A row above the composer shows how many are working, with Stop. Ask the agent to do a task in several Repos and it starts one Spawned Session per Repo, each with its own worktree, branch and pull request. The starting Session shows a card for each.
+Give the agent one task and it does it itself. Give it a whole goal and it plans the parts, hands them to subagents for research, building, tests and review, and plans again until the goal is met. Every agent works this way, and follows the Repo's own code standards with the console's rules added to them. A row above the composer shows how many are working, with Stop. Ask the agent to do a task in several Repos and it starts one Spawned Session per Repo, each with its own worktree, branch and pull request. The starting Session shows a card for each.
 
 ## Move to another agent
 

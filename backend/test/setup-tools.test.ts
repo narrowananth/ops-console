@@ -563,6 +563,25 @@ describe('the setup tools read, list and add what the console holds', () => {
   });
 });
 
+it('fetch_url stops reading a page at 1 MB, however much the host sends', async () => {
+  // The host never ends its answer, so a tool that waits for all of it gets none.
+  const server = createServer((_request, response) => {
+    response.write('a'.repeat(3 * 1024 * 1024));
+  });
+  await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
+  const { port } = server.address() as AddressInfo;
+  try {
+    const ctx = await start();
+    const page = await ctx.call(await ctx.session(), 'fetch_url', { url: `http://127.0.0.1:${port}/big.txt` });
+    const fetched = JSON.parse((await page.run()).content[0]?.text ?? '{}');
+    expect(fetched).toMatchObject({ status: 200, truncated: true });
+    expect(fetched.text).toHaveLength(1024 * 1024);
+  } finally {
+    server.closeAllConnections();
+    server.close();
+  }
+});
+
 describe('the agent creates, changes and deletes Connections', () => {
   /** The tool's answer, parsed. */
   const json = (answer: Answer) => JSON.parse(answer.content[0]?.text ?? 'null');

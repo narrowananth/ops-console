@@ -61,6 +61,36 @@ type already guarantees.
 Catch an exception only where the code recovers or adds context; let the rest propagate. Flag a
 catch that logs and rethrows, or wraps without adding anything.
 
+## Security
+
+Console code keeps the 18 rules the console gives its agents (`SECURE_CODE_RULE` in
+`backend/src/agent/prompts.ts`). What each one means here; a break is a finding:
+
+1. SQL injection: Drizzle binds values. `sql.raw` and `sql.identifier` take the console's own
+   constants and numbers only.
+2. Cross-site scripting: agent and provider text goes through the `Markdown` component. Agent HTML
+   renders in a sandboxed frame without `allow-same-origin`.
+3. Cross-site request forgery: the session token is a Bearer header, never a cookie. A GET changes nothing.
+4. Server-side request forgery: a fetch of an address from outside has a timeout and a size cap, and sends no
+   console credential to a host the operator did not name. `fetch_url` reaches local hosts by design (ADR 0006).
+5. CORS: no route sends a CORS header. Every socket passes `httpGuard`'s checks.
+6. Remote code execution: see Agent and shell.
+7. Prompt injection: mark outside text in a prompt as data, and put it last or quote it as JSON, so no line in it can
+   pass for the console's.
+8. Session hijacking: the token stays out of logs, traces and queries (ADR 0003).
+9. Exposed API keys: see Agent and shell. No secret goes on a command line, where `ps` shows it (ADR 0004).
+10. Unauthenticated endpoints: every `/api` route sits behind the auth middleware. A listener outside it
+    needs an ADR.
+11. Mass assignment: map a parsed body to columns by name; never spread it into a write.
+12. Webhooks: the console takes none. A sign-in callback acts only on a matching `state`.
+13. Storage buckets: the console has none. Files go out through an authorized route or a media ticket.
+14. Input validation: see Boundaries.
+15. File uploads: cap the size, take the type from an allowlist, store under a name the console makes, serve
+    with `serveFile`.
+16. Excessive AI permissions: a tool checks the Access Level before it acts. Runs are not sandboxed (ADR 0006).
+17. Privilege escalation: the daemon checks an Access Level or Access mode at each call; the page only greys it out.
+18. Authentication bypass: compare secrets with `timingSafeEqual`, and refuse by default.
+
 ## Agent and shell
 
 Spawn processes with an argument array (`execFile`, `node-pty` args), never a shell string built

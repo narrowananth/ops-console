@@ -114,7 +114,12 @@ describe('a Codex Session runs on the Codex app-server', () => {
       approvalPolicy: 'never',
       sandbox: 'danger-full-access',
     });
-    expect(await codex.sent('thread/start')).toHaveLength(1);
+    const begun = await codex.sent('thread/start');
+    expect(begun).toHaveLength(1);
+    for (const thread of [begun[0], resumed]) {
+      const rules = { developerInstructions: expect.stringMatching(/Secure code\.[\s\S]*be the orchestrator/) };
+      expect(thread?.params).toMatchObject(rules);
+    }
 
     const messages = (await api(daemon).get(`/sessions/${id}/messages`)).body.data as {
       role: string;

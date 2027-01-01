@@ -131,6 +131,18 @@ export async function listLocalDir(given: string) {
   }
 }
 
+/** Stops the download at `limit`: a small compressed answer can unpack to more than the daemon's memory holds. */
+async function firstBytes(response: Response, limit: number): Promise<Buffer> {
+  const chunks: Uint8Array[] = [];
+  let size = 0;
+  for await (const chunk of response.body ?? []) {
+    chunks.push(chunk);
+    size += chunk.length;
+    if (size >= limit) break;
+  }
+  return Buffer.concat(chunks);
+}
+
 /** A page at an http or https URL, its secrets swapped for placeholders. */
 export async function fetchUrl(given: string, keep: Keep) {
   let url: URL;
@@ -146,7 +158,7 @@ export async function fetchUrl(given: string, keep: Keep) {
   } catch (error) {
     throw new ApiError(502, ErrorCode.UpstreamFailed, `could not fetch ${url.origin}: ${(error as Error).message}`);
   }
-  const bytes = Buffer.from(await response.arrayBuffer());
+  const bytes = await firstBytes(response, FETCH_BYTES + 1);
   const body = bytes.subarray(0, FETCH_BYTES);
   if (body.includes(0)) throw validationFailed(`${url.href} is not text`);
   return {

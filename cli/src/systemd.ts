@@ -1,6 +1,6 @@
 import { spawn, spawnSync } from 'node:child_process';
 import { closeSync, openSync } from 'node:fs';
-import { mkdir, readFile, rm, writeFile } from 'node:fs/promises';
+import { chmod, mkdir, readFile, rm, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { type DaemonSpec, daemonSpec } from './daemon-spec';
 import { PID_FILE, SERVICE_FILE, SERVICE_NAME } from './paths';
@@ -54,7 +54,11 @@ const hasUserManager = () => systemctl('show-environment').ok;
 async function load(): Promise<ServiceResult> {
   const spec = daemonSpec();
   await stopDetached(spec);
-  await mkdir(path.dirname(spec.logFile), { recursive: true });
+  // The operator's alone: the log holds what commands print, a secret included (ADR 0004).
+  const logs = path.dirname(spec.logFile);
+  await mkdir(logs, { recursive: true, mode: 0o700 });
+  // A file system without modes keeps its own, and the daemon still starts.
+  await chmod(logs, 0o700).catch(() => {});
   if (!hasUserManager()) return startDetached(spec);
   await mkdir(path.dirname(SERVICE_FILE), { recursive: true });
   await writeFile(SERVICE_FILE, systemdUnit(spec));

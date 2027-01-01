@@ -298,6 +298,24 @@ describe('commit hooks', () => {
     const append = (daemon.sdk.calls.at(-1)?.options.systemPrompt as { append: string } | undefined)?.append ?? '';
     expect(append).toContain('Never pass isolation: "worktree" to the Agent tool');
   });
+
+  it('tells every run to orchestrate a whole goal by role and to keep the 18 secure code rules', async () => {
+    const daemon = await start();
+    await converse(daemon, daemon.createSession(), 'go');
+    const options = daemon.sdk.calls.at(-1)?.options;
+    const append = (options?.systemPrompt as { append: string } | undefined)?.append ?? '';
+    expect(append).toContain('be the orchestrator');
+    expect(append.match(/^\d+\. [A-Z][^:\n]+:/gm)).toHaveLength(18);
+
+    // A subagent sees its own prompt alone: each role the run may assign exists, and carries the rules its work needs.
+    const agents = options?.agents ?? {};
+    expect(Object.keys(agents)).toEqual(['explorer', 'builder', 'test-runner', 'reviewer']);
+    for (const { prompt } of Object.values(agents)) expect(prompt).toContain('Console safety rules.');
+    for (const role of ['builder', 'reviewer']) {
+      expect(agents[role]?.prompt).toContain('Secure code.');
+      expect(agents[role]?.prompt).toContain('Repository standards.');
+    }
+  });
 });
 
 describe('Action Log', () => {
