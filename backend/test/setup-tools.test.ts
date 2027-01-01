@@ -1096,7 +1096,7 @@ describe.skipIf(process.platform === 'win32')('Servers from a Session', () => {
     expect(JSON.stringify([...seen, await ssh.calls()])).not.toContain(password);
   });
 
-  it('restarts a Server and answers once it is back', { timeout: 30_000 }, async () => {
+  it('restarts a Server and answers once it is back', async () => {
     const { use, trusted, ssh } = await withServers();
     await trusted();
     await writeFile(path.join(ssh.folder, 'overview'), LINUX_OVERVIEW.replace('@@uptime\n93784.21', '@@uptime\n1.50'));

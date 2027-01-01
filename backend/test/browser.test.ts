@@ -634,6 +634,8 @@ describe.skipIf(!chromePath)('Session browser in a real Chrome', () => {
 
   it('follows a page that changes its own icon after it loads, while the tab is watched', async () => {
     const created = await openTab(h, session, `${dev.url}/themed`);
+    // Chrome refuses a stream of a page that is not there yet, which drops the viewer; the panel reconnects, `watch` does not.
+    await settled(h, session, created.id);
     await watch(h.daemon, created.id);
     const tab = await until(
       async () => (await state(h, session)).tabs.find((t) => t.id === created.id),

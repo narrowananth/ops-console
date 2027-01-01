@@ -845,7 +845,7 @@ describe.skipIf(process.platform === 'win32')('a Server behind a scripted ssh', 
     expect(values.has(`server-sudo:${id}`)).toBe(false);
   });
 
-  it('restarts the machine, and says so until it is up again', { timeout: 30_000 }, async () => {
+  it('restarts the machine, and says so until it is up again', async () => {
     const { ssh, http, add } = await start();
     const { id } = await add({ auth: 'agent' });
     const answer = await http.post(`/servers/${id}/restart`);
