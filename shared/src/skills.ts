@@ -66,7 +66,7 @@ export type SkillPatch = z.infer<typeof skillPatchSchema>;
 export const skillCopySchema = z.object({
   id: z.string(),
   /** Absent means a Custom Skill. */
-  kind: z.enum([SkillKind.Builtin, SkillKind.Custom]).optional(),
+  kind: z.enum([SkillKind.Builtin, SkillKind.Custom, SkillKind.Project]).optional(),
   name: z.string(),
   description: z.string(),
   instructions: z.string(),
