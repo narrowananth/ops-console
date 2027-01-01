@@ -268,11 +268,16 @@ test.describe('Markdown limits', () => {
     'comments that never close': '<!--'.repeat(SIZE / 4),
     'a line of HTML block openers': '<div>\n'.repeat(SIZE / 6),
   };
+  // The time the parser itself works: on a busy machine the clock also counts the time other programs have the CPU.
+  const parserMs = (parse: () => void): number => {
+    const started = process.threadCpuUsage();
+    parse();
+    const { user, system } = process.threadCpuUsage(started);
+    return (user + system) / 1000;
+  };
   for (const [name, source] of Object.entries(hostile))
     test(`${name} parses in under a second`, () => {
-      const started = performance.now();
-      parseMarkdown(source);
-      expect(performance.now() - started).toBeLessThan(1000);
+      expect(parserMs(() => parseMarkdown(source))).toBeLessThan(1000);
     });
 
   const pullRequest: HostRefs = {
@@ -289,9 +294,7 @@ test.describe('Markdown limits', () => {
   };
   for (const [name, source] of Object.entries(onPullRequest))
     test(`${name} on a pull request parses in under a second`, () => {
-      const started = performance.now();
-      parseMarkdown(source, pullRequest);
-      expect(performance.now() - started).toBeLessThan(1000);
+      expect(parserMs(() => parseMarkdown(source, pullRequest))).toBeLessThan(1000);
     });
 
   test('quotes nested deeper than 8 levels keep the rest as text', () => {
