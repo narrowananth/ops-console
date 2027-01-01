@@ -53,7 +53,10 @@ export interface AgentDriver {
   readonly agent: Agent;
   readonly supports: DriverSupport;
   models(): AgentModel[];
-  /** One attempt of `run` with `prompt` on `account`; resolves when the agent's turn ends or the run is stopped. */
+  /**
+   * One attempt of `run` with `prompt` on `account`; resolves when the agent's turn ends or the run is stopped. It gives
+   * the program the console's rules (`systemAppend`), whichever way the program takes instructions.
+   */
   attempt(run: Run, prompt: string, account: AccountRow): Promise<AttemptResult>;
   /**
    * `supports.warm`: starts a spare agent process for the Session's next message, for the run `draft` makes. Best

@@ -257,7 +257,7 @@ optional window onto that daemon.
     `$XDG_DATA_HOME/ops-console` (`~/.local/share`) and `$XDG_STATE_HOME/ops-console` (`~/.local/state`); Windows
     `%LOCALAPPDATA%\ops-console\data` and `\logs`. `OPS_CONSOLE_DATA_DIR` wins. On macOS and Linux the data folder has
     mode 0700: the daemon creates it so and sets it on an existing one at each start. When that fails it logs a warning
-    and starts.
+    and starts. On Linux `ops-console start` gives the log folder mode 0700 the same way, with no warning when it fails.
 51. Openers: `open`, `xdg-open` (under systemd through `systemd-run --user --scope`, so `stop` leaves it), and `rundll32
     url.dll,FileProtocolHandler` on Windows. A failed open shows the link to copy. For its page (20) the CLI names the
     default browser to `open`, which it reads with `osascript`, on Linux reads which browser `xdg-open` would start

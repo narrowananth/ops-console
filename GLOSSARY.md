@@ -831,7 +831,7 @@ Import history, that resumes where it left off. One conversation maps to one Ses
 _Avoid_: history sync
 
 **Subagent**:
-An agent the main agent starts inside a run with the Agent tool, for one independent part of the work or for work that prints a lot. The console registers `explorer`, `test-runner` and `reviewer` in every run. The main agent waits for all of them and gives the operator one merged answer. A Session keeps the subagents of its latest run, and the row under the agent's turn, the waiting row and the Session panel show them. One still working when its run ends unfinished is interrupted: Play, Retry and the resume after a limit tell the agent to resume it by its id, so it carries on from its own transcript; one follow-up names any the agent left unresumed, and Resume in the tray does it for one. Not a Spawned Session, which is a Session of its own.
+An agent the main agent starts inside a run with the Agent tool, for one independent part of the work or for work that prints a lot. The console registers `explorer`, `builder`, `test-runner` and `reviewer` in every Claude run, one for each role the main agent assigns when it orchestrates a goal. The main agent waits for all of them and gives the operator one merged answer. A Session keeps the subagents of its latest run, and the row under the agent's turn, the waiting row and the Session panel show them. One still working when its run ends unfinished is interrupted: Play, Retry and the resume after a limit tell the agent to resume it by its id, so it carries on from its own transcript; one follow-up names any the agent left unresumed, and Resume in the tray does it for one. Not a Spawned Session, which is a Session of its own.
 _Avoid_: child agent, worker
 
 **Session panel**:

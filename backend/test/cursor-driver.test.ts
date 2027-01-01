@@ -265,6 +265,63 @@ describe('a Cursor Session runs on cursor-agent acp', () => {
     expect(await realpath(opened[0] as string)).not.toBe(await realpath(started));
   });
 
+  it("opens a Cursor session with the console's rules, and repeats the safety lines on each later prompt", async () => {
+    const daemon = await start();
+    const id = await signIn(daemon);
+    await script(daemon, id, { turns: [[{ text: 'First answer.' }], [{ text: 'Second answer.' }]] });
+    const session = daemon.createSession({ model: Model.CursorAuto, access_mode: AccessMode.Full });
+    await converse(daemon, session, 'first');
+    await converse(daemon, session, 'second');
+
+    const [first, second] = (await logOf(daemon, id)).flatMap((one) => {
+      const received = one.received as { method?: string; params?: { prompt?: { text: string }[] } } | undefined;
+      return received?.method === 'session/prompt' ? [received.params?.prompt?.[0]?.text ?? ''] : [];
+    });
+    for (const rule of ['be the orchestrator', 'Secure code.', 'Commit hooks.', 'Console safety rules.'])
+      expect(first).toContain(rule);
+    expect(first).toMatch(/<\/instructions>\n\nfirst$/);
+    expect(second).toContain('Console safety rules.');
+    expect(second).not.toContain('Secure code.');
+    expect(second).toMatch(/<\/instructions>\n\nsecond$/);
+  });
+
+  it('sends a command on a later prompt as it is, which is the only way Cursor runs one', async () => {
+    const daemon = await start();
+    const id = await signIn(daemon);
+    await script(daemon, id, { turns: [[{ text: 'First answer.' }], [{ text: 'Second answer.' }]] });
+    const session = daemon.createSession({ model: Model.CursorAuto, access_mode: AccessMode.Full });
+    await converse(daemon, session, 'first');
+    await converse(daemon, session, '/deploy-notes for today');
+
+    const prompts = (await logOf(daemon, id)).flatMap((one) => {
+      const received = one.received as { method?: string; params?: { prompt?: { text: string }[] } } | undefined;
+      return received?.method === 'session/prompt' ? [received.params?.prompt?.[0]?.text ?? ''] : [];
+    });
+    expect(prompts).toHaveLength(2);
+    expect(prompts[1]).toBe('/deploy-notes for today');
+  });
+
+  it('gives the rules to a Cursor session whose first prompt never went out', async () => {
+    const daemon = await start();
+    const id = await signIn(daemon);
+    await script(daemon, id, { turns: [[{ text: 'An answer.' }]] });
+    await api(daemon).put(`/agent-accounts/${id}/models`, { models: [{ id: 'refused-model' }] });
+    const session = daemon.createSession({ model: 'cursor-refused-model', access_mode: AccessMode.Full });
+    await converse(daemon, session, 'first');
+    daemon.app
+      .get<Store>(STORE)
+      .write((tx) => tx.update(sessions).set({ model: Model.CursorAuto }).where(eq(sessions.id, session)).run());
+    await converse(daemon, session, 'second');
+
+    const prompts = (await logOf(daemon, id)).flatMap((one) => {
+      const received = one.received as { method?: string; params?: { prompt?: { text: string }[] } } | undefined;
+      return received?.method === 'session/prompt' ? [received.params?.prompt?.[0]?.text ?? ''] : [];
+    });
+    expect(prompts).toHaveLength(1);
+    expect(prompts[0]).toContain('Secure code.');
+    expect(prompts[0]).toMatch(/<\/instructions>\n\nsecond$/);
+  });
+
   it('hands the recorded turns to a new Cursor session when Cursor cannot load the old one', async () => {
     const daemon = await start();
     const id = await signIn(daemon);

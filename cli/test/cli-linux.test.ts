@@ -56,6 +56,8 @@ describe.runIf(onLinux)('on Linux with a systemd user manager', () => {
     expect(await m.calls()).toEqual(expect.arrayContaining(['--user enable ops-console.service']));
     expect(await readFile(unitFile(m), 'utf8')).toContain(path.join(m.installDir, 'current/app/main.js'));
     expect(await readFile(m.logFile, 'utf8')).toContain('started 1.0.0');
+    // The log holds what commands print, so no other user of the machine may open its folder.
+    expect((await stat(path.dirname(m.logFile))).mode & 0o777).toBe(0o700);
     expect((await opsConsole(m, 'status')).code).toBe(0);
   });
 

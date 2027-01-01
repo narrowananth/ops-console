@@ -19,9 +19,4 @@ export class LocalToolsNote {
   text(kubeContexts: boolean): string {
     return [this.source(kubeContexts), this.admin()].filter(Boolean).join('\n');
   }
-
-  /** The Administrator access line alone, for an agent told nothing of the machine's tools. */
-  adminText(): string {
-    return this.admin();
-  }
 }

@@ -331,6 +331,22 @@ describe('adding', () => {
       expect(await readFile(path.join(dir, '.claude.json'), 'utf8')).not.toContain('hunter2-secret');
   });
 
+  it('keeps a sign-in and a key in a URL off the command line and in every account’s config', async () => {
+    const ctx = await start();
+    const url = 'https://shop:url-pass-123@mcp.example.com/mcp?api_key=url-key-123';
+    const created = await api(ctx.daemon).post('/mcp-servers', {
+      name: 'keyed',
+      transport: 'http',
+      target: url,
+      scope: 'user',
+    });
+    expect(created.status).toBe(201);
+    for (const dir of ctx.dirs) expect((await registered(dir)).keyed).toMatchObject({ type: 'http', url });
+    const calls = await readFile(ctx.record, 'utf8');
+    expect(calls).toContain('https://mcp.example.com/mcp');
+    expect(calls).not.toMatch(/url-key-123|url-pass-123/);
+  });
+
   it('keeps http headers in every account’s config, off the command line, and shows only that there are some', async () => {
     const ctx = await start();
     const created = await api(ctx.daemon).post('/mcp-servers', {
