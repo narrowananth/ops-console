@@ -118,6 +118,7 @@ import {
 import type { SetupTools } from './setup-tools';
 import { SIDE_CHAT_TITLE, sideChatNote } from './side-chat-note';
 import { type ResolvedSkill, SkillMenuService } from './skill-menu.service';
+import { SKILL_PLUGIN } from './skill-plugin';
 import { type CutSubagent, carryOnText, MOVED_TEXT, REFUSED_TEXT, SWITCHED_TEXT } from './subagents';
 import type { ThemeTools } from './theme-tools';
 import { Transcripts } from './transcripts';
@@ -162,6 +163,8 @@ export type RunOptions = {
   prompt?: string;
   /** The operator sent this message, so its commands and confirm words count; absent for text the console or an agent wrote. */
   byOperator?: boolean;
+  /** The run carries on one whose skill the operator started, so it gets that skill again. */
+  operatorSkill?: boolean;
   /** What the operator wrote of the message, whose `&name` opens a Repo; absent for text the console or an agent wrote. */
   typed?: string;
   /** When the operator sent a message that waited in the queue; absent for one sent now. */
@@ -624,7 +627,9 @@ export class AgentRuntime implements OnModuleDestroy {
         continue;
       const carry = subagentsOf(session).filter((one) => one.status === SubagentStatus.Interrupted);
       try {
-        this.send(id, carryOnText(RESTART_TEXT, this.cutOf(id, carry)), this.skillOfRun(session) ?? undefined, {
+        const had = this.skillOfRun(session);
+        this.send(id, carryOnText(RESTART_TEXT, this.cutOf(id, carry)), had?.ref, {
+          operatorSkill: had?.byOperator,
           carry,
           resumeTurn: true,
           notice: RESTART_NOTICE,
@@ -691,7 +696,9 @@ export class AgentRuntime implements OnModuleDestroy {
    * any other message runs with its Trigger's lines and skills, read at each turn so a change applies from the next.
    */
   private beginMessage(session: SessionRow, text: string, picked?: SkillRef, extra: RunOptions = {}): Run {
-    const named = this.skillMenu.resolve(session, text, picked);
+    // `typed` marks a side chat's first message as the operator's too.
+    const byOperator = extra.byOperator === true || extra.operatorSkill === true || extra.typed !== undefined;
+    const named = this.skillMenu.resolve(session, text, picked, byOperator);
     const sideChat = this.sideChatLines(session);
     if (!named) {
       const { lines, skills } = this.triggers.forSession(session, this.sessions.round(session.id)?.action ?? null);
@@ -750,9 +757,9 @@ export class AgentRuntime implements OnModuleDestroy {
   ): Promise<EditedMessage> {
     const session = this.sessions.get(sessionId);
     // A picked skill that is gone, or a `/ship` with no console skill to take it, is refused before anything rewinds.
-    this.skillMenu.resolve(session, text, picked);
+    this.skillMenu.resolve(session, text, picked, true);
     const rewound = await this.rewindTo(session, messageId, restoreFiles, 'edited');
-    const run = this.beginMessage(this.sessions.get(sessionId), text, picked);
+    const run = this.beginMessage(this.sessions.get(sessionId), text, picked, { byOperator: true });
     return { message_id: run.messageId, ...rewound };
   }
 
@@ -1338,7 +1345,7 @@ export class AgentRuntime implements OnModuleDestroy {
     // A run that began with a skill goes on with it (Behavior 21).
     const had = this.skillOfRun(session);
     const resumeTurn = session.runOutcome !== null && RESUMES_TURN.has(session.runOutcome);
-    return this.send(sessionId, text, had ?? undefined, { carry, resumeTurn });
+    return this.send(sessionId, text, had?.ref, { operatorSkill: had?.byOperator, carry, resumeTurn });
   }
 
   /** The cut-off subagents as the prompt names them, each with the last step it took. */
@@ -1379,15 +1386,20 @@ export class AgentRuntime implements OnModuleDestroy {
     return allowed;
   }
 
-  /** The skill the Session's last run was sent with, if any. */
-  private skillOfRun(session: SessionRow): SkillRef | null {
+  /**
+   * The skill the Session's last run was sent with, if any. `byOperator` when its prompt names the console's copy, which
+   * a Repo skill only the operator may start has for an operator's message alone.
+   */
+  private skillOfRun(session: SessionRow): { ref: SkillRef; byOperator: boolean } | null {
     if (session.runStartedAt === null) return null;
     const row = this.store.db
-      .select({ kind: messageSkills.kind, name: messageSkills.name })
+      .select({ kind: messageSkills.kind, name: messageSkills.name, prompt: messageSkills.prompt })
       .from(messageSkills)
       .where(and(eq(messageSkills.sessionId, session.id), eq(messageSkills.createdAt, session.runStartedAt)))
       .get();
-    return row ? { kind: row.kind as SkillRef['kind'], name: row.name } : null;
+    if (!row) return null;
+    const ref = { kind: row.kind as SkillRef['kind'], name: row.name };
+    return { ref, byOperator: row.prompt.startsWith(`Use the "${SKILL_PLUGIN}:`) };
   }
 
   /** Refuses every new run with `reason` until called with null. */

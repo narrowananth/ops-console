@@ -5,6 +5,7 @@ import { AccessMode, SessionKind, SKILL_LIMITS, type SkillPack } from '@ops-cons
 import Database from 'better-sqlite3';
 import { afterEach, describe, expect, it } from 'vitest';
 import { operatorOnlyCopy } from '../src/agent/project-skills';
+import { AgentRuntime } from '../src/agent/runtime';
 import { SessionKinds } from '../src/agent/session-kinds';
 import { DEFAULT_SKILLS } from '../src/skills/default-skills';
 import { SKILL_CATALOG } from '../src/skills/skill-catalog';
@@ -410,6 +411,26 @@ describe('Running a message (Behavior 13 to 16, 18, 20)', () => {
     });
   });
 
+  it('leaves a Project skill only the operator may start refused in a message an agent or the console wrote', async () => {
+    const { daemon } = await start();
+    await projectSkill('deploy', 'Project copy.');
+    await writeFile(
+      path.join(WORKING_DIR, '.claude', 'skills', 'deploy', 'SKILL.md'),
+      '---\nname: deploy\ndescription: Project copy.\ndisable-model-invocation: true\n---\n\nBody.\n',
+    );
+    const session = daemon.createSession();
+    await converse(daemon, session, '$deploy staging');
+    expect(lastCall(daemon)?.prompt).toBe('Use the "ops-console-skills:deploy" skill for this task.\n\nstaging');
+    // What `spawn_sessions` does with an agent's task.
+    daemon.app.get(AgentRuntime).send(session, '$deploy prod');
+    await until(
+      () => daemon.sdk.calls.length,
+      (count) => count === 2,
+      'the second run',
+    );
+    expect(lastCall(daemon)?.prompt).toBe('Use the "deploy" skill for this task.\n\nprod');
+  });
+
   it('copies a Project skill for each way Claude Code reads the setting as true, and no other', async () => {
     await projectSkill('spec', 'Project copy.');
     const file = path.join(WORKING_DIR, '.claude', 'skills', 'spec', 'SKILL.md');
@@ -574,6 +595,46 @@ describe('Running a message (Behavior 13 to 16, 18, 20)', () => {
       'the second run',
     );
     expect(lastCall(daemon)?.prompt).toMatch(/^Use the "ops-console-skills:caveman-review" skill for this task\.\n\n/);
+  });
+
+  it('gives a played run back a Project skill only the operator may start when the operator named it, and never an agent', async () => {
+    const { daemon, http } = await start();
+    await projectSkill('deploy', 'Project copy.');
+    await writeFile(
+      path.join(WORKING_DIR, '.claude', 'skills', 'deploy', 'SKILL.md'),
+      '---\nname: deploy\ndescription: Project copy.\ndisable-model-invocation: true\n---\n\nBody.\n',
+    );
+    const playedAgain = async (send: (session: string) => unknown) => {
+      const before = daemon.sdk.calls.length;
+      const held = gate();
+      daemon.sdk.script({ wait: held.promise });
+      const session = daemon.createSession();
+      await send(session);
+      await until(
+        () => daemon.sdk.calls.length,
+        (count) => count === before + 1,
+        'the run to start',
+      );
+      expect((await http.post(`/sessions/${session}/stop`, {})).status).toBe(204);
+      await until(
+        async () => (await http.get(`/sessions/${session}`)).body.data.state,
+        (state) => state === 'idle',
+        'the run to stop',
+      );
+      expect((await http.post(`/sessions/${session}/resume`, {})).status).toBe(202);
+      await until(
+        () => daemon.sdk.calls.length,
+        (count) => count === before + 2,
+        'the second run',
+      );
+      return lastCall(daemon)?.prompt;
+    };
+    expect(await playedAgain((id) => http.post(`/sessions/${id}/messages`, { text: '$deploy staging' }))).toMatch(
+      /^Use the "ops-console-skills:deploy" skill for this task\./,
+    );
+    expect(await playedAgain((id) => daemon.app.get(AgentRuntime).send(id, '$deploy prod'))).toMatch(
+      /^Use the "deploy" skill for this task\./,
+    );
   });
 
   it("runs /ship and /steward only as the console's own skill of that name, and refuses them with none (button-run-skill-allowlist 6)", async () => {

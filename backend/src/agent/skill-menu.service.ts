@@ -94,9 +94,10 @@ export class SkillMenuService {
   /**
    * The skill a message names, or null when it names none (a plain message runs with its Trigger's lines). A skill
    * picked from the menu that is gone throws `skill_not_found`; a typed `/name` that matches none is a plain message
-   * (Behavior 16, 18), except `/ship` and `/steward`, which throw it too (`button-run-skill-allowlist` 6).
+   * (Behavior 16, 18), except `/ship` and `/steward`, which throw it too (`button-run-skill-allowlist` 6). Only a
+   * message `byOperator` gets a Repo skill that none but the operator may start.
    */
-  resolve(session: SessionRow, text: string, picked?: SkillRef): ResolvedSkill | null {
+  resolve(session: SessionRow, text: string, picked: SkillRef | undefined, byOperator: boolean): ResolvedSkill | null {
     const typed = TYPED.exec(text);
     const name = typed?.[1];
     if (!picked && text.startsWith('/') && name !== undefined && BUNDLED_BY_SLASH.has(name)) {
@@ -113,7 +114,7 @@ export class SkillMenuService {
       return { ref: picked, prompt: agentSkillPrompt(harness, picked.name, note), copies: [] };
     }
     if (picked) {
-      const found = this.find(picked, folder, harness);
+      const found = this.find(picked, folder, harness, byOperator);
       if (!found) throw new ApiError(404, ErrorCode.SkillNotFound, `no skill named ${picked.name}`);
       const note = typed?.[1] === picked.name ? (typed[2] ?? '').trim() : text.trim();
       return this.build(picked, note, found.copies);
@@ -121,7 +122,7 @@ export class SkillMenuService {
     if (!typed?.[1]) return null;
     for (const kind of PRECEDENCE) {
       const ref = { kind, name: typed[1] };
-      const found = this.find(ref, folder, harness);
+      const found = this.find(ref, folder, harness, byOperator);
       if (found) return this.build(ref, (typed[2] ?? '').trim(), found.copies);
     }
     return null;
@@ -131,7 +132,7 @@ export class SkillMenuService {
   private consoleSkill(session: SessionRow, name: string, note: string): ResolvedSkill {
     if (session.kind === SessionKind.Repo || session.kind === SessionKind.Anonymous) {
       for (const kind of [SkillKind.Custom, SkillKind.Builtin]) {
-        const found = this.find({ kind, name }, null, harnessOfSession(session));
+        const found = this.find({ kind, name }, null, harnessOfSession(session), false);
         if (found) return this.build({ kind, name }, note, found.copies);
       }
     }
@@ -149,11 +150,16 @@ export class SkillMenuService {
   }
 
   /** The skills the run holds when the skill exists, else false. An Agent skill is never found here. */
-  private find(ref: SkillRef, folder: string | null, harness: Harness): { copies: SkillCopy[] } | false {
+  private find(
+    ref: SkillRef,
+    folder: string | null,
+    harness: Harness,
+    byOperator: boolean,
+  ): { copies: SkillCopy[] } | false {
     if (ref.kind === SkillKind.Agent) return false;
     if (ref.kind === SkillKind.Project) {
       if (folder === null || !readProjectSkills(folder).some((skill) => skill.name === ref.name)) return false;
-      const copy = harness === Agent.Claude ? operatorOnlyCopy(folder, ref.name) : null;
+      const copy = byOperator && harness === Agent.Claude ? operatorOnlyCopy(folder, ref.name) : null;
       return { copies: copy ? [copy] : [] };
     }
     if (ref.kind === SkillKind.Custom) {

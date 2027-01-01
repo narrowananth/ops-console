@@ -59,9 +59,10 @@ and diagrams.
 13. Custom: the run gets that skill. Built-in: the skill with the rest of its installed pack, so `ship` can run `spec`,
     `code-review`, `commit-message` and `pr`. Project: the agent is told to use the Repo's own skill, which the program
     reads. On Claude Code, a Project skill whose header sets `disable-model-invocation: true` goes to the run as a copy
-    of its text, with the path of its folder, since Claude Code refuses the agent such a skill. The copy keeps the name
-    and description and no other header setting, such as `allowed-tools` or `model`. Agent: the program takes it by its
-    own syntax, `$name` on Codex and `/name` on Claude Code and Cursor. Every other skill in reach stays available.
+    of its text, with the path of its folder, since Claude Code refuses the agent such a skill. Only an operator's
+    message gets the copy: text an agent or the console wrote, such as a `spawn_sessions` task, does not. The copy keeps
+    the name and description and no other header setting, such as `allowed-tools` or `model`. Agent: the program takes it
+    by its own syntax, `$name` on Codex and `/name` on Claude Code and Cursor. Every other skill in reach stays available.
 14. A typed name that matches several resolves Project, then Custom, then Built-in; one that matches none is a plain
     message. A picked skill gone by the time of sending refuses with 404 `skill_not_found` ("no skill named <name>"): no
     run starts and the text stays.
