@@ -4,6 +4,7 @@ import path from 'node:path';
 import { AccessMode, SessionKind, SKILL_LIMITS, type SkillPack } from '@ops-console/shared';
 import Database from 'better-sqlite3';
 import { afterEach, describe, expect, it } from 'vitest';
+import { operatorOnlyCopy } from '../src/agent/project-skills';
 import { SessionKinds } from '../src/agent/session-kinds';
 import { DEFAULT_SKILLS } from '../src/skills/default-skills';
 import { SKILL_CATALOG } from '../src/skills/skill-catalog';
@@ -362,6 +363,67 @@ describe('Running a message (Behavior 13 to 16, 18, 20)', () => {
     ]);
     expect(call?.options).not.toHaveProperty('skills');
     expect(append(daemon)).not.toContain(SESSION_MESSAGE_LINE);
+  });
+
+  it('hands over a Project skill only the operator may start, since Claude Code refuses the agent one', async () => {
+    const { daemon, http } = await start();
+    await http.post('/skill-packs/ops-console/install');
+    await projectSkill('spec', 'Project copy.');
+    const folder = path.join(WORKING_DIR, '.claude', 'skills', 'spec');
+    await writeFile(
+      path.join(folder, 'SKILL.md'),
+      `---\nname: spec\ndescription: Project copy.\ndisable-model-invocation: true\n---\n\nRun \`grilling\`, then \`spec\` is done. See \${CLAUDE_SKILL_DIR}/notes.md.\n`,
+    );
+    const held = gate();
+    daemon.sdk.script({ wait: held.promise }, { text: 'Done.' });
+    const session = daemon.createSession();
+    await http.post(`/sessions/${session}/messages`, {
+      text: '$spec repo-security-review',
+      skill: { kind: 'project', name: 'spec' },
+    });
+    await until(
+      () => daemon.sdk.calls.length,
+      (count) => count === 1,
+      'the run to start',
+    );
+    expect(lastCall(daemon)?.prompt).toBe(
+      'Use the "ops-console-skills:spec" skill for this task.\n\nrepo-security-review',
+    );
+    const plugin = (lastCall(daemon)?.options.plugins?.[0] as { path: string } | undefined)?.path ?? '';
+    expect(readdirSync(path.join(plugin, 'skills'))).toEqual(['spec']);
+    const copy = await readFile(path.join(plugin, 'skills', 'spec', 'SKILL.md'), 'utf8');
+    expect(copy).not.toContain('disable-model-invocation');
+    // The Repo's `grilling` is meant: the run holds no pack copy of it.
+    expect(copy).toContain('Run `grilling`, then');
+    expect(copy).toContain(`The other files of this skill are in \`${folder}\`.`);
+    expect(copy).toContain(`See ${folder}/notes.md.`);
+    held.open();
+    await until(
+      async () => (await http.get(`/sessions/${session}`)).body.data.state,
+      (state) => state === 'idle',
+      'the run to end',
+    );
+    const messages = (await http.get(`/sessions/${session}/messages`)).body.data;
+    expect(messages.find((message: { role: string }) => message.role === 'user')).toMatchObject({
+      parts: [{ kind: 'text', text: '$spec repo-security-review' }],
+      skill: { kind: 'project', name: 'spec' },
+    });
+  });
+
+  it('copies a Project skill for each way Claude Code reads the setting as true, and no other', async () => {
+    await projectSkill('spec', 'Project copy.');
+    const file = path.join(WORKING_DIR, '.claude', 'skills', 'spec', 'SKILL.md');
+    const copied = async (value: string) => {
+      const line = `disable-model-invocation: ${value}`;
+      await writeFile(file, `---\nname: spec\ndescription: Project copy.\n${line}\n---\n\nBody.\n`);
+      return operatorOnlyCopy(WORKING_DIR, 'spec') !== null;
+    };
+    for (const value of ['true', 'True', '"true"', 'yes', 'on', '1', 'true # the operator starts it']) {
+      expect([value, await copied(value)]).toEqual([value, true]);
+    }
+    for (const value of ['false', '', 'false # not true', 'truely']) {
+      expect([value, await copied(value)]).toEqual([value, false]);
+    }
   });
 
   it('resolves a typed name Project first, then Custom, and runs a plain message when it matches none', async () => {

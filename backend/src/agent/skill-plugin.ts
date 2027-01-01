@@ -34,13 +34,14 @@ const PACK_NAMES: ReadonlyMap<string, ReadonlySet<string>> = new Map(
 
 /**
  * A Built-in skill's instructions with each skill of its pack named in backticks as the run knows it, `<plugin>:<name>`,
- * so the call reaches the pack's copy and never a Project, User or Bundled skill of that name.
+ * so the call reaches the pack's copy and never a Project, User or Bundled skill of that name. Only names the run holds:
+ * a Project skill may share a Built-in name and comes without the pack.
  */
-function withRunNames(skill: SkillText, plugin: string): string {
+function withRunNames(skill: SkillText, plugin: string, held: ReadonlySet<string>): string {
   const names = PACK_NAMES.get(skill.name);
   if (!names) return skill.instructions;
   return skill.instructions.replace(/`([a-z0-9-]+)`/g, (whole, name: string) =>
-    names.has(name) ? `\`${plugin}:${name}\`` : whole,
+    names.has(name) && held.has(name) ? `\`${plugin}:${name}\`` : whole,
   );
 }
 
@@ -59,10 +60,11 @@ export async function writeSkillPlugin(
     JSON.stringify({ name: plugin.name, version: '1.0.0', description: plugin.description }),
     { mode: 0o600 },
   );
+  const held = new Set(skills.map((skill) => skill.name));
   for (const skill of skills) {
     const dir = path.join(folder, 'skills', skill.name);
     await mkdir(dir, { recursive: true });
-    const text = `---\nname: ${JSON.stringify(skill.name)}\ndescription: ${JSON.stringify(skill.description)}\n---\n\n${withRunNames(skill, plugin.name)}\n`;
+    const text = `---\nname: ${JSON.stringify(skill.name)}\ndescription: ${JSON.stringify(skill.description)}\n---\n\n${withRunNames(skill, plugin.name, held)}\n`;
     await writeFile(path.join(dir, 'SKILL.md'), text, { mode: 0o600 });
   }
 }

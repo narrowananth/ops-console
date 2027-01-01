@@ -1,5 +1,5 @@
 import { existsSync } from 'node:fs';
-import { mkdir, readFile, writeFile } from 'node:fs/promises';
+import { mkdir, readFile, rm, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import {
@@ -22,7 +22,7 @@ import { SessionsService } from '../src/agent/sessions.service';
 import { actionLog, clearedConversations, runs, sessions } from '../src/db/schema';
 import { STORE, type Store } from '../src/db/store';
 import { KEYCHAIN, type Keychain } from '../src/keychain/keychain';
-import { type AgentDaemon, api, converse, listen, startAgentDaemon, until } from './agent-fixtures';
+import { type AgentDaemon, api, converse, listen, startAgentDaemon, until, WORKING_DIR } from './agent-fixtures';
 import { tempDir, writeProgram } from './helpers';
 
 const FAKE = path.join(path.dirname(fileURLToPath(import.meta.url)), 'fakes', 'codex-app-server.mjs');
@@ -505,6 +505,32 @@ describe("Codex models come from the account's catalog", () => {
       'the turn',
     );
     expect(JSON.stringify(turn[0]?.params)).toContain('$release-notes for v2');
+  });
+
+  it('names a Project skill only the operator may start as it is, with no copy of it', async () => {
+    const { daemon, codex } = await start();
+    await codex.script([[{ text: 'Done.' }]]);
+    const folder = path.join(WORKING_DIR, '.claude', 'skills', 'plan-work');
+    await mkdir(folder, { recursive: true });
+    try {
+      await writeFile(
+        path.join(folder, 'SKILL.md'),
+        '---\nname: plan-work\ndescription: Plan it.\ndisable-model-invocation: true\n---\n\nBody.\n',
+      );
+      const id = daemon.createSession({ model: Model.GptAstra });
+      await api(daemon).post(`/sessions/${id}/messages`, {
+        text: 'for v2',
+        skill: { kind: 'project', name: 'plan-work' },
+      });
+      const turn = await until(
+        () => codex.sent('turn/start'),
+        (sent) => sent.length === 1,
+        'the turn',
+      );
+      expect(JSON.stringify(turn[0]?.params)).toContain('Use the \\"plan-work\\" skill for this task.');
+    } finally {
+      await rm(path.join(WORKING_DIR, '.claude'), { recursive: true, force: true });
+    }
   });
 
   it('lists the catalog with each model’s efforts, hidden models left out', async () => {

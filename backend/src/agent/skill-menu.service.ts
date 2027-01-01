@@ -19,7 +19,7 @@ import { repos } from '../db/schema';
 import { STORE, type Store } from '../db/store';
 import { SkillsService } from '../skills/skills.service';
 import { AgentSkills } from './agent-skills';
-import { type ProjectSkill, readProjectSkills, readProjectSkillsAsync } from './project-skills';
+import { operatorOnlyCopy, type ProjectSkill, readProjectSkills, readProjectSkillsAsync } from './project-skills';
 import { SessionKinds } from './session-kinds';
 import { type SessionRow, SessionsService } from './sessions.service';
 import { SKILL_PLUGIN } from './skill-plugin';
@@ -32,7 +32,8 @@ export type ResolvedSkill = {
   prompt: string;
   /**
    * What the run's plugin holds: a Custom skill alone, or a Built-in skill with the rest of its installed pack, so the
-   * skills of a pack can call one another. Empty for a Project skill, which Claude Code reads from the Repo.
+   * skills of a pack can call one another. Empty for a Project skill, which Claude Code reads from the Repo, unless only
+   * the operator may start it.
    */
   copies: SkillCopy[];
 };
@@ -103,8 +104,8 @@ export class SkillMenuService {
     }
     if (session.kind !== SessionKind.Repo && session.kind !== SessionKind.Anonymous) return null;
     const folder = session.kind === SessionKind.Repo ? this.projectFolder(session) : null;
+    const harness = harnessOfSession(session);
     if (picked?.kind === SkillKind.Agent) {
-      const harness = harnessOfSession(session);
       if (!this.agentSkills.known(harness, folder, picked.name)) {
         throw new ApiError(404, ErrorCode.SkillNotFound, `no skill named ${picked.name}`);
       }
@@ -112,7 +113,7 @@ export class SkillMenuService {
       return { ref: picked, prompt: agentSkillPrompt(harness, picked.name, note), copies: [] };
     }
     if (picked) {
-      const found = this.find(picked, folder);
+      const found = this.find(picked, folder, harness);
       if (!found) throw new ApiError(404, ErrorCode.SkillNotFound, `no skill named ${picked.name}`);
       const note = typed?.[1] === picked.name ? (typed[2] ?? '').trim() : text.trim();
       return this.build(picked, note, found.copies);
@@ -120,7 +121,7 @@ export class SkillMenuService {
     if (!typed?.[1]) return null;
     for (const kind of PRECEDENCE) {
       const ref = { kind, name: typed[1] };
-      const found = this.find(ref, folder);
+      const found = this.find(ref, folder, harness);
       if (found) return this.build(ref, (typed[2] ?? '').trim(), found.copies);
     }
     return null;
@@ -130,7 +131,7 @@ export class SkillMenuService {
   private consoleSkill(session: SessionRow, name: string, note: string): ResolvedSkill {
     if (session.kind === SessionKind.Repo || session.kind === SessionKind.Anonymous) {
       for (const kind of [SkillKind.Custom, SkillKind.Builtin]) {
-        const found = this.find({ kind, name }, null);
+        const found = this.find({ kind, name }, null, harnessOfSession(session));
         if (found) return this.build({ kind, name }, note, found.copies);
       }
     }
@@ -142,18 +143,18 @@ export class SkillMenuService {
   }
 
   private build(ref: SkillRef, note: string, copies: SkillCopy[]): ResolvedSkill {
-    const skill = ref.kind === SkillKind.Project ? ref.name : `${SKILL_PLUGIN}:${ref.name}`;
+    const skill = copies.length === 0 ? ref.name : `${SKILL_PLUGIN}:${ref.name}`;
     const prompt = `Use the "${skill}" skill for this task.${note === '' ? '' : `\n\n${note}`}`;
     return { ref, prompt, copies };
   }
 
   /** The skills the run holds when the skill exists, else false. An Agent skill is never found here. */
-  private find(ref: SkillRef, folder: string | null): { copies: SkillCopy[] } | false {
+  private find(ref: SkillRef, folder: string | null, harness: Harness): { copies: SkillCopy[] } | false {
     if (ref.kind === SkillKind.Agent) return false;
     if (ref.kind === SkillKind.Project) {
-      return folder !== null && readProjectSkills(folder).some((skill) => skill.name === ref.name)
-        ? { copies: [] }
-        : false;
+      if (folder === null || !readProjectSkills(folder).some((skill) => skill.name === ref.name)) return false;
+      const copy = harness === Agent.Claude ? operatorOnlyCopy(folder, ref.name) : null;
+      return { copies: copy ? [copy] : [] };
     }
     if (ref.kind === SkillKind.Custom) {
       const copy = this.skills.customNamed(ref.name);
